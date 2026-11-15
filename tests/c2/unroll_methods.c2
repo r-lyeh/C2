@@ -1,0 +1,16 @@
+// x.f(a, b ... y): one method call per argument before the '...', on the same receiver (evaluated once)
+struct Bag { int n; array(int) items; };
+void Bag_add(Bag *b, int k, int times = 1) { b.n += k * times; }
+int int_plus(int x, int y) { return x + y; }
+string tag(void) { return string("!"); }
+int main() {
+    array(int) a; a.push(1, 2, 3 ...);
+    Bag b = {0}; b.items.push(4, 5 ...);
+    b.add(1, 2 ... 10);
+    Bag *p = &b; p.add(100 ...); p->add(1000 ...);
+    printf("%zu %zu %d %d\n", a.count(), b.items.count(), b.n, 21.plus(1, 2 ...));
+    string s; s.append("x", "y" ...).append("%d%s", 7, "z");
+    s.append(" %s", " %s" ... tag());                  // tag() made once, after ... (hoisted)
+    printf("%s\n", s.data());
+    set(int) seen; seen.add(3, 3, 4 ...); printf("%zu\n", seen.count());
+}

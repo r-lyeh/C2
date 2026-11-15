@@ -1,0 +1,11 @@
+// Ranges are half-open, the way C's loops are: from the first, never the last.
+//   0..n is 0 to n-1        for (i = 0; i < n; i++)
+//   n..0 is n down to 1     for (i = n; i > 0; i--)
+//   and a third part is the step (0..n..2 or n..0..-2). 
+//   ..= includes the last: 0..=n is 0 to n, n..=0 is n down to 0.
+
+int main() {
+    for (int i : 0..5) printf("%d ", i);      puts(""); // 0 1 2 3 4
+    for (int i : 10..0..-3) printf("%d ", i); puts(""); // 10 7 4 1
+    for (int i : 3..=0) printf("%d ", i);     puts(""); // 3 2 1 0
+}

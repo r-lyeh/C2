@@ -1,0 +1,1 @@
+:5: error: no 'load' is a 'void(...) *' (there are: vec2_load, int_ptr_load)

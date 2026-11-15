@@ -1,0 +1,4 @@
+// [[const]] is [[unsequenced]] (gcc's const), for functions; a constant is `const N = 100;`: it says so
+[[const]] int X = 3;
+[[const]] int sq(int x) { return x * x; }
+int main(){ return sq(X) - 9; }

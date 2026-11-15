@@ -1,0 +1,20 @@
+// make(...) with no make of its own calls T_make(...), T the type the value is for: an initializer's, an
+// assignment's, a return's, an argument's, both branches of ?: (as x.f() calls T_f(x))
+struct vec3 { float x, y, z; };
+struct quat { float x, y, z, w; };
+vec3 vec3_make(const char *s) { vec3 v; sscanf(s, "{%f,%f,%f}", &v.x, &v.y, &v.z); return v; }
+vec3 vec3_make(float x, float y, float z) { return (vec3){x, y, z}; }   // overloads: the arguments pick
+quat quat_make(const char *s) { quat q; sscanf(s, "{%f,%f,%f,%f}", &q.x, &q.y, &q.z, &q.w); return q; }
+int int_make(const char *s) { return atoi(s); }
+float vec3_len(vec3 v) { return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z); }
+vec3 up(void) { return make("{0,1,0}"); }                     // a return's
+vec3 pick(int c) { return c ? make("{1,2,3}") : make(4, 5, 6); }
+int main() {
+    vec3 v = make("{1,2,2}");                                  // an initializer's
+    quat q = make("{0,0,0,1}");
+    int n = make("42");
+    printf("%g %g %d\n", v.len(), q.w, n);
+    v = make(0, 3, 4);                                         // an assignment's
+    printf("%g %g %g %g\n", v.len(), up().y, pick(1).y, pick(0).y);
+    printf("%g\n", vec3_len(make("{2,0,0}")));                 // an argument's
+}

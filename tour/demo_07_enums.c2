@@ -1,0 +1,21 @@
+// Enum name is a typename as in C++: no typedef needed. Also C23 enums with fixed types are possible.
+// Enums know their names: reflect(Dir) has them, both ways (the runtime's reflection, more in demo 43).
+
+enum Dir : unsigned char { NORTH, EAST, SOUTH, WEST };   // an enum with a fixed type
+
+static_assert(sizeof(Dir) == 1);
+
+int main() {
+    Dir d = EAST;                                        // valid value
+    Dir odd = (Dir)7;                                    // force invalid value
+    printf("%d %d\n", d, odd);                           // 1 7
+
+    // enum -> string
+    const char *s = d.name();                            // "EAST" as a string
+    printf("%s %s\n", d.name(), odd.name());             // EAST null
+
+    // string -> enum
+    Dir w = Dir.value(s);
+    int bad = Dir.value("UP");                           // no such name: -1 as a Dir (or Dir.value("UP", otherwise: NORTH))
+    printf("%d %d\n", w, bad);                           // 1 255
+}

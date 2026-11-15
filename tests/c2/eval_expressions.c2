@@ -1,0 +1,21 @@
+// eval(text): an expression over the program's globals and functions, as a console would type it
+enum Class { WARRIOR, MAGE };
+struct Hero { string name; int hp; float speed; Class cls; array(int) bag; };
+Hero hero;
+int level = 3;
+int max_hp(Hero *h) { return 100 + 10 * level; }
+void heal(Hero *h, int amount) { h.hp += amount; }
+int main() {
+    hero.name = string("Ada"); hero.hp = 70; hero.speed = 1.5; hero.cls = MAGE; hero.bag.push(5, 9 ...);
+    const char *lines[] = {
+        "hero.hp * 2", "max_hp(hero) - hero.hp", "hero.hp > 50 && hero.cls == MAGE", "hero.cls", "hero.speed * 2",
+        "'hp: ' + hero.hp", "hero.bag[1] + level", "hero.name == 'Ada'", "(1 + 2) * 3 % 4", "-hero.hp", "!true || 7 / 2 == 3",
+        "heal(hero, 5)", "hero.hp", "hero.hp = hero.hp + 10", "hero.cls = WARRIOR", "hero.name", "hero",
+        "nobody + 1", "hero.hp / 0", "hero.hp +", "1 == 'x'",
+    };
+    for (const char *l : lines) {
+        string r, err;
+        bool ok = eval(l, &r, &err);
+        printf("%-34s -> %s%s", l, ok ? r.data() : "ERROR ", ok ? "\n" : err.data());
+    }
+}

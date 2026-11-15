@@ -1,0 +1,9 @@
+exp             1804a4ea3bb817b6
+log             3d37e5e26b9986a0
+pow cbrt hypot  c8efb81d8f430d4e
+sin cos tan     b3def2b1d35fad46
+atan asin acos  379038fd5c4076d7
+hyperbolic      815a451fe104bb39
+erf gamma       2551a0ab516eb41f
+float           962752375b6135e0
+sin(6381956970095103 * 2^797) = 3ff0000000000000

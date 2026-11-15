@@ -1,0 +1,23 @@
+// map(K, V): a hash map that is a plain pointer too; text keys are copied, null is empty.
+
+int main() {
+    map(const char *, int) ages;
+    ages.set("ana", 31);
+    ages.at("bo") += 7;                      // added zeroed when missing
+    assert( ages.get("not found") == NULL ); // get returns pointers that can be checked for validity
+    printf("%d %d %zu\n", *ages.get("ana"), *ages.get("bo"), ages.count());
+
+    // One loop for everything: for (T x : things).  
+    // A map walks its items: T x copies each one, T *x points at it, so it can be changed.
+    for (auto *e : ages) printf("%s is %d\n", e.key, e.value);
+
+    // you can also walk .keys() and .values() separately
+    for (const char *name : ages.keys()) printf("%s ", name); puts("");
+
+    // set theory
+    // maps combine as sets do: + takes the right one's value where both have a key, & and - the left's
+    map(const char *, int) older;
+    older.set("ana", 32);
+    map(const char *, int) all = ages + older; // notice the map union
+    printf("%d %zu %zu\n", *all.get("ana"), all.count(), (ages - older).count());   // 32 2 1
+}

@@ -1,0 +1,12 @@
+// f(a, b ... x): the arguments after ... are evaluated once, before the calls
+int next_id(void) { static int n; printf("[next_id] "); return ++n; }
+void tag(const char *what, int id, string note) { printf("%s#%d(%s) ", what, id, note.data()); }
+int add(int a, int b) { return a + b; }
+int main() {
+    string n = "kept";
+    tag("orc", "bat", "elf" ... next_id(), n);  puts("");
+    tag("x", "y" ... 7, f"made once and long enough for the heap {1}");  puts("");
+    int s = add(1, 2, 3 ... next_id());  printf("%d\n", s);
+    int k = 5; printf("%d\n", add(1, 2 ... k));
+    n.free();
+}

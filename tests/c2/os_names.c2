@@ -1,0 +1,34 @@
+// the C functions named differently on POSIX and Windows answer to both names everywhere
+int main() {
+    char cwd[512];
+    printf("%d %d\n", getcwd(cwd, sizeof cwd) != NULL, _getcwd(cwd, 512) != NULL);
+    printf("%d %d %d %d\n", strcasecmp("Hi", "hI"), _stricmp("a", "B") < 0, strncasecmp("abc", "ABD", 2), _strnicmp("x", "X", 1));
+    _mkdir("c2os_test_dir");
+    printf("%d ", _access("c2os_test_dir", 0));
+    rmdir("c2os_test_dir");
+    printf("%d\n", access("c2os_test_dir", F_OK));
+    setenv("C2OS", "one", 1);
+    _putenv_s("C2OS2", "two");
+    printf("%s %s ", getenv("C2OS"), getenv("C2OS2"));
+    _putenv_s("C2OS2", "");
+    unsetenv("C2OS");
+    printf("%d %d\n", getenv("C2OS2") == NULL, getenv("C2OS") == NULL);
+    char buf[64] = "a,b;c", *save, *t = strtok_r(buf, ",;", &save);
+    printf("%s ", t);
+    printf("%s\n", strtok_s(NULL, ",;", &save));
+    time_t day = 86400;
+    struct tm a, b;
+    gmtime_r(&day, &a);
+    gmtime_s(&b, &day);
+    printf("%d %d %lld %lld\n", a.tm_mday, b.tm_mday, (long long)timegm(&a), (long long)_mkgmtime(&b));
+    char full[512];
+    printf("%d %d\n", _fullpath(full, "x.txt", 512) != NULL, realpath("no/such/file/here", NULL) == NULL);
+    char *mine = realpath(".", NULL), *theirs = _fullpath(NULL, "x.txt", 0);   // allocated: the program frees them
+    printf("%d %d\n", mine != NULL, theirs != NULL);
+    free(mine);
+    free(theirs);
+    Sleep(1);
+    usleep(10);
+    sleep(0);
+    printf("%d %d\n", _getpid() == getpid(), _isatty(_fileno(stdout)) == isatty(fileno(stdout)));
+}

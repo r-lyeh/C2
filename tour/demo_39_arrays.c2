@@ -1,0 +1,18 @@
+// array(T) is a plain T * with its count stored before the elements: a[i] and C calls just work.
+// Its functions are methods too: a.push(x) is array_push(a, x).
+
+int main() {
+    array(int) a;
+    for (int i = 1; i <= 5; i++) a.push(i * i);
+    printf("%zu items, last %d\n", a.count(), a[4]);
+
+    // One loop for everything: for (T x : things).  
+    // An array(T) walks its items: T x copies each one, T *x points at it, so it can be changed.
+
+    int total;
+    array(int) scores;
+    for (int i : 1..5) scores.push(i * 10);
+    for (int *s : scores) *s += 1;                       // in place
+    for (int s : scores) total += s;
+    printf("total %d\n", total);
+}

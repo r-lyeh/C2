@@ -1,0 +1,1 @@
+:4: error: 'int_show' is the name C² gave an overload of 'show' (its receiver's type, then the name): rename this one

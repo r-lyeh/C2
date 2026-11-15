@@ -1,0 +1,22 @@
+// m.reserve(n), s.reserve(n), t.first(), t.last() (0 when empty), e.name() on an enum value; front() and
+// back(), C++'s names for first() and last(), on a string and an array(T) (where they can be assigned)
+int main() {
+    map(int, int) m;
+    m.reserve(1000);
+    for (int i = 0; i < 1000; i++) m.set(i, i * 2);
+    set(int) s;
+    s.reserve(50);
+    for (int i = 0; i < 100; i++) s.add(i % 50);
+    string t = "hello";
+    string e = "";
+    printf("%zu %d %zu %c %c %d\n", m.count(), *m.get(999), s.count(), t.first(), t.last(), e.last());
+    printf("%c %c %d\n", t.front(), t.back(), e.back());
+    array(int) a;
+    a.push(10, 20, 30 ...);
+    a.front() = 1;
+    a.back() += 5;
+    printf("%d %d %d %d\n", a.front(), a.back(), a.first(), a.last());
+    m.free(); s.free();
+    enum Dir : unsigned char { N, E }; Dir d = E;
+    printf("%s %s %d\n", d.name(), N.name(), ((Dir)7).name() == NULL);
+}

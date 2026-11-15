@@ -1,0 +1,2 @@
+// each glyph is a string (u32 walks characters)
+int main() { for (u32 g : "héllo".glyphs()) printf("%u", g); }

@@ -1,0 +1,1 @@
+:2: error: for (u32 g : "héllo".glyphs()): each glyph is a string

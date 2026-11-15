@@ -1,0 +1,33 @@
+// C² 202611: attributes after a declarator, `const N = ...` (constexpr auto), [[tail]], [[name]], trailing commas, int(x) casts,
+// if with a declaration, ?: taking the declared type, array(T) a, b;, alloca, __FUNCSIG__
+struct A { int x; }; struct B { int y; };
+const SIZE = 4;
+int table[SIZE];
+int twice(int x) [[nodiscard]] { return x * 2; }
+int score = 3 [[persist]];
+struct Hero { int hp [[clamp(0, 100)]]; int gold [[name("coins")]]; };
+long count(long n) { if (n == 0) return 0; [[tail]] return count(n - 1); }
+int add(int a, int b,) { return a + b; }
+int *find(int ok) { static int v = 42; return ok ? &v : NULL; }
+int main() {
+    printf("%zu %ld %d %d\n", countof(table), count(1000000), score, twice(2));
+    Hero h = {};
+    printf("%s %d\n", reflect(h).fields[1].key, add(1, 2,),);
+    printf("%d %g %d %g\n", int(3.9), float('A'), u8(300), double(7) / 2);
+    if (auto *p = find(1)) printf("found %d\n", *p); else puts("none");
+    if (int *q = find(0)) printf("found %d\n", *q); else puts("none");
+    if (int n = add(2, 3); n > 4) printf("n %d\n", n);
+    int c = 1;
+    A a = {1}; B b = {2};
+    A *pa = c ? &a : (A *)&b;
+    string s = c ? "literal" : f"made {c}";
+    long l = c ? 'x' : 3.9;
+    printf("%d %s %ld\n", pa->x, s.data(), l);
+    array(int) xs, ys;
+    xs.push(1); ys.push(2); ys.push(3);
+    printf("%zu %zu\n", xs.count(), ys.count());
+    char *buf = alloca(16);
+    strcpy(buf, "stack");
+    printf("%s %s\n", buf, __FUNCSIG__);
+    xs.free(); ys.free(); s.free();
+}

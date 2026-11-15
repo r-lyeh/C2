@@ -1,0 +1,5 @@
+// an overload of show is named int_show: a function of that name of the user's own is refused, with why
+void show(int x){}
+void show(const char *s){}
+void int_show(int x){}
+int main(){}

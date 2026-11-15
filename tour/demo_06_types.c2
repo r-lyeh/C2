@@ -1,0 +1,16 @@
+// <stdint.h> and <stdbool.h> types are ready: bool, int8_t, uint8_t, int16_t, ... Then also:
+// Short names for the sized types: i8..i64, u8..u64, f32..f64
+// Short names for the sized types: int8..int64, uint8..uint64, flt32..flt64
+
+int main() {
+    int8 a = -1; u16 b = 65535; int64 c = 1LL << 40; f32 d = 0.5f; bool ok = 2 < 3;
+    printf("%d %u %lld %g %s\n", a, b, c, d, ok ? "true" : "false");
+ }
+
+// auto, typeof as in C23
+
+int main() {
+    auto speed = 2.5;                        // a double
+    typeof(speed) twice = speed * 2;
+    printf("%s\n", twice == 5.0 ? "true" : "false");
+}

@@ -1,0 +1,24 @@
+// a struct key that owns memory (strings, an array) with no == or T_hash of its own: compared and hashed
+// field by field, so equal keys match wherever their text lives (and x.hash() agrees)
+struct Name { string first, last; int age; };
+struct Entry { Name who; array(int) tags; };
+int main() {
+    map(Name, int) score;
+    Name a = {string("ana"), string("long surname past the inline size"), 30};
+    score.set(a, 10);
+    Name b = {string("ana"), string("long surname past the inline size"), 30};   // equal, other memory
+    printf("%d %d %zu\n", score.has(b), *score.get(b), score.count());
+    score.set(b, 20);
+    printf("%zu %d %d\n", score.count(), *score.get(a), a.hash() == b.hash());
+    b.age = 31;
+    printf("%d\n", score.has(b));
+    set(Name) seen; seen.add(a); seen.add(a.copy()); printf("%zu\n", seen.count());
+    map(Entry, string) notes;
+    Entry e = {{string("bo"), string("x"), 2}};
+    e.tags.push(1, 2 ...);
+    notes.set(e, string("first"));
+    Entry f = e.copy();                                  // an equal one, all its own memory
+    printf("%s %zu\n", notes.get(f)->data(), notes.count());
+    f.tags.push(3);
+    printf("%d\n", notes.has(f));
+}

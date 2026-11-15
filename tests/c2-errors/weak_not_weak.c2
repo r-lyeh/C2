@@ -1,0 +1,3 @@
+// name.weak() is a [[weak]] default (or the one a replacement replaced): a plain function has none
+void on_save(const char *file) { on_save.weak(file); }
+int main() { on_save("x"); }

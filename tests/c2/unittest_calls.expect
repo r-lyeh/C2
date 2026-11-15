@@ -1,0 +1,9 @@
+helpers .F.F 2/4
+  unittest_calls.c2:5: n % 2 == 0 (odd 5)
+    half() at unittest_calls.c2:5
+    main() at unittest_calls.c2:10
+  unittest_calls.c2:6: a: is 1, expected 2
+    check_pair() at unittest_calls.c2:6
+    main() at unittest_calls.c2:12
+
+2/4 passed

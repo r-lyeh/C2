@@ -1,0 +1,9 @@
+4 0 3 4
+coins 3
+3 65 44 3.5
+found 42
+none
+n 5
+1 literal 120
+1 2
+stack int main(void)

@@ -1,0 +1,20 @@
+// c2 -C: any C² program, as plain C for another compiler, for platforms MIR doesn't run on (consoles,
+// WebAssembly, microcontrollers) or a release build with the platform's own optimizer:
+//
+//   c2 -C demo_61_to_c.c2 > game.c        the program, C² features turned into C
+//   c2 -Crt > c2_rt.c                     the runtime it uses (strings, arrays, maps...), once
+//   cc -O2 game.c c2_rt.c -lm -o game     any C11 compiler: gcc, clang, MSVC, tcc...
+//
+// Everything below comes out as C: methods, f-strings, owned values freed at their block's end, defer,
+// containers, overloads (with their own symbol names).
+
+struct Hero { string name; int hp; };
+void Hero_hit(Hero *h, int n) { h.hp -= n; }
+
+int main() {
+    array(Hero) party;
+    party.push(Hero("Ada", 30), Hero("Bo", 12) ...);
+    defer puts("(party freed)");
+    for (auto *h : party) h.hit(5);
+    for (auto *h : party) puts(f"{h.name.data()}: {h.hp} hp");
+}

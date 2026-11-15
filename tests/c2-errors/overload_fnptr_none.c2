@@ -1,0 +1,5 @@
+// an overloaded name for a function pointer type none of them has: an error listing them
+struct vec2 { float x, y; };
+void load(vec2 *v) {}
+void load(int *n) {}
+int main() { void (*f)(float *) = load; }

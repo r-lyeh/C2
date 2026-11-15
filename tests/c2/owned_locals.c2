@@ -1,0 +1,25 @@
+// a named variable of a type with a [[destructor]] is destroyed where its block ends; `return x` hands x out
+struct buf { char *p; };
+buf buf(const char *s) { return (buf){strdup(s)}; }
+[[destructor]] void buf_free(buf *b) { printf("free %s\n", b.p); free(b.p); b.p = NULL; }
+[[copy]] buf buf_copy(const buf *b) { return buf(b.p); }
+buf make(const char *s) { buf b = buf(s); return b; }       // handed out, not destroyed
+int main() {
+    buf a = buf("a");
+    {
+        buf inner = buf("inner");
+        printf("in block\n");
+    }                                                         // free inner
+    for (int i = 0; i < 2; i++) {
+        buf it = buf(i ? "it1" : "it0");
+        if (i == 1) continue;                                 // free it1
+        printf("loop %s\n", it.p);
+    }                                                         // free it0
+    buf m = make("made");
+    buf e = buf("explicit");
+    e.free();                                                 // free explicit, once (then it is empty)
+    buf c = m;                                                // a [[copy]]
+    buf s = ({ buf k = buf("moved"); k; });                   // k moves out of the ({ })
+    printf("end %s %s\n", c.p, s.p);
+    return 0;                                                 // free s, c, m, then a
+}

@@ -1,0 +1,21 @@
+// array(T), map and set locals free themselves where their block ends; stored elsewhere, they move
+struct Hero { array(int) bag; };
+array(int) make(int n) { array(int) a; for (int i : 0..n) a.push(i); return a; }   // handed out
+int main() {
+    array(int) a = make(3);
+    { array(int) inner = make(5); printf("inner %zu\n", inner.count()); }          // freed here
+    map(const char *, int) m; m.set("x", 1);
+    set(int) s; s.add(4);
+    array(int) b = ({ array(int) t = make(2); t; });                                // t moves out
+    array(string) words; words.push(string("a string long enough to live on the heap"));
+    printf("%zu %zu %zu %zu %zu\n", a.count(), m.count(), s.count(), b.count(), words.count());
+    Hero h = {0};
+    h.bag = a;                                  // moves: a is empty now
+    printf("moved %zu %zu\n", a.count(), h.bag.count());
+    b = h.bag.copy();                           // b's old contents are freed first
+    array(int) c = b;                           // moves
+    int *p = c;                                 // only looks
+    printf("%zu %zu %d\n", b.count(), c.count(), p[2]);
+    a.push(9);                                  // an emptied one starts again
+    printf("again %zu\n", a.count());
+}

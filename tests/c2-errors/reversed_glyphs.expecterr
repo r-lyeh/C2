@@ -1,0 +1,1 @@
+:2: error: for (string g : s.glyphs()): glyphs walk in order only, for now

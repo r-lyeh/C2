@@ -1,0 +1,13 @@
+// A [[weak]] function is a default: defining it again (without [[weak]]) replaces it, and
+// name.weak() calls the default: add something before or after it.
+
+[[weak]] void on_save(const char *file) { printf("saved %s\n", file); }   // a library's default
+
+void on_save(const char *file) {                                        // the program's own
+    printf("backing up %s first\n", file);
+    on_save.weak(file);                                                // the default
+}
+
+int main() {
+    on_save("game.sav");
+}

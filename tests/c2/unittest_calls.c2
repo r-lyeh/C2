@@ -1,0 +1,13 @@
+// flags: -g
+// runtime/unittest with -g: a failure inside a helper shows the calls that led there; the exit code is
+// the first failure's line
+#import "runtime/unittest"
+int half(int n) { assert(n % 2 == 0, "odd %d", n); return n / 2; }
+void check_pair(int a, int b) { test_eq(a, b); }
+int main() {
+    suite("helpers");
+    test(half(4) == 2);
+    half(5);
+    check_pair(1, 1);
+    check_pair(1, 2);
+}

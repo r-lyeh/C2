@@ -1,0 +1,2 @@
+// a string passes as a const char * to a call, never into a variable (it would point at freed text)
+int main() { string name = "Ada"; const char *p = name; }

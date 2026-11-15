@@ -1,0 +1,26 @@
+// the container API: copy (deep), find/has, first, capacity; x.hash() on every value
+enum Class { WARRIOR, MAGE };
+struct Pos { int x, y; };
+struct Hero { string name; int hp; Class cls; Pos at; [[skip]] int cache; array(string) bag; };
+int main() {
+    array(string) a; a.push("ana"); a.push("bo"); a.push("a string long enough for the heap, really");
+    array(string) b = a.copy();
+    b[0] = "eve";
+    printf("%s %s | find %ld %ld %d | first %s last %s | cap %zu\n", a[0].data(), b[0].data(), a.find("bo"), a.find("zed"), a.has("ana"),
+           a.first().data(), a.last().data(), a.capacity());
+    array(const char *) t; t.push("x"); t.push("y"); char yy[] = "y";
+    printf("text find %ld\n", t.find(yy));
+    map(string, int) m; m.set("one", 1); m.set("two", 2);
+    map(string, int) m2 = m.copy(); m2.set("three", 3);
+    printf("maps %zu %zu %d\n", m.count(), m2.count(), *m2.get("two"));
+    set(int) st; st.add(3); st.add(5); set(int) st2 = st.copy(); st2.add(7);
+    printf("sets %zu %zu\n", st.count(), st2.count());
+    Hero h1 = {"Ada", 75, MAGE, {1, 2}, 1}, h2 = {"Ada", 75, MAGE, {1, 2}, 2};
+    h1.bag.push("potion"); h2.bag.push("potion");
+    printf("hash equal: %d %d %d %d\n", h1.hash() == h2.hash(), (42).hash() == (42).hash(), 0.0.hash() == (-0.0).hash(), a.hash() == b.hash());
+    printf("text: %d\n", "abc".hash() == strhash("abc"));
+    printf("unhash %d\n", unhash64(hash64(123456789)) == 123456789);
+    map(string, int) m3; m3.set("two", 2); m3.set("one", 1);
+    printf("maps order-free %d\n", m.hash() == m3.hash());
+    a.free(); b.free(); t.free(); m.free(); m2.free(); m3.free(); st.free(); st2.free(); h1.bag.free(); h2.bag.free(); h1.free(); h2.free();
+}

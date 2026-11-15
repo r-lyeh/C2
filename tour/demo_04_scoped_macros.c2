@@ -1,0 +1,14 @@
+// C2 Headers hide their macros by default (MAX case)
+// Only macros that are #export'ed are visible (CLAMP case)
+
+#include "inc/minmax.h2" // notice the .h2 extension
+
+int main() {
+#ifndef MAX
+    printf("%d, and MAX isn't defined here:\n\n", CLAMP(42, 0, 10));   // 10
+#endif
+
+    const char src[] = {
+    #embed "inc/minmax.h2"
+    , 0 }; puts(src);
+}

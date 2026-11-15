@@ -1,0 +1,37 @@
+// [[nodiscard]] and [[deprecated("why")]] warn at the call; the program still runs.
+[[nodiscard]] int must_use(void) { return 1; }
+[[deprecated("use new_api")]] void old_api(void) {}
+int main() {
+    must_use();   // warning: the result of 'must_use' is discarded
+    old_api();    // warning: 'old_api' is deprecated: use new_api
+}
+
+// [[unroll(N)]] compiles a loop's body N times in a row: one jump back per N iterations.
+int main() {
+    int a[10] = {3, 1, 4, 1, 5, 9, 2, 6, 5, 3}, sum = 0;
+    [[unroll(4)]] for (int i = 0; i < 10; i++) sum += a[i];
+    printf("%d\n", sum);
+}
+
+// [[unclear]] (or [[indeterminate]] as in C++26) removes the cost of auto-zeroing on big buffers.
+int main() {
+    [[unclear]] char buf[1 << 16];
+    snprintf(buf, sizeof buf, "filled by hand");
+    puts(buf);
+}
+
+// [[tail]] (or [[musttail]]) return f(...) inside f becomes a loop; or triggers an error otherwise
+// recursion of any depth in constant stack.
+long sum_to(long n, long acc) { if (n == 0) return acc; [[tail]] return sum_to(n - 1, acc + n); }
+int main() {
+    printf("%ld\n", sum_to(10000000, 0));   // [[tail]]: an error if it can't become a loop
+}
+
+// [[name("...")]] on an enumerator: the text it shows and is read back as (name(), text(), T.value(),
+// saved files), where the identifier can't say it; one without keeps its own name.
+enum Characters : uint8 { Gandalf [[name("Gandalf the Grey")]], Frodo [[name("Frodo Baggins")]], Others };
+int main() {
+    Characters m = Frodo;
+    printf("%s, %s, %s\n", m.name(), Gandalf.name(), Others.name());  // F.B, G.T.G, Others
+    printf("%d\n", (int)Characters.value("Frodo Baggins"));           // 1
+}

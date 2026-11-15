@@ -1,0 +1,10 @@
+// files are alphabetically sorted (imported modules first). then all main()s are sequentially run for each compilation unit;
+// the first that returns non-zero ends the program
+
+int main() {
+    printf("multiple entrypoints");
+}
+
+int main() {
+    puts(" are allowed.");
+}

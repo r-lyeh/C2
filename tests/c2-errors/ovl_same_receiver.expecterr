@@ -1,0 +1,1 @@
+:4: error: two overloads of 'f' differ only in taking a 'struct vec2' or a 'struct vec2 *' first: T, T * and const T * are one receiver

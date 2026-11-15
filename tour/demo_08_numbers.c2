@@ -1,0 +1,14 @@
+// binary literals, 1'000 separators... as in C23
+
+int main() {
+    double pi = 3.14159;
+    printf("separated: %d, hex: %d, octal: %d, binary: %d\n", 1'000'000, 0x100, 010, 0b1000);
+}
+
+// `const` without type is the same as `constexpr auto` in C23: a constant of the value's type
+
+int main() {
+    const SIZE = 8;                   // a named constant, usable as an array size
+    int grid[SIZE] = {1,2,3,4,5,6,7};
+    printf("%s\n", sizeof grid == 32 ? "true" : "false");
+}

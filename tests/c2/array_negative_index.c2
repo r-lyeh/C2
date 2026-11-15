@@ -1,0 +1,12 @@
+// array(T): a negative constant index counts from the end, as on a string; a plain pointer keeps C's meaning
+struct P { int x, y; };
+int main() {
+    array(int) a; a.push(1); a.push(2); a.push(3);
+    a[-1] = 30;
+    printf("%d %d %d\n", a[-1], a[-2], a[-3]);
+    array(P) ps; ps.push((P){1, 2}); ps.push((P){3, 4});
+    printf("%d %d\n", ps[-1].y, ps[-2].x);
+    int *raw = &a[1];
+    printf("%d\n", raw[-1]);
+    a.free(); ps.free();
+}

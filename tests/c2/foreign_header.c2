@@ -1,0 +1,9 @@
+// flags: -Iinc
+// a <header> that isn't the C standard's: looked for in -I (then CPATH, the system's), and read whole.  Its
+// static inline functions are compiled when used; its unused extern names are never looked for.
+#include <foreign/lib.h>
+int main() {
+    struct foreign_span s = {10, 5};
+    printf("end %lld, quad %d, ok %d, event %zu, size %zu\n", (long long)foreign_span_end(&s), foreign_quad(3),
+           FOREIGN_OK, sizeof(foreign_event), sizeof(foreign_size));
+}

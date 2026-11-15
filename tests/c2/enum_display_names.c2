@@ -1,0 +1,20 @@
+// [[name("...")]] on an enumerator: the text it has everywhere a name is used (name(), text(), T.value(),
+// saved files); one without keeps its own
+enum EWeaponMode : uint8 {
+    SemiAuto  [[name("Semi-Auto")]],
+    Burst     [[name("3-Round \"Burst\"")]],
+    FullAuto  [[name("Full Auto")]],
+    Safe = 9,
+};
+struct Gun { EWeaponMode mode; int ammo; };
+int main() {
+    EWeaponMode m = Burst;
+    printf("%s | %s | %s | %s\n", m.name(), FullAuto.text().data(), Safe.name(), SemiAuto.name());
+    printf("%d %d %d\n", (int)EWeaponMode.value("Full Auto"), (int)EWeaponMode.value("Safe"), (int)EWeaponMode.value("FullAuto", otherwise: 99));
+    Gun g = {FullAuto, 30};
+    string s = g.json5();
+    printf("%s\n", s.data());
+    Gun back = {0};
+    back.parse(s.data());
+    printf("%s %d\n", back.mode.name(), back.ammo);
+}

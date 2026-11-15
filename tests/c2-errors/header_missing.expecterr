@@ -1,0 +1,1 @@
+:2: error: cannot open include file <no_such_library/header.h>: not in the -I folders nor the system's (add its folder with -I)

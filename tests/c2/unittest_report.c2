@@ -1,0 +1,22 @@
+// runtime/unittest: suites, counts, failures listed with their values, assert() counted, exit code 1
+#import "runtime/unittest"
+struct P { int x, y; };
+int main() {
+    suite("numbers");
+    test(1 < 2);
+    test(2 < 1);
+    test(3 > 2, "never shown");
+    test(5 > 9, "n is %d", 5);
+    test_eq(0.1 + 0.2, 0.3);
+    test_eq(3, 3.0);
+}
+int main() {
+    suite("containers");
+    array(int) v;
+    v.push(1, 2, 3 ...);
+    test_eq(v.count(), 3);
+    test_eq(P(1, 2), P(1, 3));
+    string s = "ab";
+    test_eq(s, "ab");
+    test_eq(s, "abc");
+}

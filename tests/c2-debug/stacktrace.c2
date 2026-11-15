@@ -1,0 +1,15 @@
+// flags: -g
+// stacktrace(n, skip) (runtime/debug): the -g call stack as text, innermost first, or outermost first with -n
+void inner(void) {
+    string s = stacktrace(8);
+    printf("%s--\n", s.data());
+    s.free();
+    s = stacktrace(-8);
+    printf("%s--\n", s.data());
+    s.free();
+    s = stacktrace(1, 1);
+    printf("%s", s.data());
+    s.free();
+}
+void middle(void) { inner(); }
+int main() { middle(); }

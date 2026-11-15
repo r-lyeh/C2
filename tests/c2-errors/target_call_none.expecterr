@@ -1,0 +1,1 @@
+:4: error: 'make(...)' makes what? There is no 'make', and nothing here says which type to make: call vec3_make, or use it where its type is known (T x = make(...))

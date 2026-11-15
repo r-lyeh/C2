@@ -1,0 +1,53 @@
+// c2 without a file: a REPL.  Expressions show their value, declarations stay, statements run once.
+1 + 2
+"text"
+3.5 * 2
+int x = 5;
+x * 10
+x = x + 1;
+x
+int sq(int n) { return n * n; }
+sq(x)
+int sq(int n) {
+    return n * n * n;
+}
+sq(2)
+for (int i = 0; i < 3; i++)
+    printf("%d ", i);
+puts("");
+1 +
+    2
+int counter = printf("runs once\n");
+counter
+#define TWICE(v) ((v) * 2)
+TWICE(21)
+array(int) a;
+a.push(1, 2, 3 ...);
+a.push(4);
+a
+a.count()
+map(string, int) m;
+m["one"] = 1;
+m
+string s = "abc";
+s.append("def");
+s
+enum Color { RED, GREEN };
+enum Color c = GREEN;
+c
+struct Hero { string name; int hp; };
+struct Hero h = {"Ada", 75};
+h
+struct Hero { string name; int hp; int mana; };
+h
+h.mana = 10;
+h.mana
+double x = 2.5;
+x
+void hello(void) { puts("hello"); }
+hello()
+/* a comment alone */
+let big = 1LL << 40;
+big
+int later = h.mana * 2;
+later

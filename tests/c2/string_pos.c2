@@ -1,0 +1,7 @@
+// s.pos(), posi(), rpos(), rposi(): find()'s position plus 1, so 0 means not found and a match at the start is true
+int main() {
+    string str = "where is HERE, here";
+    if (long pos = str.pos("where")) printf("at %ld: %s\n", pos, &str[pos - 1]);
+    if (long pos = str.pos("here")) puts(&str[pos - 1]); else puts("not found");
+    printf("%ld %ld %ld %ld %ld\n", str.pos("nope"), str.posi("HERE"), str.rpos("here"), str.rposi("where"), str.pos("e", 3));
+}

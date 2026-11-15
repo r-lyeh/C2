@@ -1,0 +1,16 @@
+// [[complete]]: every call gives every argument, by position or by name (the defaults only document them)
+struct Window { int w, h; bool full; };
+[[complete]] Window open_window(int width = 640, int height = 480, bool fullscreen = false) {
+    return (Window){width, height, fullscreen};
+}
+struct P { int x, y; };
+[[complete]] void P_move(P *p, int dx = 0, int dy = 0) { p.x += dx; p.y += dy; }
+int main() {
+    Window a = open_window(800, 600, true);
+    Window b = open_window(height: 200, fullscreen: false, width: 300);
+    printf("%d %d %d / %d %d %d\n", a.w, a.h, a.full, b.w, b.h, b.full);
+    P p = {};
+    p.move(1, 2);
+    p.move(dy: 10, dx: 20);
+    printf("%d %d\n", p.x, p.y);
+}

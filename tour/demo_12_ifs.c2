@@ -1,0 +1,16 @@
+// if can declare what it tests, as in C++: the variable lives in the if (and its else) only.
+
+int main() {
+    const char *path = "saves/slot1.json5";
+    if (const char *slash = strchr(path, '/'))
+        printf("folder: %.*s\n", (int)(slash - path), path);
+}
+
+// A declaration, then a condition about it, after a ';'.
+
+int count() { return 5; }
+
+int main() {
+    if (int n = count(); n > 3) printf("%d is more than 3\n", n);
+    else printf("%d is 3 or less\n", n);
+}

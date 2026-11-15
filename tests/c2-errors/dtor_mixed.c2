@@ -1,0 +1,2 @@
+#import "runtime/string"
+int main(void) { string a = string("a"); return (int)(1 ? a : string("b")).len(); }

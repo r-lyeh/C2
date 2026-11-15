@@ -1,0 +1,11 @@
+// .c2: a number followed by .name() is a method call (int_f, double_f, float_f...); float literals keep their meaning
+int int_twice(int x) { return x * 2; }
+double double_half(double x) { return x / 2; }
+float float_third(float x) { return x / 3; }
+int int_shl(int x, int by = 1) { return x << by; }
+int main() {
+    printf("%d %g %g %d %d\n", 21.twice(), 21.0.half(), 21.f.third(), 0x10.twice(), 4.twice().twice());
+    printf("%d %d %d\n", 5.shl(), 5.shl(3), 5.shl(.by = 2));
+    printf("%g %g %g %g %g %g %g\n", 21., 21.e1, 21.e+1, 21.f, 1.5e-1, 0x1.8p3, 0x1.p1);
+    return 0;
+}

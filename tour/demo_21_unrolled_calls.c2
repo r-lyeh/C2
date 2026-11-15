@@ -1,0 +1,20 @@
+// f(a, b, ...) makes one call per argument: (f(a), f(b))
+
+int main() {
+    char *a = strdup("hello"), *b = strdup("unrolled"), *c = strdup("world");
+    puts(a, b, c ...); // same as puts(a), puts(b), puts(c)
+    free(a, b, c ...); // 3 unrolled free() calls
+}
+
+// Now with arguments
+// f(a, b, c ... [x, y]) makes one call per argument before the `...`, each with the ones after it:
+// (f(a, x, y), f(b, x, y), f(c, x, y)).  Those after it are evaluated once, before the first call.
+
+int next_id() { static int id; return ++id; }
+void spawn(const char *what, int id) { printf("%s #%d\n", what, id); }
+
+int main() {
+    spawn("orc", "bat", "slime" ... next_id());   // next_id() runs once: all three get ID:1
+    spawn("dragon", next_id());                   // ID:2
+}
+

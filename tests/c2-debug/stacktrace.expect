@@ -1,0 +1,9 @@
+inner() at stacktrace.c2:4
+middle() at stacktrace.c2:14
+main() at stacktrace.c2:15
+--
+main() at stacktrace.c2:15
+middle() at stacktrace.c2:14
+inner() at stacktrace.c2:7
+--
+middle() at stacktrace.c2:14

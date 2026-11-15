@@ -1,0 +1,4 @@
+// storing a named value whose type frees and cannot copy: two owners, one free too many
+typedef struct { char *p; } buf;
+[[destructor]] void buf_free(buf *b) { free(b->p); }
+int main() { buf a = {malloc(4)}; buf b = a; return 0; }

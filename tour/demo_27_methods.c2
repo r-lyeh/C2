@@ -1,0 +1,19 @@
+// x.f(a) calls T_f(x, a), for x a T: a method can be written anywhere, after the struct too, and
+// every type can have its own len(), print()... without clashing.  When T_f takes a pointer, &x is
+// passed, so it can change x.
+
+struct Vec { float x, y; };
+float Vec_len(Vec v) { return sqrtf(v.x * v.x + v.y * v.y); }
+
+struct Counter { int n; };
+void Counter_add(Counter *c, int k) { c.n += k; }
+
+int main() {
+    Vec v = {3, 4};
+    printf("%g\n", v.len());   // Vec_len(v): 5
+
+    Counter c;
+    c.add(5);                  // Counter_add(&c, 5)
+    c.add(2);
+    printf("%d\n", c.n);       // 7
+}

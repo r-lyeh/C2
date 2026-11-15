@@ -1,0 +1,7 @@
+asserting 1, debugging 0
+breakpoint
+assert 1: false at debug_assert.c2:13
+assert 2: hp >= 0 (hp went negative) at debug_assert.c2:15
+assert 3: hp >= 0 (hp -3, a printf message) at debug_assert.c2:16
+evaluated 0
+3 failed

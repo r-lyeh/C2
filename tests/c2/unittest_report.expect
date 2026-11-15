@@ -1,0 +1,9 @@
+numbers .F.FF. 3/6
+  unittest_report.c2:7: 2 < 1
+  unittest_report.c2:9: 5 > 9 (n is 5)
+  unittest_report.c2:10: 0.1 + 0.2: is 0.30000000000000004, expected 0.3
+containers .F.F 2/4
+  unittest_report.c2:18: P(1, 2): is P { x = 1, y = 2 }, expected P { x = 1, y = 3 }
+  unittest_report.c2:21: s: is "ab", expected "abc"
+
+5/10 passed

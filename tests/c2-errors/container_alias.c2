@@ -1,0 +1,3 @@
+// a local array(T) starting as another's alias: both would free the same memory
+struct H { array(int) bag; };
+int main() { H h = {0}; h.bag.push(1); array(int) a = h.bag; return (int)a.count(); }

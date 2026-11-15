@@ -1,0 +1,9 @@
+// Dir.name(v), Dir.value("NAME", otherwise = -1), Dir.count(): an enum's names both ways, as type calls
+enum Color { RED, GREEN = 5, BLUE };
+typedef enum { SMALL, BIG } Size;
+int main() {
+    printf("%s %lld %d\n", Color.name(GREEN), Color.value("BLUE"), Color.count());
+    printf("%s %lld %lld\n", Size.name(BIG), Size.value("SMALL"), Size.value("HUGE", 99));
+    Color c = Color.value("RED");
+    printf("%d %s\n", c, c.text().data());
+}

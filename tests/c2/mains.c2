@@ -1,0 +1,6 @@
+// several main()s: the modules' run first, sorted by the files' paths (inc/mains/a_first before
+// b_setup), then this file's, in order; the first that returns non-zero ends the program with its result
+#import "inc/mains/b_setup"
+#import "inc/mains/a_first"
+int main(int argc, char **argv, char **env) { printf("main: %s, env %s\n", argc > 1 ? argv[1] : "-", env && env[0] ? "yes" : "no"); return 3; }
+int main() { puts("not reached: the one before returned 3"); return 0; }

@@ -1,0 +1,34 @@
+// array(T), map(K, V) and set(K) share one vocabulary: count(), has(x), find(x), copy(), clear(),
+// free(), and for (x : c).  Adding and removing say what kind they are: a.push(v) / a.insert(i, v) /
+// a.erase(i) by position, m.set(k, v) / m.del(k) and s.add(k) / s.del(k) by key.
+
+int main() {
+    const char *names[] = {"ana", "bo", "cy"};
+    array(const char *) a;
+    map(const char *, int) m;
+    set(const char *) s;
+    for (int i = 0; i < 3; i++) {
+        a.push(names[i]);                                // at the end (a.insert(0, x): at the front)
+        m.set(names[i], (i + 1) * 10);                   // a key and its value
+        s.add(names[i]);                                 // a key
+    }
+
+    // the same questions, the same words
+    printf("count %zu %zu %zu\n", a.count(), m.count(), s.count());               // 3 3 3
+    printf("has bo %d %d %d\n", a.has("bo"), m.has("bo"), s.has("bo"));          // 1 1 1
+    printf("find cy %ld %ld\n", a.find("cy"), m.find("cy"));                      // 2 2: the position (-1: none)
+    printf("ana %s %d\n", a[0], *m.get("ana"));                                   // by position, by key
+
+    // the same loop: each element (an array's value, a map's {key, value}, a set's key)
+    for (const char *x : a) printf("%s ", x); puts("");
+    for (auto *e : m) printf("%s=%d ", e.key, e.value); puts("");
+    for (const char *k : s) printf("%s ", k); puts("");
+
+    // copies are deep and independent, clear() empties (keeping the memory), free() gives it back now
+    // (each local container frees itself where its block ends anyway)
+    array(const char *) b = a.copy();
+    a.erase(0); m.del("ana"); s.del("ana");
+    printf("after removing ana: %zu %zu %zu, the copy %zu\n", a.count(), m.count(), s.count(), b.count());
+    a.clear(); m.clear(); s.clear();
+    printf("cleared: %zu %zu %zu\n", a.count(), m.count(), s.count());
+}

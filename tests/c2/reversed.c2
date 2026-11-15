@@ -1,0 +1,22 @@
+// for (x : reversed(e)): e back to front: ranges (stepped too), arrays, array(T) by value or pointer, maps
+// (newest first), keys() and values(), sets, and text by its bytes; plus a by-value walk of owned items (borrowed)
+struct P { int x; string tag; };
+int main() {
+    for (int i : reversed(0..5)) printf("%d ", i); puts("");                // 4 3 2 1 0
+    for (int i : reversed(5..0)) printf("%d ", i); puts("");                // 1 2 3 4 5
+    for (int i : reversed(0..10..4)) printf("%d ", i); puts("");            // 8 4 0
+    for (int i : reversed(10..0..-3)) printf("%d ", i); puts("");           // 1 4 7 10
+    for (unsigned i : reversed(0..3)) printf("%u ", i); puts("");         // 2 1 0
+    int n = 0; for (int i : reversed(0..n)) printf("x"); puts("(empty)");
+    int arr[] = {1, 2, 3};
+    for (int v : reversed(arr)) printf("%d ", v); puts("");
+    array(P) ps; ps.push(P(1, "a"), P(2, "b"), P(3, "c") ...);
+    for (auto *p : reversed(ps)) p.x *= 10;
+    for (P p : reversed(ps)) printf("%d%s ", p.x, p.tag.data()); puts("");
+    map(const char *, int) m; m.set("one", 1); m.set("two", 2);
+    for (auto *e : reversed(m)) printf("%s=%d ", e.key, e.value); puts("");
+    for (const char *k : reversed(m.keys())) printf("%s ", k); puts("");
+    set(int) s; s.add(7, 8 ...); for (int k : reversed(s)) printf("%d ", k); puts("");
+    string t = "abc"; for (char c : reversed(t)) putchar(c); for (char c : reversed("xyz")) putchar(c); puts("");
+    array(int) empty; for (int v : reversed(empty)) printf("never"); puts("ok");
+}

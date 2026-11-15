@@ -1,0 +1,4 @@
+// make(...) where nothing says which type it makes: an error that names the T_make there are
+struct vec3 { float x, y, z; };
+vec3 vec3_make(const char *s) { vec3 v = {0}; return v; }
+int main() { auto v = make("{1,2,3}"); }

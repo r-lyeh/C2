@@ -1,0 +1,6 @@
+1 a tag long enough to live on the heap
+2 and another one, long as well
+1 a tag long enough to live on the heap
+2 and another one, long as well
+one a value that owns its text, past the inline size
+and another one, long as well

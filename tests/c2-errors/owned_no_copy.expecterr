@@ -1,0 +1,1 @@
+:4: error: 'buf' has a [[destructor]] and no [[copy]]: this variable would free what the other one owns (give buf a [[copy]], or point to it)

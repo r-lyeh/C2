@@ -1,0 +1,5 @@
+/* .c2 file: the C² extensions are on */
+#if !defined(__C2C__) || __C2__ < 202611
+#error "__C2C__ and __C2__ (202611 or later) must be defined in .c2 files"
+#endif
+int main(void) { return 0; }

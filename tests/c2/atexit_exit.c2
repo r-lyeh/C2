@@ -1,0 +1,6 @@
+// exit() runs them too
+void bye(void) { puts("bye"); }
+int main() {
+    atexit(bye);
+    exit(3);
+}

@@ -1,0 +1,4 @@
+// two overloads that fit a call equally: an error naming them (a char converts to long and to double alike)
+void f(int a, long b) {}
+void f(int a, double b) {}
+int main() { f(1, 'c'); }

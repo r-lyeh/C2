@@ -1,0 +1,21 @@
+// The C23 preprocessor: #embed a file's bytes, __VA_OPT__, #elifdef; __C2__ and __C2C__ tell C² apart.
+
+#define LOG(fmt, ...) printf(fmt "\n" __VA_OPT__(,) __VA_ARGS__)
+
+int main() {
+    static const char me[] = {
+#embed __FILE__ limit(23)
+    , 0 };
+    LOG("this file starts with \"%s\"", me);
+    LOG("__VA_OPT__ drops the comma when there are no arguments");
+#ifdef __C2__
+    LOG(".C2 file (v%d)", __C2__);
+#else
+    LOG(".C file");
+#endif
+#ifdef __C2C__
+    LOG("compiled by C2.c (v%d)", __C2C__);
+#elifdef __GNUC__
+    LOG("compiled by gcc");
+#endif
+}

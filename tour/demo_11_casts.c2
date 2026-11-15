@@ -1,0 +1,7 @@
+// A cast can be written as a call, as in C++: int(3.9) is (int)3.9.  It works for any type that is a
+// single word (int, float, u8, size_t, a typedef...): a struct's T(...) is its constructor instead.
+
+int main() {
+    double d = 3.9;
+    printf("%d %g %u\n", int(d), float(7) / 2, u8(300));   // 3 3.5 44
+}

@@ -1,0 +1,9 @@
+// Any value can make a method call, literals included: 21.twice() is int_twice(21).
+// The prefix is the receiver's type: int_, double_, str_ for a char *, vec2_ for a vec2, etc...
+
+int int_twice(int x) { return 2 * x; }
+size_t str_chars(const char *s) { return strlen(s); }
+
+int main() {
+    printf("%d %zu %d\n", 21.twice(), "hello".chars(), 3.twice().twice());   // 42 5 12
+}

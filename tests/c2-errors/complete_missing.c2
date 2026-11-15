@@ -1,0 +1,3 @@
+// [[complete]]: a call that leaves an argument to its default is an error
+[[complete]] int area(int w = 1, int h = 1) { return w * h; }
+int main() { return area(w: 3); }

@@ -1,0 +1,8 @@
+3-Round "Burst" | Full Auto | Safe | Semi-Auto
+2 9 99
+{
+  mode: "Full Auto",
+  ammo: 30,
+}
+
+Full Auto 30

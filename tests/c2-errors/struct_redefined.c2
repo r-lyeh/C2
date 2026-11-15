@@ -1,0 +1,4 @@
+// a struct defined twice in one scope, differently: an error (the same twice is fine, C23)
+struct P { int x; };
+struct P { long x; };
+int main() { return 0; }

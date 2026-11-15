@@ -1,0 +1,24 @@
+// eval("..."): an expression over the program's own globals and functions, from text: a console, a debug
+// menu or a cheat line typed at run time can read and change the running program.  Paths reach into
+// globals (hero.bag[1]), calls run functions by name, an enum compares with an enumerator's name, and
+// global = value sets it.  Nothing is compiled: it reads the program's reflection tables.
+
+enum Class { WARRIOR, MAGE };
+struct Hero { string name; int hp; Class cls; array(int) bag; };
+Hero hero;
+void heal(Hero *h, int amount) { h.hp += amount; }
+
+int main() {
+    hero.name = string("Ada");
+    hero.hp = 70;
+    hero.cls = MAGE;
+    hero.bag.push(5, 9 ...);
+    eval("puts('hello')");                                   // a call
+    const char *lines[] = {"hero.hp * 2", "hero.hp > 50 && hero.cls == MAGE", "'bag: ' + hero.bag[1]",
+                           "heal(hero, 20)", "hero.hp = hero.hp + 10", "hero", "hero.mana"};
+    for (const char *line : lines) {
+        string out, errors;
+        if (eval(line, &out, &errors)) printf("%-34s %s\n", line, out.data());
+        else printf("%-34s Expected error: %s", line, errors.data());
+    }
+}

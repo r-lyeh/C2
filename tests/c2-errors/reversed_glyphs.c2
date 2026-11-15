@@ -1,0 +1,2 @@
+// glyphs walk forward only, for now
+int main() { string s = "héllo"; for (string g : s.glyphs().reversed()) puts(g.data()); }

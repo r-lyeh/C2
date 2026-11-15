@@ -1,0 +1,18 @@
+// set(K): a map with keys only; add says whether the key is new.
+
+int main() {
+    set(int) seen;
+    for (int i = 0; i < 10; i++) seen.add(i % 3);
+    printf("%zu distinct, has 2: %d\n", seen.count(), seen.has(2));   // 3, 1
+
+    // for (T x : set) walks its items: T x copies each one, T *x points at it, so it can be changed.
+    for (int it : seen) printf("%d\n", it);
+
+    // set algebra: a new set from two (each walks the smaller one); += -= ^= &= change the left one
+    set(int) a, b;
+    a.add(1, 2, 3 ...);
+    b.add(3, 4 ...);
+    printf("%zu %zu %zu %zu\n", (a + b).count(), (a & b).count(), (a - b).count(), (a ^ b).count());   // 4 1 2 3
+    a -= b;                                  // a: 1 2
+    for (int it : a) printf("%d\n", it);
+}

@@ -1,0 +1,19 @@
+// overloading by the whole signature: arity, types after the first, ..., void, defaults and named arguments
+struct vec2 { float x, y; };
+void show(int x) { printf("int %d\n", x); }
+void show(int x, int y) { printf("int,int %d %d\n", x, y); }
+void show(const char *s) { printf("str %s\n", s); }
+void show(const char *fmt, ...) { va_list ap; va_start(ap, fmt); printf("fmt "); vprintf(fmt, ap); va_end(ap); puts(""); }
+void show(vec2 v, float k = 1) { printf("vec2 %g %g\n", v.x * k, v.y * k); }
+void show(void) { puts("nothing"); }
+void vec2_scale(vec2 *v, float k) { v.x *= k; v.y *= k; }          // methods with one receiver, two forms
+void vec2_scale(vec2 *v, vec2 k) { v.x *= k.x; v.y *= k.y; }
+int main() {
+    show(1); show(1, 2); show("hi 100%"); show("n=%d", 5);
+    show(vec2(1, 2)); show(vec2(1, 2), k: 3); show();
+    show('a'); show((short)7);                                    // promotions: the int one
+    vec2 v = {1, 1}; v.scale(2); v.scale(vec2(3, 4)); show(v);
+    string s = "hp";
+    s.append(" %d", 30).append(" 100%").append_n("abc", 1);        // printf's, then as it is
+    printf("%s\n", s.data());
+}

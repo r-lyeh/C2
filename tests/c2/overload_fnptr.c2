@@ -1,0 +1,24 @@
+// an overloaded name as a function pointer: the target's type picks the one (an initializer, &f, an
+// assignment, an argument, a return, a cast), in both kinds of overload set
+struct vec2 { float x, y; };
+void load(vec2 *v) { printf("vec2 %g\n", v.x); }
+void load(int *n) { printf("int %d\n", *n); }
+void say(const char *s) { printf("[%s]\n", s); }
+void say(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); puts(""); }
+void apply(void (*fn)(int *), int x) { fn(&x); }
+void (*pick(void))(vec2 *) { return load; }
+int main() {
+    void (*fv)(vec2 *) = load;
+    void (*fi)(int *) = &load;
+    vec2 v = {1.5}; int n = 7;
+    fv(&v); fi(&n);
+    fi = load; fi(&n);
+    apply(load, 9);
+    pick()(&v);
+    void (*s1)(const char *) = say;
+    void (*s2)(const char *, ...) = say;
+    s1("100%"); s2("%d%%", 50);
+    typedef void (*int_loader)(int *);
+    ((void (*)(vec2 *))load)(&v);                 // a cast picks one too
+    ((int_loader)&load)(&n);
+}

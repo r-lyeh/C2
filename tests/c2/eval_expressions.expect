@@ -1,0 +1,21 @@
+hero.hp * 2                        -> 140
+max_hp(hero) - hero.hp             -> 60
+hero.hp > 50 && hero.cls == MAGE   -> true
+hero.cls                           -> MAGE
+hero.speed * 2                     -> 3
+'hp: ' + hero.hp                   -> "hp: 70"
+hero.bag[1] + level                -> 12
+hero.name == 'Ada'                 -> true
+(1 + 2) * 3 % 4                    -> 1
+-hero.hp                           -> -70
+!true || 7 / 2 == 3                -> true
+heal(hero, 5)                      -> 
+hero.hp                            -> 75
+hero.hp = hero.hp + 10             -> 85
+hero.cls = WARRIOR                 -> WARRIOR
+hero.name                          -> "Ada"
+hero                               -> Hero { name = "Ada", hp = 85, speed = 1.5, cls = WARRIOR, bag = [5, 9] }
+nobody + 1                         -> ERROR no such global 'nobody' at the end
+hero.hp / 0                        -> ERROR division by zero at the end
+hero.hp +                          -> ERROR a value expected at the end
+1 == 'x'                           -> ERROR these two can't be compared at the end

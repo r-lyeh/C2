@@ -1,0 +1,14 @@
+// let is auto: the runtime's #define let auto (let x = 1; let *p = &v; for (let x : a)); .c files keep let as a name
+struct vec3 { float x, y, z; };
+int main() {
+    let n = 41;
+    let v = vec3(1, 2, 3);
+    let *p = &v;
+    const let name = "let";
+    let total = 0;
+    for (let i = 0; i < 3; i++) total += i;
+    array(int) a; a.push(1, 2 ...);
+    for (let x : a) total += x;
+    for (let *x : a) *x *= 2;
+    printf("%d %g %g %s %d %d\n", n + 1, v.z, p.y, name, total, a[1]);
+}

@@ -1,0 +1,1 @@
+int main(int argc, char **argv) { printf("b_setup: %d argument(s)\n", argc - 1); if (argc > 1) argv[1] = "changed"; return 0; }

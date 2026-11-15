@@ -1,0 +1,1 @@
+:2: error: a string is a 'const char *' only as a call's argument (puts(s)); here, x.data() is its text, valid while x is (a temporary's ends with the statement)

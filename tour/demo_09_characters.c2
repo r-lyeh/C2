@@ -1,0 +1,11 @@
+// Multi-character constants, up to 8 characters (64-bit) packed in source order: readable tags, usable as case labels.
+
+int main() {
+    char str1[] = u8"This is unicode (你好，世界 🖐🏻)";
+    wchar_t str2[] = L"This is deprecated, yet supported";
+    long long tag2 = 'SV';
+    long long tag4 = 'SAVE';
+    long long tag8 = 'SAVEGAME';
+    printf("%llx\n", tag8);   // 5341564547414d45
+    switch (tag8) { case 'SAVEGAME': puts("a save game"); }
+}

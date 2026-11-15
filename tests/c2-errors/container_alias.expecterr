@@ -1,0 +1,1 @@
+:3: error: 'a' would free what another value owns: take a copy (x.copy()), or point to it (int * *p = &x)

@@ -1,0 +1,11 @@
+a + b: gold=7 hp=99 mp=5 xp=0
+b + a: gold=7 hp=10 mp=5 xp=0
+a & b: hp=10
+b & a: hp=99
+a - b: mp=5 xp=0
+a ^ b: gold=7 mp=5 xp=0
+chain: mp=5 xp=0
+c += b: gold=7 hp=99 mp=5 xp=0
+c -= b: mp=5 xp=0
+c ^= a: hp=10
+a &= b: hp=10

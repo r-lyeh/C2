@@ -1,0 +1,29 @@
+// The runtime (runtime/) is made of modules. Its string: 23 bytes inline, longer ones on the heap; += and ==
+// work, and methods chain.  Like every local that owns something, a string frees itself where its block
+// ends.
+
+int main() {
+    string s = "hello"; // equivalent to = string("hello")
+    s += ", world";
+
+    puts(s); // implicit (const char *)s.data()
+
+    printf("%s %zu %d %s\n", s.data(), s.len(), s == "hello, world", s.is_long() ? "heap" : "inline");
+    s.append(", now long enough for the heap").append(" (%d)", 2026);   // the text as it is, then printf's
+    printf("%s %zu %s\n", s.data(), s.len(), s.is_long() ? "heap" : "inline");
+
+    // One loop for everything: for (T x : things).
+    // Text walks as bytes (char) or as Unicode characters (u32). 
+    // T x copies each one, T *x points at it, so it can be changed.
+
+    string word = string("añil");
+    for (char c : word) printf("%02x ", (unsigned char)c); printf("| ");
+    for (u32 c : word) printf("U+%04X ", c);               puts("");
+    for (u32 c : word.reversed()) printf("U+%04X ", c);            // back to front, nothing copied
+    word.reverse();                                                // in place, by characters: "liña"
+    puts(word);
+
+    // A glyph is what a reader sees as one character: an accent, a skin tone, a flag can join it.
+    string emoji = "👍🏽🇪🇸e\u0301";
+    for (string g : emoji.glyphs()) printf("[%s] ", g.data());   // [👍🏽] [🇪🇸] [é]
+}

@@ -1,0 +1,8 @@
+// a script's atexit handlers run, newest first, before its code is released (c2 releases it after main)
+void first(void) { puts("first, last to run"); }
+void second(void) { puts("second"); }
+int main() {
+    atexit(first);
+    atexit(second);
+    puts("main");
+}

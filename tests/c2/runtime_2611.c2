@@ -1,0 +1,38 @@
+// C² 202611 runtime: string constructors, split/join, try() with 0, 1 and 2 arguments, [[weak]] defaults,
+// array(string).free() freeing its strings, eval() of a C function the program uses, match/find/count/lines
+[[weak]] void greet(const char *who) { printf("hello, %s\n", who); }
+void greet(const char *who) { printf("before\n"); greet.weak(who); printf("after\n"); }   // replaces it; greet.weak(): the default
+[[weak]] int only_default(int x) { return x * 10; }
+void none(void) { throw(3); }
+void one(void *p) { printf("one %s\n", (char *)p); }
+void two(void *a, void *b) { printf("two %s %s\n", (char *)a, (char *)b); throw(7); }
+int main() {
+    int hp = 7;
+    string a = string(), b = string("classic"), c = string(f"preferred {hp}"), d = string("variadic %s %d", "constructor", hp), e = string(NULL);
+    printf("[%s] [%s] [%s] [%s] [%s]\n", a.data(), b.data(), c.data(), d.data(), e.data());
+    string date = "20/12/2026 13:30", odd = "20/:/12/2026 13:30";
+    array(string) t1 = date.split(":/ "), t2 = odd.split(":/ ", 1), solo = NULL;
+    for (string *t : t1) printf("[%s]", t.data());
+    puts("");
+    for (string *t : t2) printf("[%s]", t.data());
+    puts("");
+    solo.push(string("solo"));
+    string j = t1.join("+"), j1 = solo.join("+"), j0 = t2.join("");
+    printf("%s [%s] [%s]\n", j.data(), j1.data(), j0.data());
+    int r0 = try(none), r1 = try(one, "x"), r2 = try(two, "a", "b");
+    printf("try: %d %d %d\n", r0, r1, r2);
+    greet("you");
+    printf("%d\n", only_default(4));
+    string out = {};
+    eval("strlen(\"hello\")", &out);
+    printf("eval: %s\n", out.data());
+    string f = "Photo.PNG", lt = "one\r\ntwo\n\nfour\n", ba = "banana";
+    printf("%d %d %d %d\n", f.match("*.PNG"), f.match("*.png"), f.matchi("*.png"), f.match("Photo?PNG"));
+    printf("%ld %ld %ld %ld %ld %zu\n", ba.find("an"), ba.find("an", 2), ba.rfind("an"), ba.find("x"), f.findi("png"), ba.count('a'));
+    array(string) ls = lt.lines();
+    for (string *l : ls) printf("[%s]", l.data());
+    puts("");
+    ls.free(); f.free(); lt.free(); ba.free();
+    a.free(); b.free(); c.free(); d.free(); e.free(); date.free(); odd.free(); t1.free(); t2.free(); solo.free();
+    j.free(); j1.free(); j0.free(); out.free();
+}

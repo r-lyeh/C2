@@ -1,0 +1,28 @@
+// map algebra: A + B (B's value on a shared key), A & B and A - B (A's values), A ^ B, and the in-place forms;
+// each walks the smaller map
+int by_text(const void *x, const void *y) { return strcmp(((string *)x).data(), ((string *)y).data()); }
+void show(const char *what, map(string, string) m) {
+    array(string) keys;
+    map_foreach(m, e) keys.push(f"{e->key.data()}={e->value.data()}");
+    keys.sort(by_text);
+    printf("%s:", what);
+    for (auto *k : keys) printf(" %s", k.data());
+    puts("");
+}
+int main() {
+    map(string, string) a, b;
+    a.set("hp", "10"); a.set("mp", "5"); a.set("xp", "0");
+    b.set("hp", "99"); b.set("gold", "7");
+    show("a + b", a + b);
+    show("b + a", b + a);
+    show("a & b", a & b);
+    show("b & a", b & a);
+    show("a - b", a - b);
+    show("a ^ b", a ^ b);
+    show("chain", (a + b) - b);                    // a temporary used up, not copied
+    map(string, string) c = a.copy();
+    c += b; show("c += b", c);
+    c -= b; show("c -= b", c);
+    c ^= a; show("c ^= a", c);
+    a &= b; show("a &= b", a);
+}

@@ -1,0 +1,4 @@
+// .super() was renamed .weak()
+[[weak]] void on_save(const char *file) {}
+void on_save(const char *file) { on_save.super(file); }
+int main() { on_save("x"); }

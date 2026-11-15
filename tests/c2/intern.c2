@@ -1,0 +1,8 @@
+// intern(): one pointer per distinct text: intern(s), intern(s, len), intern(&str) / str.intern(); intern_count, intern_free
+int main() {
+    string name = "sword";
+    const char *text = "a sword!";
+    const char *a = intern("sword"), *b = intern(name.data(), name.len()), *c = name.intern(), *d = intern(text + 2, 5), *e = intern(&name);
+    printf("%d %d %d %d %s %zu\n", a == b, b == c, c == d, d == e, e, intern_count());
+    intern_free();
+}

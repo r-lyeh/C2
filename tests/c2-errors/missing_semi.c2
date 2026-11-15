@@ -1,0 +1,4 @@
+// a missing ; is reported on the line that misses it, not the next token's
+int main() {
+    int x = 3
+}

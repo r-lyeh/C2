@@ -1,0 +1,4 @@
+// no overload takes these arguments: a pointer never fits an integer
+void g(int a) {}
+void g(int a, int b) {}
+int main() { int x; g(&x); }

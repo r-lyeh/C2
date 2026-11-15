@@ -1,0 +1,12 @@
+// for (P p : items) with P owning a string: p is a borrowed copy of each item, never freed by the loop
+struct P { int x; string tag; };
+int main() {
+    array(P) ps;
+    ps.push(P(1, "a tag long enough to live on the heap"), P(2, "and another one, long as well") ...);
+    for (P p : ps) printf("%d %s\n", p.x, p.tag.data());
+    for (P p : ps) printf("%d %s\n", p.x, p.tag.data());     // still there
+    map(string, P) byname;
+    byname.set(string("one"), P(3, "a value that owns its text, past the inline size"));
+    for (auto e : byname) printf("%s %s\n", e.key.data(), e.value.tag.data());
+    printf("%s\n", ps[1].tag.data());
+}

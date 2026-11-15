@@ -1,0 +1,3 @@
+// a <header> that is neither the C standard's nor found (-I, CPATH, the system's): an error now, not ignored
+#include <no_such_library/header.h>
+int main() { return 0; }

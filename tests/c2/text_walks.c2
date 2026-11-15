@@ -1,0 +1,41 @@
+// text backwards by its UTF-8 characters, .reversed() as reversed(), reverse() in place, and glyphs:
+// what reads as one character (Unicode's extended grapheme clusters)
+int main() {
+    string word = "añil→😀";
+    for (u32 c : reversed(word)) printf("U+%04X ", c);
+    puts("");
+    for (u32 c : word.reversed()) printf("U+%04X ", c);
+    puts("");
+    for (char c : "abc".reversed()) putchar(c);
+    for (u32 c : "héllo".reversed()) putchar(c < 128 ? (int)c : '_');
+    char buf[8] = "xyz";
+    for (u32 c : buf.reversed()) putchar((int)c);
+    puts("");
+    array(int) a;
+    a.push(1, 2, 3 ...);
+    for (int x : a.reversed()) printf("%d ", x);
+    for (int i : (0..10..4).reversed()) printf("%d ", i);
+    puts("");
+
+    word.reverse();
+    puts(word.data());                                   // 😀→liña
+    array(string) names;
+    names.push(string("ana"), string("bo"), string("cy") ...);
+    names.reverse();                                     // the strings move, nothing copied or freed
+    for (string *n : names) printf("%s ", n.data());
+    array(int) none;
+    none.reverse();
+    printf("%d\n", (int)none.count());
+
+    // e + a combining accent, a thumb with its skin tone, a flag, a family (25 bytes), \r\n, Hangul jamo
+    string s = "é👍🏽🇪🇸👨‍👩‍👧‍👦\r\n각!";
+    int n = 0;
+    for (string g : s.glyphs()) printf("%d:%zu ", n++, g.len());
+    puts("");
+    array(string) gs = s.glyphs();
+    printf("%d glyphs, the 4th: %s\n", (int)gs.count(), gs[3].data());
+    const char *z = "🇫🇷🇩🇪x";
+    for (string g : z.glyphs()) printf("[%s]", g.data());
+    puts("");
+    for (string g : "".glyphs()) puts("never");
+}

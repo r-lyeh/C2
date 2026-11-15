@@ -1,0 +1,21 @@
+// runtime/debug: breakpoint(), debugging(), asserting(), assert() with the condition's text and the caller's line, and the
+// [[weak]] hooks __on_breakpoint / __on_assert a program replaces (__on_assert.weak(): the default)
+int fails;
+void __on_assert(const char *message, const char *location) {
+    fails++;
+    printf("assert %d: %s at %s\n", fails, message, strrchr(location, '/') ? strrchr(location, '/') + 1 : location);
+}
+void __on_breakpoint(void) { puts("breakpoint"); }
+int main() {
+    printf("asserting %d, debugging %d\n", asserting(), debugging());
+    breakpoint();
+    assert(1 + 1 == 2);
+    assert(false);
+    int hp = -3;
+    assert(hp >= 0, "hp went negative");
+    assert(hp >= 0, "hp %d, %s", hp, "a printf message");
+    int evaluated = 0;
+    assert(hp < 0, "%d", evaluated++);                   // holds: its message's arguments aren't evaluated
+    printf("evaluated %d\n", evaluated);
+    printf("%d failed\n", fails);
+}
