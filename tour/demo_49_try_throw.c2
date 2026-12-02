@@ -1,0 +1,26 @@
+// try/throw: throw(code) returns at once through every call in between, up to try(), which returns the
+// code (0: no throw).  Like a coroutine's yield it leaves code midway, but for good, and cleanly: the
+// defers it passes run, and their temporaries are destroyed.  A throw with no try around it is a bug: the
+// program says so and aborts.
+
+void good() {
+    puts("still alive");
+}
+
+void fail() {
+    defer puts("end of turn");                      // runs on a throw too
+    throw(404);
+    puts("about to fail");
+    NULL[1] = 42;
+}
+
+void fail_with_args(void *text) {
+    defer printf("end of turn [%s]\n", (const char *)text);       // runs on a throw too
+    throw(404);
+}
+
+int main() {
+    printf("good() throws: %d\n", try( good ));
+    printf("fail() throws: %d\n", try( fail ));
+    printf("fail_with_args() throws: %d\n", try( fail_with_args, "bye" ));
+}

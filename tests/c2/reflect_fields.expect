@@ -1,0 +1,8 @@
+x=3 y=4 
+[name "Ada"] [hp 75] [pos Vec { x = 3, y = 4 }] [a 0] 
+ints: 75
+hp changed
+b changed
+lo.x=10 lo.y=20 hi.x=30 hi.y=40 
+lo+0 hi+8 first
+hi

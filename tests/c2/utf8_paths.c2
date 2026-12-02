@@ -1,0 +1,36 @@
+// file names are UTF-8 on every system (on Windows through the wide-character calls): fopen, mkdir,
+// chdir, getcwd, access, rename, remove, unlink, rmdir; and POSIX's <sys/stat.h>: stat(), S_ISDIR...
+#include <sys/stat.h>
+
+int main() {
+    const char *dir = "c2_test_dir_ñandú", *file = "c2_test_dir_ñandú/café_ü€.txt", *moved = "c2_test_dir_ñandú/naïve 日本.txt";
+    remove(file); remove(moved); rmdir(dir);           // (an earlier run that stopped midway)
+
+    printf("mkdir: %d\n", mkdir(dir, 0755));
+    struct stat st;
+    printf("stat(dir): %d, a folder: %d, a file: %d\n", stat(dir, &st), S_ISDIR(st.st_mode), S_ISREG(st.st_mode));
+
+    FILE *f = fopen(file, "wb");
+    printf("fopen for writing: %s\n", f ? "ok" : "failed");
+    fputs("hola, señor 👋\n", f);
+    fclose(f);
+    printf("stat(file): %d, a file: %d, size %lld\n", stat(file, &st), S_ISREG(st.st_mode), (long long)st.st_size);
+    printf("access: %d\n", access(file, R_OK));
+
+    char line[64] = {0};
+    f = fopen(file, "rb");
+    fgets(line, sizeof line, f);
+    fclose(f);
+    printf("read back: %s", line);
+
+    printf("rename: %d, the old name: %d, the new: %d\n", rename(file, moved), access(file, F_OK) == 0, access(moved, F_OK) == 0);
+
+    char here[1024], there[1024];
+    getcwd(here, sizeof here);
+    printf("chdir: %d\n", chdir(dir));
+    getcwd(there, sizeof there);
+    printf("getcwd ends with the folder: %d\n", strlen(there) >= strlen(dir) && !strcmp(there + strlen(there) - strlen(dir), dir));
+    chdir(here);
+
+    printf("unlink: %d, rmdir: %d, gone: %d\n", unlink(moved), rmdir(dir), stat(dir, &st) != 0);
+}

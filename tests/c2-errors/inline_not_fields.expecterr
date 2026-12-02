@@ -1,0 +1,1 @@
+:2: error: [[inline]] goes on a for (f : T.fields()), the loop the compiler writes out once per field

@@ -1,0 +1,1 @@
+:3: error: '.xy' reads 2 floats: declare a struct of 2 of them for it (struct vec2 { float x, y; })

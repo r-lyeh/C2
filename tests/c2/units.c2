@@ -1,0 +1,21 @@
+// units: [[suffix]] functions, 10km is km(10); a struct per unit keeps them apart  (MR)
+struct meters  { double v; };
+struct seconds { double v; };
+struct mps     { double v; };
+[[suffix]] meters  m(double v)   { return meters(v); }
+[[suffix]] meters  km(double v)  { return meters(v * 1000); }
+[[suffix]] meters  ft(double v)  { return meters(v * 0.3048); }
+[[suffix]] seconds s(double v)   { return seconds(v); }
+[[suffix]] seconds min(double v) { return seconds(v * 60); }
+[[suffix]] size_t  KiB(size_t n) { return n << 10; }          // an integer one
+[[suffix]] double  pct(double p) { return p / 100; }
+[[suffix]] double  deg(double d) { return d * M_PI / 180; }   // math is fine: sin, sqrt...
+[[operator+]] meters meters_add(meters a, meters b) { return meters(a.v + b.v); }
+[[operator/]] mps meters_per(meters d, seconds t) { return mps(d.v / t.v); }
+int main() {
+    meters d = 3km + 250m + 10ft;
+    mps v = 42.195km / 130min;
+    printf("%.3f m, %.2f m/s, %zu bytes, %g\n", d.v, v.v, 64KiB, 50pct);
+    printf("%.4f %.1f\n", sin(90deg), 2.5km.v);                // a unit's value: a struct, its members
+    printf("%lu %g %d %lld\n", 10ul, 1.5f, 0x1F, 3ll);          // C's own suffixes stay C's
+}

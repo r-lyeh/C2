@@ -1,0 +1,1 @@
+:3: error: member(x, v): v isn't a field the compiler is writing a loop out for here (a for (auto v : T.fields()) whose body uses member()); at run time: x.find(v.name)

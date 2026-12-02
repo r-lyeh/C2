@@ -1,0 +1,15 @@
+// runtime/units: quantities, their operators, constants (MR)
+#import "runtime/units"
+char buf[4KiB];
+int main() {
+    meters run = 42km + 195m;
+    seconds t = 2h + 50min;
+    mps pace = run / t;
+    printf("%g km in %g h: %.2f m/s, %.1f km/h\n", run / 1km, t / 1h, pace.mps, pace / 1kmh);
+    printf("%g ft, %g mi, %zu, %g\n", 1mi / 1ft, run / 1mi, sizeof buf, sin(30deg));
+    meters2 field = 100m * 60m;
+    printf("%g ha, %g lb, fever: %d, %.1f F\n", field / 1ha, 1kg / 1lb, 38.5degC > 100degF, fahrenheit(37degC));
+    run.print(); puts("");
+    print(-3km, 2.5s, 1kmh ...); puts("");
+    printf("%d %d\n", 1km == 1000m, 3ft < 1m);
+}

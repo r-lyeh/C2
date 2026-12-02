@@ -1,0 +1,3 @@
+// member(x, f) only in a loop the compiler writes out per field
+struct Vec { float x, y; };
+int main() { Vec v = {}; for (auto f : v.fields()) printf("%s\n", f.name); return (int)member(v, v); }

@@ -1,0 +1,10 @@
+// countof(T.fields()): the fields reflection lists ([[skip]] ones left out, an anonymous member's
+// own), a constant: an array's size, an enum, static_assert; the same as T.fields().count()
+struct Hero { int hp; float x; char name[8] [[skip]]; struct { int a, b; }; };
+enum { N = countof(Hero.fields()) };
+char names[countof(Hero.fields())];
+static_assert(countof(Hero.fields()) == 4);
+int main() {
+    int k = countof(Hero.fields());
+    printf("%d %zu %d %d\n", N, sizeof names, (int)Hero.fields().count(), k);
+}

@@ -1,0 +1,8 @@
+// T.reflect(), x.reflect(), p->reflect(): reflect(T)
+typedef enum { NORTH, EAST } Dir;
+typedef struct { int hp; float x; } Hero;
+int main() {
+    Hero h = {}, *p = &h;
+    for (auto f : Hero.reflect()) printf("%s ", f.name);
+    printf("%s %s %s %d\n", Dir.reflect()->name, p->reflect()->name, h.reflect()->name, Hero.reflect() == reflect(h));
+}

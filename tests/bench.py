@@ -8,6 +8,10 @@
 Each benchmark is NAME.c with NAME.arg (a shell snippet that echoes the arguments) and, usually,
 NAME.expect (expected stdout).  JIT runners (c2, c2m) are timed compile+run; --cc compilers are
 built first and only the run is timed.  Results: a table on stdout and bench_results.csv.
+
+Where `perf` works (Linux), each run is also counted in instructions (perf stat -e instructions:u);
+on Windows in CPU cycles (QueryProcessCycleTime, the process's own, all its threads).  Either is steadier
+than seconds on a busy or throttled machine, so a 2% change shows.  --counts off: seconds only.
 """
 import argparse, os, re, shutil, subprocess, sys, tempfile, time
 
@@ -33,16 +37,71 @@ def find_tool(name):
     return None
 
 
-def run(cmd, cwd, timeout):
-    t0 = time.perf_counter()
+def perf_works():
+    """perf stat counts user instructions here (installed, and perf_event_paranoid lets us)"""
+    if os.name == 'nt' or not shutil.which('perf'):
+        return False
+    fd, out = tempfile.mkstemp(prefix='c2-perf-'); os.close(fd)
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=timeout, shell=isinstance(cmd, str))
+        p = subprocess.run(['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', out, '--', 'true'], capture_output=True, timeout=20)
+        return p.returncode == 0 and read_count(out) is not None
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    finally:
+        os.remove(out)
+
+
+def cycles_work():
+    """Windows: QueryProcessCycleTime answers for a process of ours"""
+    if os.name != 'nt':
+        return False
+    try:
+        import ctypes
+        n = ctypes.c_ulonglong(0)
+        return bool(ctypes.windll.kernel32.QueryProcessCycleTime(ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(n)))
+    except (OSError, AttributeError):
+        return False
+
+
+def process_cycles(p):
+    """the CPU cycles a finished process used (its handle still open: Popen keeps it until collected)"""
+    import ctypes
+    n = ctypes.c_ulonglong(0)
+    ok = ctypes.windll.kernel32.QueryProcessCycleTime(ctypes.c_void_p(int(p._handle)), ctypes.byref(n))
+    return int(n.value) if ok else None
+
+
+def read_count(path):
+    """perf stat -x, output: the instructions line's first field (None: "<not counted>", "<not supported>")"""
+    try:
+        for line in open(path, errors='replace'):
+            f = line.strip().split(',')
+            if len(f) > 2 and f[2].startswith('instructions') and f[0].isdigit():
+                return int(f[0])
+    except OSError:
+        pass
+    return None
+
+
+CYCLES = {}   # count_to -> the cycles of the last run (Windows)
+
+
+def run(cmd, cwd, timeout, count_to=None, how=None):
+    if count_to and how == 'perf':                     # counted: perf runs it (its own cost: a few ms)
+        cmd = ['perf', 'stat', '-x,', '-e', 'instructions:u', '-o', count_to, '--'] + cmd
+    t0 = time.perf_counter()
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=isinstance(cmd, str))
+    try:
+        out, errb = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        p.kill(); p.communicate()
         return None, b'', 'timeout'
     dt = time.perf_counter() - t0
-    err = p.stderr.decode(errors='replace').strip().splitlines()
+    if count_to and how == 'cycles':
+        CYCLES[count_to] = process_cycles(p)
+    err = errb.decode(errors='replace').strip().splitlines()
     err = next((l for l in err if 'error' in l.lower()), err[0] if err and p.returncode else '')
-    return dt, p.stdout.replace(b'\r\n', b'\n'), (err or ('exit %d' % p.returncode)) if p.returncode else None
+    return dt, out.replace(b'\r\n', b'\n'), (err or ('exit %d' % p.returncode)) if p.returncode else None
 
 
 def main():
@@ -55,7 +114,21 @@ def main():
     ap.add_argument('-k', dest='filter', default='')
     ap.add_argument('--repeat', type=int, default=1, help='best of N runs')
     ap.add_argument('--timeout', type=float, default=300)
+    ap.add_argument('--counts', choices=('auto', 'perf', 'cycles', 'off'), default='auto',
+                    help='a count per run, steadier than seconds: perf (instructions, Linux), cycles '
+                         '(Windows), auto (whichever works here), off')
     a = ap.parse_args()
+    how = None
+    if a.counts in ('auto', 'perf') and perf_works(): how = 'perf'
+    elif a.counts in ('auto', 'cycles') and cycles_work(): how = 'cycles'
+    if a.counts == 'perf' and how != 'perf':
+        sys.exit('perf stat cannot count instructions here (not installed, or /proc/sys/kernel/perf_event_paranoid)')
+    if a.counts == 'cycles' and how != 'cycles':
+        sys.exit('QueryProcessCycleTime is Windows only')
+    counting = how is not None
+    unit = 'cycles' if how == 'cycles' else 'instructions'
+    if how == 'perf': print('instruction counts: perf stat -e instructions:u', flush=True)
+    if how == 'cycles': print('cycle counts: QueryProcessCycleTime', flush=True)
     if not a.c2 or not os.path.exists(a.c2):                     # nothing to measure without it
         sys.exit('c2%s not found in %s: build it first (make)' % (EXE, ROOT))
     if not os.path.isdir(a.dir) and not a.filter:                 # make bench fib: a benchmark's name
@@ -76,6 +149,8 @@ def main():
 
     tmp = tempfile.mkdtemp(prefix='c2-bench-')
     results = {}   # (bench, label) -> seconds or error string
+    counts = {}    # (bench, label) -> instructions (the fewest of the runs)
+    cfile = os.path.join(tmp, 'perf.txt')
     for i, b in enumerate(names):
         print('[%d/%d] %s %s' % (i + 1, len(names), b, ' '.join(bench_args(os.path.join(a.dir, b + '.arg')))), flush=True)
         src = os.path.join(a.dir, b + '.c')
@@ -86,7 +161,7 @@ def main():
             if kind == 'native':
                 exe = os.path.join(tmp, b + EXE)
                 build = cmd.format(src=src, exe=exe)
-                _, _, err = run(build, tmp, a.timeout)
+                _, _, err = run(build, tmp, a.timeout)   # (not counted)
                 if err:
                     results[(b, label)] = 'build: ' + err
                     continue
@@ -97,7 +172,9 @@ def main():
                 full = cmd + [src] + args
             best, res = None, None
             for _ in range(a.repeat):
-                dt, out, err = run(full, a.dir, a.timeout)
+                dt, out, err = run(full, a.dir, a.timeout, cfile if counting else None, how)
+                n = None if not counting or err else CYCLES.get(cfile) if how == 'cycles' else read_count(cfile)
+                if n is not None and ((b, label) not in counts or n < counts[(b, label)]): counts[(b, label)] = n
                 if err:
                     res = err
                     break
@@ -107,6 +184,7 @@ def main():
                 best = dt if best is None or dt < best else best
             results[(b, label)] = res if res else best
             shown = '%.2fs' % best if not res else res
+            if not res and (b, label) in counts: shown += '  %.3f G %s' % (counts[(b, label)] / 1e9, unit)
             print('    %-10s %s' % (label, shown), flush=True)
 
     labels = [r[0] for r in runners]
@@ -132,11 +210,30 @@ def main():
             else: complete[l] = False
         row(b, vals)
     row('**%d benchmarks, total**' % len(names), [totals[l] if complete[l] else 'incomplete' for l in labels])
+    if counts:                                         # the same, in instructions (billions): steadier
+        def crow(name, vals):
+            nums = [v for v in vals if isinstance(v, int)]
+            best = min(nums) if nums else None
+            cells = [('**%.3f**' if v == best else '%.3f') % (v / 1e9) if isinstance(v, int) else '' for v in vals]
+            if ratio:
+                cells.append('%.2fx' % (vals[1] / vals[0]) if all(isinstance(v, int) and v for v in vals) else '')
+            print('| %s | %s |' % (name, ' | '.join(cells)))
+        print('\n| benchmark (G %s) | ' % unit + ' | '.join(head) + ' |')
+        print('|---|' + '---|' * len(head))
+        ctot = {l: 0 for l in labels}
+        for b in names:
+            vals = [counts.get((b, l)) if isinstance(results.get((b, l)), float) else None for l in labels]
+            for l, v in zip(labels, vals):
+                if isinstance(v, int): ctot[l] += v
+                else: complete[l] = False
+            crow(b, vals)
+        crow('**%d benchmarks, total**' % len(names), [ctot[l] if complete[l] else None for l in labels])
     with open(os.path.join(HERE, 'bench_results.csv'), 'w') as f:
-        f.write('benchmark,' + ','.join(labels) + '\n')
+        f.write('benchmark,' + ','.join(labels) + ''.join(',%s %s' % (l, unit) for l in labels if counts) + '\n')
         for b in names:
             f.write(b + ',' + ','.join(('%.3f' % results[(b, l)]) if isinstance(results.get((b, l)), float)
-                                       else str(results.get((b, l))) for l in labels) + '\n')
+                                       else str(results.get((b, l))) for l in labels)
+                    + ''.join(',%s' % counts.get((b, l), '') for l in labels if counts) + '\n')
     shutil.rmtree(tmp, ignore_errors=True)
 
 

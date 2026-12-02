@@ -1,0 +1,7 @@
+// units don't mix: meters + seconds has no operator
+struct meters { double v; };
+struct seconds { double v; };
+[[suffix]] meters m(double v) { return meters(v); }
+[[suffix]] seconds s(double v) { return seconds(v); }
+[[operator+]] meters meters_add(meters a, meters b) { return meters(a.v + b.v); }
+int main() { meters x = 3m + 2s; }

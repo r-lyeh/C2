@@ -1,0 +1,31 @@
+// a unit whose body has ifs and several returns is still a constant: in array sizes, cases, enums
+[[suffix]] int pct(int n) {
+    if (n < 0) return 0;
+    if (n > 100) return 100;
+    return n;
+}
+[[suffix]] int sectors(int n) {                         // 512-byte sectors, rounded up to 8 (4 KiB)
+    if (n % 8 == 0) { return n * 512; }
+    else return (n / 8 + 1) * 8 * 512;
+}
+[[suffix]] double deg(double d) {
+    if (d >= 360) return d - 360;
+    else if (d < 0) return d + 360;
+    return d;
+}
+[[suffix]] int twice(int n) {                           // a local variable: not a constant, a call then
+    int r = n * 2;
+    return r;
+}
+
+char a[150pct], b[3sectors];
+enum { NEG = -5pct, HALF = 50pct };
+
+int main() {
+    printf("%zu %zu %d %d\n", sizeof a, sizeof b, NEG, HALF);
+    switch (4096) { case 8sectors: puts("case 8sectors"); break; default: puts("no"); }
+    static const double turn = 370deg, back = -90deg;
+    printf("%g %g\n", turn, back);
+    int x = 7twice;
+    printf("%d\n", x);
+}

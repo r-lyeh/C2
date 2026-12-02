@@ -8,7 +8,7 @@
 @if "%1"=="bench" tests\cbench.bat %2 %3 %4 %5 %6 %7 %8 %9
 @if "%1"=="tidy"  rd /q /s .build .build-clang 2> nul
 @if "%1"=="tidy"  del *.exe *.obj *.pdb *.ilk 2> nul & exit /b
-@if "%1"=="example" call make.bat -DC2_NO_MAIN example.c && example & exit /b
+@if "%1"=="example" call make.bat example.c && example & exit /b
 @if "%1"=="tour"  goto :tour
 
 @rem Detect platform target (x86, x64 or arm64). We'll use the Developer Prompt's if we're in one, else this machine's
@@ -29,7 +29,9 @@
 @set "FLAGS=/DNDEBUG"
 @if not "%ARGS: release =%"=="%ARGS%" set "FLAGS=/DNDEBUG /MT /O2" & set "ARGS=%ARGS: release = %"
 @if not "%ARGS: clang =%"=="%ARGS%" set "CC=clang-cl /nologo /D_CRT_SECURE_NO_WARNINGS" & set "ARGS=%ARGS: clang = %"
-%CC% %FLAGS% /Zi %ARGS% c2.c 3rd\mir.c 3rd\mir-gen.c /link /STACK:8388608
+@set "SRC=c2.c"
+@if not "%ARGS: example.c =%"=="%ARGS%" set "SRC="
+%CC% %FLAGS% /Zi %ARGS% %SRC% 3rd\mir.c 3rd\mir-gen.c /link /STACK:8388608
 @exit /b %errorlevel%
 
 @rem make.bat tour: every demo in tour\ shown and run, in order; N(ext), B(ack), Q(uit)

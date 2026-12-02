@@ -17,5 +17,5 @@ int main() {
     // string -> enum
     Dir w = Dir.value(s);
     int bad = Dir.value("UP");                           // no such name: -1 as a Dir (or Dir.value("UP", otherwise: NORTH))
-    printf("%d %d\n", w, bad);                           // 1 255
+    printf("%d %d %d\n", w, bad, Dir.count());           // 1 255 4
 }

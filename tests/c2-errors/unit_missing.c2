@@ -1,0 +1,2 @@
+// 10km with no km
+int main() { double d = 10km; }

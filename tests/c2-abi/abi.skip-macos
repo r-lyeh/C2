@@ -1,0 +1,1 @@
+macOS on Apple silicon: structs of floats (F4, D3, FFD...) between the host and scripts follow Apple's ABI, which MIR gets wrong here, and the host then crashes; to look at on a Mac (docs/IDEAS.md)

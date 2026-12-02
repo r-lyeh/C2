@@ -1,10 +1,13 @@
-# Embedding C² (c2.h)
+# Embedding C²
 
 C² is a library first: a game or tool compiles scripts at run time and calls them through plain
 function pointers.  The README has a short example; this is the whole picture.  Every function is
-documented in [`c2.h`](../c2.h).
+documented in [`c2.h`](../c2.h), the API at its top.  `c2.h` is also the compiler, as stb's libraries
+are: one file of the program defines `C2_IMPLEMENTATION` before including it; the others include it
+alone, for the declarations.
 
 ```c
+#define C2_IMPLEMENTATION                            /* in one file of the program */
 #include "c2.h"
 typedef struct { float x, y, z; } Vec3;
 Vec3 vec3_add(Vec3 a, Vec3 b);                       /* a host function */
@@ -22,7 +25,8 @@ C2_load(c2, "sdl.h", "SDL2");                       /* bind a C library: header 
 C2_delete(c2);
 ```
 
-- Compile `c2.c` with `C2_NO_MAIN` into your program and link `3rd/mir.c` and `3rd/mir-gen.c` (MIR).
+- Define `C2_IMPLEMENTATION` in one file before `#include "c2.h"`, and build `3rd/mir.c` and
+  `3rd/mir-gen.c` (MIR) with the program.  (`cc -DC2_NO_MAIN c2.c` also gives the library alone.)
 - `C2_compile(c2, filename, source)` and `C2_compile_file()` return `""` on success, or the error messages. 
 - `C2_errors()` has all diagnostics of the last compile, warnings included.
 - `C2_add_function(c2, "prototype;", fn)` and `C2_add_variable(c2, "type name;", &var)` declare a host
@@ -59,11 +63,30 @@ C2_delete(c2);
   from chunks this `C2` owns.  A script's wild writes then can't reach the host's heap, and a crash
   inside `malloc` can't leave the host's allocator half-updated.  `max_bytes` caps what the programs
   hold at once (0: no limit; past it `malloc` returns `NULL`), `C2_arena_used(c2)` says how much they
-  hold.  The memory outlives reloads (`[[persist]]` globals point into it); after a crash caught by
+  hold, and `C2_arena_stats(c2, &used, &peak, &mapped, &frozen)` (any pointer may be `NULL`) also the
+  most held at once, the bytes taken from the system and the part a crash froze.  The memory outlives reloads (`[[persist]]` globals point into it); after a crash caught by
   `C2_guard` it is frozen, kept but never written again, and new memory comes from new chunks; all of
   it goes with `C2_delete`.  Freeing a pointer the C library gave (a host's string) gives it back to
   the C library.  Size classes with a free list each, 1 MiB chunks, blocks over 64 KiB in chunks of
-  their own; no lock (one thread); up to 8 instances with an arena at once.
+  their own; no lock (one thread).  Any number of instances can have one: each gets its own `malloc` and
+  company, small functions made for it with its arena built in.
+- A program in several files: `C2_add_file(c2, "util.c")` (or a `.c2`), before compiling, adds a file
+  to the next compiles of that `C2`.  Each is a translation unit of its own, as with a C compiler and a
+  linker: its `static` names and its types are its own, its other functions and globals the program's.
+  A `.c` main file can have `.c` files only.
+- `C2_stats(c2)`: a report of the last successful compile, for a person (not a format to parse): its
+  time (preprocessing, parsing, linking), lines read (local: the program's own `.c` files; library:
+  `"x.h"` headers; system: `<x.h>` and the runtime; and the total), macros,
+  functions (local, library and system, as the lines, and how many module functions were left out unused),
+  MIR instructions, data sizes, each function (file:line, prototype, instructions) and global (file:line,
+  declaration, size), what it imports and its own functions and globals.  `c2 --stats
+  file.c` prints it when the program ends.
+- `C2_set_stats(c2, 1)`, before compiling: `C2_stats` then also reports the program's run so far:
+  memory (allocations, frees, reallocations, peak bytes and blocks, what is still unfreed), files
+  (opened, left open, bytes read and written), the console, sockets (opened, left open, bytes received
+  and sent), `main()` calls with `C2_run_main` and their time, the total time and the exit code
+  (`exit()`'s too).  The counters are the process's, shared by every C2 counting: for one program at a
+  time.  Blocks are counted by address, so a script's own arena or allocator doesn't confuse them.
 - The program's functions, by name: `C2_list_functions(c2, 1)`, then after each compile
   `C2_functions(c2, &n)` lists the functions the program's own files define, `.c` files too (no runtime
   needed): name, prototype as text (`"V2 v2add(V2 a, V2 b)"`), parameter count, the function, and
@@ -83,7 +106,7 @@ C2_delete(c2);
   function, file, line and variable count, `C2_local(level, i, &local)` a variable's name, kind, size and
   address (read or write it), `C2_local_text` its value as text (`"hp = 75"`), `C2_local_set(level, i,
   "120")` a new value for a number, char or bool.  The cost: a load and a branch per statement while no
-  hook is set.  `tour/demo_58_embedding.c` shows it all, run by `c2` itself.
+  hook is set.  `tour/demo_59_embedding.c` shows it all, run by `c2` itself.
 - Lockstep and replays: `C2_set_deterministic(c2, 1)` (`c2 -det`) makes the next compiles give the same
   results on x86 and ARM, Windows, Linux and macOS: a division by 0 crashes everywhere, `INT_MIN / -1`
   wraps, a float to int conversion out of range is the same (NaN 0, else the nearest end).  Integers wrap

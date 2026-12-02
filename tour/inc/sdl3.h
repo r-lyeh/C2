@@ -1,5 +1,5 @@
-// inc/sdl3.h: the part of SDL3's API that demo_56_ffi_sdl3.c and demo_57_ffi_sdl3.c2 use, declared as SDL3's
-// own headers do (the real <SDL3/SDL.h> works too, with -I pointing at it; demo_57 takes it when it's found).
+// inc/sdl3.h: the part of SDL3's API that demo_57_ffi_sdl3.c and demo_56_ffi_sdl3.c2 use, declared as SDL3's
+// own headers do (the real <SDL3/SDL.h> works too, with -I pointing at it; demo_56 takes it when it's found).
 #pragma once
 #define SDL_INIT_VIDEO       0x20u
 #define SDL_WINDOW_RESIZABLE 0x20ull

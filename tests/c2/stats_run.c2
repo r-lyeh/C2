@@ -1,0 +1,18 @@
+// flags: --stats
+// c2 -C: skipped (--stats counts a program c2 runs)
+// --stats: when the program ends, the compile's report and then the program's: memory, files,
+// console, sockets, main() calls and the exit code
+int main() {
+    FILE *f = fopen("stats_run.tmp", "w");
+    fprintf(f, "hello %d\n", 42);                      // 9 bytes written
+    fclose(f);
+    char line[64];
+    f = fopen("stats_run.tmp", "r");
+    fgets(line, sizeof line, f);                       // 9 read
+    fclose(f);
+    remove("stats_run.tmp");
+    void *kept = malloc(100), *gone = malloc(50);      // 100 bytes never freed
+    free(gone);
+    printf("%s", line);
+    return 3;
+}

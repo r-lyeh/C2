@@ -1,0 +1,51 @@
+# C²'s tests on Windows, macOS and Linux: on each push and pull request, the usual suites (as `make test`);
+# once a week (and by hand: Actions > ci > Run workflow), every mode over every suite, and the fuzzer.
+name: ci
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 3 * * 1'          # Mondays, 03:17 UTC
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false            # one system's failure doesn't hide the others'
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@v1      # cl on the PATH (Make.bat would look for it too)
+        if: runner.os == 'Windows'
+
+      - name: build (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: make release
+      - name: build (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call Make.bat release
+
+      - name: test
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        run: python tests/test.py
+
+      - name: test, every mode
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python tests/test.py --modes api,text,debug,interp,lazy,c,det
+
+      - name: fuzz (Csmith, Linux)
+        if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: |
+          sudo apt-get install -y csmith
+          python tests/fuzz.py --csmith csmith --csmith-include /usr/include/csmith -n 200 --modes jit,interp,c
+
+      - name: benchmarks (Linux)
+        if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: python tests/bench.py --cc "cc -O2=cc -O2 -w -o {exe} {src} -lm"

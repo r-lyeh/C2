@@ -1,0 +1,16 @@
+// C moved into a .c2 file: its own declarations of names the runtime or the always-included headers
+// use are its own (the runtime's eval(), let; <stdlib.h>'s div, <time.h>'s time, <stdio.h>'s FILE)
+static int eval(int n) { return n * 2; }              // not the runtime's eval("...")
+typedef int let;                                      // not C²'s `let x = ...`
+long time = 7;                                        // not <time.h>'s time()
+int div(int a, int b) { return a / b; }               // not <stdlib.h>'s div_t div(int, int)
+typedef struct { int fd; } FILE_;
+typedef FILE_ FILE;                                   // not <stdio.h>'s FILE
+int puts(const char *);
+int f(int x) { return x; }
+int main() {
+    let x = eval(21);
+    FILE file = {3};
+    int y = f(({ int r = 1; goto done; r = 5; done: r; }));   // a label in a statement expression, in a call
+    printf("%d %ld %d %d %d\n", x, time, div(84, 2), file.fd, y);
+}

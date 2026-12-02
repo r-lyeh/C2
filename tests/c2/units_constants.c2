@@ -1,0 +1,10 @@
+// struct units and structs of numbers as data, not code before main: 42.195km, {1, 2, 3, {4}}  (MR)
+#import "runtime/units"
+const meters MARATHON = 42.195km;
+const seconds DAY = 1d;
+struct V3 { float x, y, z; struct { int a; } in; };
+V3 v = {1, 2, 3, {4}};
+const kelvin BODY = 37degC;
+int main() {
+    printf("%g %g %g %g %g %d %.2f\n", MARATHON.m, DAY.s, v.x, v.z, v.y, v.in.a, BODY.K);
+}

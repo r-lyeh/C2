@@ -1,0 +1,1 @@
+:3: error: no member or function 'strlen' (nor a T_strlen, nor a strlen() of yours taking a char[3] first) for char[3].strlen(...)

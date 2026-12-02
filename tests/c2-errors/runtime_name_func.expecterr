@@ -1,0 +1,1 @@
+:2: error: 'string_len' is C²'s, a function of runtime/string.c2: name yours differently, or use a .c file

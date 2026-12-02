@@ -1,0 +1,19 @@
+// Swizzles: a struct of 2 to 4 numbers of one type, each named by one letter, reads its components in
+// any order and count (v.zyx, v.xxyy) and writes them (v.xy = w, v.xyz *= 2). The letters are the
+// struct's own; x y z w also answer to r g b a and u v s t.
+
+struct vec2 { float x, y; };
+struct vec3 { float x, y, z; };
+struct vec4 { float x, y, z, w; };
+
+int main() {
+    vec4 color = {0.2f, 0.4f, 0.6f, 1.0f};
+    vec3 rgb = color.rgb;                  // the first three
+    vec3 bgr = color.bgr;                  // reversed
+    vec2 uv  = color.uv;                   // the same x and y, by another name
+    color.rgb *= 0.5f;                     // darker, alpha kept
+    color.xy = color.yx;                   // swap
+    printf("rgb %.1f %.1f %.1f | bgr %.1f %.1f %.1f | uv %.1f %.1f\n", rgb.x, rgb.y, rgb.z, bgr.x, bgr.y, bgr.z, uv.x, uv.y);
+    printf("color %.1f %.1f %.1f %.1f\n", color.x, color.y, color.z, color.w);
+    return color.w == 1.0f ? 0 : 1;
+}

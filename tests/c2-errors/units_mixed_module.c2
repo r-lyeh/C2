@@ -1,0 +1,3 @@
+// runtime/units: quantities don't mix
+#import "runtime/units"
+int main() { meters wrong = 3km + 2h; }

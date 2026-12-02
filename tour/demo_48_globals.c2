@@ -1,0 +1,20 @@
+// global("hero.hp") finds a global's part by name: .text() shows it, .set("250") changes it from text,
+// within what its field accepts ([[clamp(min, max)]] for numbers, [[clamp(N)]] for text).  globals()
+// lists what there is to look at, and eval() calls a function by name: the makings of a game console.
+
+struct Hero {
+    string name [[clamp(4), comment("4 chars max")]];
+    int hp [[clamp(0, 100), comment("0 is dead")]];
+    enum Class { WARRIOR, MAGE } cls;
+} hero;
+
+int heal(Hero *h, int amount = 10) { h.hp += amount; return h.hp; }
+
+int main() {
+    for (auto g = globals(); g.name; g++) printf("%s: %s\n", g.name, g.type.name);
+    global("hero.name").set("Bartholomew");  // cut to 4 characters: "Bart"
+    global("hero.hp").set("250");            // kept at 100
+    global("hero.cls").set("MAGE");
+    eval("heal(hero, amount: -40)");
+    puts(global("hero").text());   // Hero { name = "Bart", hp = 60, cls = MAGE }
+}

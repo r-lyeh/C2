@@ -1,0 +1,31 @@
+// runtime/unittest: suite() and test() in any main() (a program may have several: one per group).
+// Each check prints '.' or 'F'; the suite's line ends with its count, failures listed under it; at the
+// end, the total, and when any failed, the first failure's line as the exit code.  A failed assert()
+// in the code tested counts too.  With -g, a failure in a helper shows the calls that led there.
+//
+//   strings .F. 2/3
+//     demo_63_tests.c2:24: s.find("lo"): is 3, expected 2
+#import "runtime/unittest"
+
+struct Vec { float x, y; };
+Vec Vec_add(Vec a, Vec b) { return Vec(a.x + b.x, a.y + b.y); }
+
+int main() {
+    suite("numbers");
+    test(1 + 1 == 2);
+    test(10 / 3 == 3, "integer division");       // a message, shown when it fails (printf's)
+    test_eq(sqrt(16.0), 4);                      // got, expected: 4.0 and 4 are the same number
+}
+
+int main() {
+    suite("strings");
+    string s = "hello";
+    test(s.len() == 5);
+    test_eq(s.find("lo"), 3);                    // written as 2, it would be the F above
+    test_eq(s, "hello");                         // a string and a char *: the same text
+}
+
+int main() {
+    suite("structs");
+    test_eq(Vec(1, 2).add(Vec(3, 4)), Vec(4, 6));   // field by field; a failure shows both whole
+}

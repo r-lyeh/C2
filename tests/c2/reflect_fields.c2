@@ -1,0 +1,40 @@
+// reflection, simpler: T.fields() and x.fields() (c2member: name, type, offset, value), x.find(path),
+// and a loop written out per field when it uses member(x, f): x's field itself, typed  (MR)
+struct Vec { float x, y; };
+[[operator==]] int Vec_eq(Vec a, Vec b) { return a.x == b.x && a.y == b.y; }
+struct Hero { string name; int hp; Vec pos; [[skip]] int tmp; struct { int a, b; }; };
+void diff(Hero *a, Hero *b) {
+    for (auto f : Hero.fields())
+        if (member(a, f) != member(b, f)) printf("%s changed\n", f.name);
+}
+struct Box { Vec lo, hi; };
+void scale(Box *b, float k) {
+    for (auto f : b.fields())                    // through a pointer; nested
+        for (auto g : Vec.fields()) member(member(b, f), g) *= k;
+}
+int test_box() {
+    Box b = {{1, 2}, {3, 4}};
+    scale(&b, 10);
+    for (auto f : b.fields()) for (auto g : Vec.fields()) printf("%s.%s=%g ", f.name, g.name, b.member(f).member(g));
+    puts("");
+    [[inline]] for (auto f : Box.fields()) printf("%s+%d ", f.name, f.offset);   // [[inline]]: written out anyway
+    for (auto f : Box.fields()) if (f.offset > 0) puts(f.name); else puts("first");
+    return 0;
+}
+
+int main() {
+    Hero h = {"Ada", 75, {3, 4}}, g = h;
+    g.hp = 80; g.b = 2;
+    for (auto f : Vec.fields()) printf("%s=%g ", f.name, h.pos.member(f));
+    puts("");
+    for (auto f : h.fields()) {
+        if (f.offset > 40) break;
+        printf("[%s %s] ", f.name, f.value.text().data());
+    }
+    puts("");
+    int sum = 0;
+    for (auto f : h.fields()) if (f.type.kind == C2_INT) sum += member(h, f);
+    printf("ints: %d\n", sum);
+    diff(&h, &g);
+    test_box();
+}

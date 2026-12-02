@@ -111,6 +111,54 @@ Python: a function gets its new body, a global its new value, a struct its new f
 values moved over, field by field). A mistake, or a crash, only costs that line. Ctrl-D (Ctrl-Z,
 Enter on Windows) or `exit` ends it; `c2 -g` shows a crash's call stack.
 
+The line edits as in bash: arrows or Ctrl-B/F/A/E move, Alt-B/F a word, up/down or Ctrl-P/N go
+through the history (kept in `~/.local/state/c2/history`), Ctrl-K/U/W cut and Ctrl-Y pastes back, Ctrl-C
+drops what you were typing. A `~/.config/c2/prelude.c2` (`$XDG_CONFIG_HOME/c2/`; on Windows
+`%APPDATA%\c2\prelude.c2`), if you have one, is `#import`ed at the start of every
+session, after the runtime: your debugging helpers, always there (`[[export]]` its functions,
+`#export` its macros; `c2 --no-prelude` leaves it out).
+
+### Literate programs
+
+A Markdown (`.md`) or text (`.txt`) file runs too: `c2 tutorial.md` compiles its ```` ```c ```` and
+```` ```c2 ```` blocks as one program, in their order, and leaves the rest of the text out. A tutorial
+is then its own program, and its messages name its own lines (`tutorial.md:42: error: ...`):
+
+````markdown
+# Heroes
+
+A hero has a name and hit points:
+
+```c2
+struct Hero { string name; int hp; };
+```
+
+Not compiled, only shown:
+
+```c2 skip
+hero.hp = ...;
+```
+
+```c2
+int main() { Hero h = {"Ada", 100}; h.print(); }
+```
+````
+
+One ```` ```c2 ```` block makes the whole file C²; with only ```` ```c ```` blocks it is C, unless
+`c2 -x c2` says otherwise (`-x c`: C). A block starting with `// file: NAME` is a file shown in the
+text, not part of the program.
+
+`c2 --each tutorial.md` checks a document instead: each block followed by a ```` ```text ```` block
+(an "Output:" line may come between) is a program of its own, run, and what it prints compared with
+that block. ```` ```c2 cont ```` joins a block to the one before it, `// file: NAME` blocks are
+written where the programs can `#import` or `#include` them, and blocks with no output block aren't
+run. It prints which ones differ, and the count:
+
+```text
+$ c2 --each -x c2 docs/QUICKREF.md
+c2 --each docs/QUICKREF.md: 9 of 9 programs print what the text shows
+```
+
 ## 2. C23, everywhere
 
 C23 is the latest C standard, and C² has most of it, in `.c` files too. If you learned C before 2023,
@@ -162,8 +210,8 @@ Output:
 The preprocessor learned new tricks too: `#embed` pastes a file's bytes into an initializer,
 `__VA_OPT__(x)` produces `x` only when a variadic macro got arguments, and `#elifdef` / `#elifndef`
 shorten `#elif defined(...)`. A `.c2` (or `.h2`) file has `__C2__` defined, to the language's version
-(`202611` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`100`:
-1.0.0), so a header shared with other compilers can tell them apart:
+(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`101`:
+1.0.1), so a header shared with other compilers can tell them apart:
 
 ```c
 // file: embed_me.txt
@@ -216,6 +264,32 @@ Output:
 ```text
 5341564547414d45
 a save game
+```
+
+**`char` is signed.** C leaves it to each platform whether a plain `char` holds -128..127 or 0..255:
+signed on x86-64 and on Apple's ARM64, unsigned on ARM64 Linux. C² makes it signed on every target,
+in `.c` files too (`CHAR_MIN` is -128, and `__CHAR_UNSIGNED__` is never defined), so a byte above 127
+compares and converts the same everywhere; `c2 -C` writes `char` as `int8_t` to keep it so under any C
+compiler. Bytes as 0..255 are `unsigned char` or `u8`.
+
+```c
+int main() {
+    char c = (char)200;
+    unsigned char u = 200;
+    printf("%d %d %d\n", c, u, c < 0);
+}
+```
+
+Output:
+
+```text
+-56 200 1
+```
+
+Output:
+
+```text
+-56 200 1
 ```
 
 ## 3. Headers and modules
@@ -329,6 +403,48 @@ functions stay public. A module's overloads of one name are all exported or all 
 
 A module's macros stay inside it too, unless `#export`ed, as a header's do.
 
+### A program in several files
+
+A C program is often several `.c` files linked together. `c2 main.c2 util.c more.c2` compiles them as one
+program: each file is its own translation unit, as with a C compiler and a linker, so its `static`
+functions and globals and its types are its own, and the rest of its functions and globals are the
+program's. The files after the first one, up to the first argument that isn't a source file (or `--`),
+are the program's; the arguments after them are the program's arguments. The same from inside a file:
+`#import "util.c"`, with the `.c`, and for a host, `C2_add_file(c2, "util.c")`.
+
+```c
+// file: util.c
+#include <stdio.h>
+static int calls;                                    // util.c's own
+int twice(int v) { calls++; return v * 2; }
+void report(void) { printf("twice() called %d times\n", calls); }
+```
+
+```c
+#import "util.c"
+int twice(int v);
+void report(void);
+static int calls = 100;                              // this file's own: no clash
+int main() {
+    printf("%d %d\n", twice(21), twice(2));
+    report();
+    printf("%d\n", calls);
+}
+```
+
+Output:
+
+```text
+42 4
+twice() called 2 times
+100
+```
+
+A `.c` file stays C (`int f()` has unknown parameters, as in C17, and names like `string` or `eval` are
+its to use); a `.c2` file of the program has C²'s rules. The main file decides the extensions: a `.c2` program may have `.c` files, but
+a C program can't have `.c2` ones. Types defined in a `.c` file are its own; what files share goes in
+a header both include, as in C.
+
 ## 4. Types and data
 
 ### Short names for sized types
@@ -440,20 +556,21 @@ defined inside it is an error under `[[unroll]]`.
 ### Arrays that know their length
 
 `countof(a)` is the number of elements of an array (from C2y, the next C standard). Unlike the old
-`sizeof a / sizeof a[0]`, it refuses a pointer instead of returning a wrong number:
+`sizeof a / sizeof a[0]`, it refuses a pointer instead of returning a wrong number. In a `.c2` file
+`a.countof()` says the same:
 
 ```c
 int main() {
     int primes[] = {2, 3, 5, 7, 11};
     for (int i = 0; i < countof(primes); i++) printf("%d ", primes[i]);
-    puts("");
+    printf("of %zu\n", primes.countof());
 }
 ```
 
 Output:
 
 ```text
-2 3 5 7 11 
+2 3 5 7 11 of 5
 ```
 
 In C, an array parameter like `int v[3]` is just a pointer: any array, or any pointer, can be passed.
@@ -575,7 +692,11 @@ int lines(const char *path) {
     return n;
 }
 int main() {
-    printf("%d lines\n", lines(__FILE__));
+    FILE *f = fopen("notes.txt", "w");
+    fputs("one\ntwo\nthree\n", f);
+    fclose(f);
+    printf("%d lines\n", lines("notes.txt"));
+    remove("notes.txt");
 }
 ```
 
@@ -583,7 +704,7 @@ Output:
 
 ```text
 closed
-11 lines
+3 lines
 ```
 
 The same works in `.c` files as `_Defer` (it is ISO's technical specification for C). It can't be
@@ -594,12 +715,12 @@ combined with `goto` in the same function.
 `return f(...)` inside `f` itself is a *tail call*: nothing is left to do after it. C² turns it into
 a loop, so tail recursion runs in constant stack at any depth. When it can't (a local's address was
 taken, a variable-length array is in scope, the function is variadic or passes structs), it warns and
-keeps the call; `[[musttail]]` makes that an error instead:
+keeps the call; `[[tail]]` (or C23's spelling `[[musttail]]`) makes that an error instead:
 
 ```c
 long sum_to(long n, long acc) {
     if (n == 0) return acc;
-    [[musttail]] return sum_to(n - 1, acc + n);
+    [[tail]] return sum_to(n - 1, acc + n);
 }
 int main() {
     printf("%ld\n", sum_to(10000000, 0));   // ten million calls deep, as a loop
@@ -926,9 +1047,34 @@ A member wins over a function: if `x` has a member `len` (a function pointer), `
 and C² warns if a `T_len()` also exists.
 
 Overloads (chapter 5) are methods too: with the two `show` functions, `"hi".show()` calls `str_show`.
-A plain function is not: with only `int len(const char *s)`, `"hi".len()` is an error ("no member or
-function 'len' (nor a T_len)"), so a method call always says which type's function runs. Methods
-that every value has are `any_f` (chapter on reflection).
+So is a plain function of your program whose first parameter takes `x`: with `Vec add(Vec a, Vec b)`,
+`a.add(b)` is `add(a, b)`, no `Vec_add` needed. The library's functions are not (`"hi".strlen()` is
+an error), so a method is always a type's or yours. Methods that every value has are `any_f` (chapter
+on reflection).
+
+The other way round, `f(x)` with no function `f` calls `x`'s method: `print(7)` is `int_print(7)`,
+the type of the first argument picks it, as `7.print()` would. With `...` (chapter 5), each call
+picks its own:
+
+```c
+struct Vec { float x, y; };
+void int_print(int x) { printf("%d ", x); }
+void Vec_print(Vec v) { printf("(%g, %g) ", v.x, v.y); }
+Vec add(Vec a, Vec b) { return Vec(a.x + b.x, a.y + b.y); }
+int main() {
+    Vec a = {1, 2}, b = {3, 4};
+    print(7);                  // int_print(7)
+    print(a.add(b));           // Vec_print(add(a, b))
+    print(8, a, b ...);        // int_print(8), Vec_print(a), Vec_print(b)
+    puts("");
+}
+```
+
+Output:
+
+```text
+7 (4, 6) 8 (1, 2) (3, 4) 
+```
 
 ### Functions picked by the type they make
 
@@ -1036,7 +1182,7 @@ clean themselves up, temporaries at the end of their statement and variables at 
 
 ### Destructors and temporaries
 
-`[[destructor]]` on a function `void T_free(T *)` makes it `T`'s destructor. From then on, a `T`
+`[[free]]` (or `[[destructor]]`, the long name) on a function `void T_free(T *)` makes it `T`'s destructor. From then on, a `T`
 returned by a function and not kept anywhere is a **temporary**: C² destroys it at the end of the
 statement. A `T` kept in a local variable is destroyed where the variable's block ends, unless it is
 returned:
@@ -1044,7 +1190,7 @@ returned:
 ```c
 struct buf { char *p; };
 buf buf(const char *s) { return (buf){strdup(s)}; }
-[[destructor]] void buf_free(buf *b) { printf("free %s\n", b.p); free(b.p); b.p = NULL; }
+[[free]] void buf_free(buf *b) { printf("free %s\n", b.p); free(b.p); b.p = NULL; }
 buf make(const char *s) { buf b = buf(s); return b; }   // b is handed out, not destroyed
 int main() {
     printf("%s\n", buf("temporary").p);   // printed, then freed right after this line
@@ -1108,7 +1254,7 @@ properly, and then storing a *named* `T` calls it:
 ```c
 struct buf { char *p; };
 buf buf(const char *s) { return (buf){strdup(s)}; }
-[[destructor]] void buf_free(buf *b) { free(b.p); b.p = NULL; }
+[[free]] void buf_free(buf *b) { free(b.p); b.p = NULL; }
 [[copy]] buf buf_copy(const buf *b) { return buf(b.p); }
 int main() {
     buf a = buf("hello");
@@ -1157,7 +1303,7 @@ are included:
 ```c
 struct buf { char *p; };
 buf buf(const char *s) { return (buf){strdup(s)}; }
-[[destructor]] void buf_free(buf *b) { free(b.p); b.p = NULL; }
+[[free]] void buf_free(buf *b) { free(b.p); b.p = NULL; }
 [[copy]] buf buf_copy(const buf *b) { return buf(b.p); }
 
 struct hero { buf name; buf title; int hp; };    // gets hero_free and hero_copy
@@ -1258,6 +1404,89 @@ Output:
 
 Operators never change what C operators do on other types, and the functions keep their names, so C
 code and the host can call them.
+
+### Swizzles
+
+A struct of 2 to 4 numbers of one type, each named by one letter, is a vector, and its letters
+combine: `v.zyx` reads a new vector of those components, `v.xy = w` writes them (also `+=`, `-=`,
+`*=`, `/=`, and a number for all of them: `v.xy = 0`).
+
+```c
+struct vec2 { float x, y; };
+struct vec3 { float x, y, z; };
+struct Color { u8 r, g, b, a; };
+struct rgb8 { u8 r, g, b; };
+int main() {
+    vec3 v = {1, 2, 3};
+    vec2 a = v.zx;                      // {3, 1}
+    vec3 b = v.xxx;                     // {1, 1, 1}
+    v.xy = v.yx;                        // {2, 1, 3}
+    v.yz *= 10;                         // {2, 10, 30}
+    Color c = {10, 20, 30, 255};
+    rgb8 bgr = c.bgr;                   // the struct's own letters
+    printf("%g %g | %g | %g %g %g | %d %d %d\n", a.x, a.y, b.z, v.x, v.y, v.z, bgr.r, bgr.g, bgr.b);
+}
+```
+
+Output:
+
+```text
+3 1 | 1 | 2 10 30 | 30 20 10
+```
+
+The letters are the struct's own; for `x y z w` also `r g b a` and `u v s t`, by position (`.uv` is `.xy`; one set
+per swizzle, as in GLSL). What `v.zx` reads is a vector of as many components of the same type: the
+struct itself when the count is its own, else one declared with the same first letters (`vec4.xyz`:
+`vec3`), else any. With none it's an error that says which to declare. A swizzle written names each
+component once (`v.xx = w` is an error). It all happens at compile time: no functions, no cost
+beyond the copies.
+
+### Units
+
+`[[suffix]]` on a function makes it a unit: a number written right before its name calls it, so
+`10km` is `km(10)`. With a struct per unit and only the operators that make sense, the compiler keeps
+them apart: meters add to meters, meters over seconds make a speed, and `3m + 2s` is an error ("no
+[[operator+]] for 'struct meters' + 'struct seconds'"):
+
+```c
+struct meters  { double v; };
+struct seconds { double v; };
+struct speed   { double v; };
+[[suffix]] meters  m(double v)   { return meters(v); }
+[[suffix]] meters  km(double v)  { return meters(v * 1000); }
+[[suffix]] seconds min(double v) { return seconds(v * 60); }
+[[suffix]] size_t  KiB(size_t n) { return n << 10; }
+[[operator+]] meters meters_add(meters a, meters b) { return meters(a.v + b.v); }
+[[operator/]] speed meters_per(meters d, seconds t) { return speed(d.v / t.v); }
+int main() {
+    meters run = 42km + 195m;
+    speed pace = run / 130min;
+    printf("%g m at %.2f m/s, %zu bytes\n", run.v, pace.v, 64KiB);
+}
+```
+
+Output:
+
+```text
+42195 m at 5.41 m/s, 65536 bytes
+```
+
+A unit takes one number and returns a value. It is pure, strictly: writing a global or calling
+anything but math functions and other pure functions is an error, so a unit is a conversion and
+nothing more. A unit whose body is `return`s of arithmetic on its number (under `if`s too) is a constant, worked out
+at compile time: `char buf[4KiB]`, `case 8KiB:`, `enum { PAGE = 4KiB };`. An integer literal picks an
+overload with an integer parameter, `1.5km` one with a floating one; a unit you declare with only an
+integer parameter refuses a fraction rather than dropping it (`[[suffix]] int pages(int n)`: `1.5pages`
+is an error, not 1). C's own suffixes stay C's (`10ul`, `1.5f`), and units go on
+decimal numbers (not `0x1F`).
+
+`runtime/units` has them ready made, one struct per quantity: `meters` (`mm cm m km in ft yd mi nmi`),
+`meters2` (`m2 km2 ha acre`...), `kilograms` (`mg g kg t oz lb`), `seconds` (`ns us ms s min h d`),
+`mps` (`kmh mph kn`), `kelvin` (`K degC degF`), and as plain numbers the angles in radians (`deg rad`),
+`pct` and the sizes in bytes (`KB MB GB TB PB KiB MiB GiB TiB PiB`, constants: `char buf[1.5KiB]`,
+`0.5GiB`). `d / 1km` reads a length in km. It's
+not part of `#import "runtime"`, since its short names would be every program's: `#import
+"runtime/units"`.
 
 ---
 
@@ -1738,7 +1967,7 @@ Some limits:
 
 A program sometimes needs to look at its own types: to print a whole struct, save it to a file, or
 show it in an editor. In C that means writing, by hand, a list of every field next to every struct,
-and keeping it in sync. In C², `reflect(T)` (or `reflect(expr)`, like `sizeof`) gives a description the
+and keeping it in sync. In C², `reflect(T)` (or `reflect(expr)`, like `sizeof`; also `T.reflect()`, `x.reflect()`) gives a description the
 compiler builds: a `const c2type *` with the type's name, kind and size, and for a struct its fields
 with their exact offsets. It is part of the runtime (`#import "runtime"`).
 
@@ -1748,11 +1977,11 @@ enum Class { WARRIOR, MAGE };
 struct Vec { float x, y; };
 struct Hero { string name; int hp; Vec pos; Class cls; array(int) items; };
 int main() {
-    const c2type *t = reflect(Hero);
+    auto t = reflect(Hero);
     printf("%s: %d bytes, %d fields\n", t.name, t.size, t.count);
-    for (const c2field *m : reflect(Hero))         // (each_member(Hero, m) too)
-        printf("  %-5s %-10s at +%d\n", m.name, m.type.name, m.offset);
-    printf("%s\n", enum_name(reflect(Class), MAGE));
+    for (auto f : Hero.fields())
+        printf("  %-5s %-10s at +%d\n", f.name, f.type.name, f.offset);
+    printf("%s\n", Class.name(MAGE));
 }
 ```
 
@@ -1768,9 +1997,33 @@ Hero: 48 bytes, 5 fields
 MAGE
 ```
 
+`T.fields()` lists a struct's fields (`[[skip]]` ones left out, an anonymous member's own included),
+and `x.fields()` the same for a value, each with its value as an `any`: `f.value.text()`,
+`f.value.p`. A part of a value by name or path is `x.find("pos.x")`, an `any` too:
+
+```c
+#import "runtime"
+struct Vec { float x, y; };
+struct Hero { string name; int hp; Vec pos; };
+int main() {
+    Hero hero = {"Ada", 75, {3, 4}};
+    for (auto f : hero.fields()) printf("%s = %s\n", f.name, f.value.text().data());
+    printf("x is %s\n", hero.find("pos.x").text().data());
+}
+```
+
+Output:
+
+```text
+name = "Ada"
+hp = 75
+pos = Vec { x = 3, y = 4 }
+x is 3
+```
+
 Every type is described: numbers, pointers, arrays, structs, unions and enums (with their names and
 values), and the runtime's `string`, `array(T)`, `map(K, V)` and `set(K)` as kinds of their own. A
-table also points to the type's `[[destructor]]` and `[[copy]]`, so code that walks values can make
+table also points to the type's `[[free]]` and `[[copy]]`, so code that walks values can make
 and free owned ones. Tables are only built for the types a program reflects, and for what those lead
 to.
 
@@ -1848,8 +2101,8 @@ Output:
 Enemy { hp = 30 }
 ```
 
-A host program gets the same tables from a script (a function returning `reflect(T)`): `c2.h` declares
-`c2type`, `c2field` and `c2enum`.
+A host program gets the same tables from a script (a function returning `reflect(T)`): `c2.h`
+declares `c2type`, `c2field` and `c2enum`.
 
 ### Saving and loading
 
@@ -2124,8 +2377,42 @@ their parameters' names, types and whether each is optional.
 
 Reflection works while the program runs. Some code is better written once for every field and
 compiled as if typed out: comparing two values, copying some fields, printing a struct with each
-field's own `printf`. `foreach_field(T, X)` expands the macro `X(name)` once per field of `T`, in
-order (as reflection sees them: `[[skip]]` fields left out):
+field's own `printf`. A loop over `T.fields()` (or `x.fields()`) whose body uses `member(x, f)` is
+written out by the compiler, once per field: in each copy, `member(x, f)` (or `x.member(f)`) is `x`'s
+field itself, with its own type, as if `x.hp` were written there. In a copy, `f.type.kind`,
+`f.type.size` and `f.offset` are constants, so an `if` on them keeps only the branch that applies:
+
+```c
+#import "runtime"
+struct Vec { float x, y; };
+struct Hero { int hp, mana; float speed; Vec pos; };
+[[operator==]] int Vec_eq(Vec a, Vec b) { return a.x == b.x && a.y == b.y; }
+int main() {
+    Hero a = {75, 10, 1.5, {3, 4}}, b = a;
+    b.mana = 12;
+    b.pos.y = 5;
+    for (auto f : Hero.fields())
+        if (member(a, f) != member(b, f)) printf("%s changed\n", f.name);
+    int total = 0;
+    for (auto f : a.fields())
+        if (f.type.kind == C2_INT) total += a.member(f);   // only the int fields: hp, mana
+    printf("total %d\n", total);
+}
+```
+
+Output:
+
+```text
+mana changed
+pos changed
+total 85
+```
+
+Each copy is type-checked as written for its field: `member(a, f) != member(b, f)` needs a `!=` for
+every field's type (here, `Vec`'s `==`). `break` leaves the loop; `continue` goes to the next field.
+`[[inline]]` on such a loop says it is written out, and is optional. The older form,
+`foreach_field(T, X)`, expands a macro `X(name)` once per field of `T`, in order (as reflection sees
+them: `[[skip]]` fields left out):
 
 ```c
 #import "runtime"
@@ -2213,15 +2500,15 @@ mode), so programs must behave the same with it.
 **A real debugger.** `c2 -C program.c2 > program.c` translates the program to C, with `#line`
 directives that point back at the `.c2` file. Compile that with debug information and the debugger
 shows the original `.c2` lines: breakpoints, stepping, the call stack and the locals all refer to the
-`.c2` source. The C runtime that the translation needs comes from `c2 -Crt`, or from C² itself
-when the program also embeds it (built with `C2_NO_MAIN`, as a game is): link with that instead.
+`.c2` source. With `-b` (`--bootstrap`) the C runtime that the translation needs comes in the same file;
+`c2 -b` alone writes it as a file of its own (`c2_rt.c`), and C² itself provides it when the program
+also embeds C² (with `c2.h`'s `C2_IMPLEMENTATION`, as a game is): link with that instead.
 
 On Linux or macOS, with gdb (or lldb):
 
 ```text
-$ c2 -C game.c2 > game.c
-$ c2 -Crt > c2_rt.c
-$ cc -g -O0 -I 3rd -o game game.c c2_rt.c -lm
+$ c2 -C -b game.c2 > game.c
+$ cc -g -O0 -I 3rd -o game game.c -lm
 $ gdb ./game
 (gdb) break game.c2:12
 (gdb) run
@@ -2230,9 +2517,8 @@ $ gdb ./game
 On Windows, with Visual Studio:
 
 ```text
-> c2 -C game.c2 > game.c
-> c2 -Crt > c2_rt.c
-> cl /Zi /Od /I 3rd game.c c2_rt.c
+> c2 -C -b game.c2 > game.c
+> cl /Zi /Od /I 3rd game.c
 > devenv /debugexe game.exe
 ```
 
@@ -2362,7 +2648,7 @@ A C² program can call any C library. There are two ways to reach one from a scr
 
 **By hand,** with `dlopen` and `dlsym` (`<dlfcn.h>`, which C² provides on Windows too, on top of
 `LoadLibrary`). You declare function pointers and fill them yourself. This needs no headers and lets
-you decide when, and whether, to load the library: see `tour/demo_55_dlsym_sdl3.c2`.
+you decide when, and whether, to load the library: see `tour/demo_58_dlsym_sdl3.c2`.
 
 **Through a header,** as LuaJIT's `ffi.cdef` and `ffi.load` do: `#include` the declarations, then
 name the library with `#pragma comment(lib, "name")` (MSVC's spelling). Calls are plain C calls,
@@ -2390,11 +2676,11 @@ A name without a dot gets the platform's prefix and extension; a name with one (
 that exact file. Either is looked for by the system first, then in the current folder. A program that
 embeds C² can do the same for every script with `C2_load(c2, "sdl3.h", "SDL3")`, and the `c2` command
 with `-load sdl3.h,SDL3`. A plain `.c` file can do it too, with `#pragma comment(lib, "SDL3")`:
-`tour/demo_56_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
-`tour/demo_57_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
+`tour/demo_57_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
+`tour/demo_56_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
 
 The header can be the library's own: `#include <SDL3/SDL.h>` reads SDL's headers from where they are
-installed (or from `-I`, chapter 3), and `tour/demo_57_ffi_sdl3.c2` opens the same window with them.
+installed (or from `-I`, chapter 3), and `tour/demo_56_ffi_sdl3.c2` opens the same window with them.
 
 ## 18. Attributes
 
@@ -2415,11 +2701,12 @@ know, since that is usually a typo that would otherwise silently do nothing.
 | `[[deprecated("why")]]` | a function | warns at each call, with the reason | [4](#4-types-and-data) |
 | `[[pure]]`, `[[reproducible]]`, `[[unsequenced]]`, `[[const]]` | a function | says a call only computes its result; a call whose result is thrown away is warned about | below |
 | `[[unroll]]`, `[[unroll(N)]]` | a `for`, `while` or `do` | compiles the body several times in a row | [4](#4-types-and-data) |
-| `[[musttail]]`, `[[tail]]` | a `return f(...)` in `f` | an error, instead of a warning, when the tail call can't become a loop | [5](#5-blocks-and-functions) |
+| `[[tail]]`, `[[musttail]]` | a `return f(...)` in `f` | an error, instead of a warning, when the tail call can't become a loop | [5](#5-blocks-and-functions) |
 | `[[complete]]` | a function | every call gives every argument: leaving one to its default is an error | [5](#5-blocks-and-functions) |
+| `[[suffix]]` | a function of one number | a unit: `10km` calls `km(10)`; pure, strictly | [10](#units) |
 | `[[weak]]` | a function | a default: a definition of the same function without it replaces it, and `name.weak()` calls the default | below |
 | `[[math(precise)]]`, `[[math(libc)]]`, `[[math(fast)]]` | a function | which `sin`, `pow`... its calls reach: C²'s own (the same bits everywhere), the C library's, or faster ones | below |
-| `[[destructor]]` | a `void T_free(T *)` | frees a `T`: temporaries, owned fields, `x.free()` | [9](#9-owning-values) |
+| `[[free]]`, `[[destructor]]` | a `void T_free(T *)` | frees a `T`: temporaries, owned fields, `x.free()` | [9](#9-owning-values) |
 | `[[copy]]` | a `T T_copy(const T *)` | copies a `T`, so that two never share what the destructor frees | [9](#9-owning-values) |
 | `[[operator+]]` (and `- * / % == < <= > >= [] += -= *= /= %=`) | a function | makes the operator call it for structs | [10](#10-operators) |
 | `[[noncommutative]]` | an operator function | `2 * m` no longer means `m * 2` | [10](#10-operators) |
@@ -2531,7 +2818,7 @@ initializer, with a warning that names it.
 | `print_int(1); print_str("x");` | `print(1); print("x");` |
 | `void f(int a, int b) ... f(1, 0)` | `void f(int a, int b = 0) ... f(1)` |
 | headers with `static` helpers and `#undef`s | modules: `#import`, `[[export]]` |
-| `free(x)` on every path, by hand | `[[destructor]]`, `[[copy]]`, temporaries |
+| `free(x)` on every path, by hand | `[[free]]`, `[[copy]]`, temporaries |
 | `if (err) return err;` at each level | `try` / `throw` |
 | `char buf[64]; snprintf(...)` | `string`, `f"..."` |
 

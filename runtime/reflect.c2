@@ -1,8 +1,10 @@
 // runtime/reflect.c2: types described at run time.  reflect(T) or reflect(expr), like sizeof, gives a
 // const c2type * the compiler built: the type's name, kind, size, its fields with their exact offsets,
-// an enum's names and values, a container's element types, and its [[destructor]] and [[copy]].
+// an enum's names and values, a container's element types, and its [[free]] and [[copy]].
 //
-//   for each_member(Player, m) printf("%s at +%d\n", m.name, m.offset);
+//   for (auto f : Player.fields()) printf("%s at +%d\n", f.name, f.offset);   // (each_member(Player, m) too)
+//   for (auto f : hero.fields()) printf("%s = %s\n", f.name, f.value.text().data());
+//   for (auto f : Player.fields()) if (member(a, f) != member(b, f)) ...  // written out per field, typed
 //   printf("%s\n", enum_name(reflect(Dir), EAST));     // "EAST"
 //   Dir d = (Dir)enum_value(reflect(Dir), "EAST");      // EAST (-1, or a value you give, for no such name)
 //   Dir.name(EAST), Dir.value("EAST"), Dir.count()     // the same, as the enum's own: enum_f(reflect(Dir), ...)
@@ -322,6 +324,55 @@ bool key_is(const c2type *t, const char *k, const char *name, size_t n) {   // a
 }
 // x.find("pos.x"): a part of x by path (type NULL when there's none)
 [[export]] any any_find(any v, const char *path) { return v.bits ? (any){} : reflect_path(v.type, v.p, path); }
+
+// one field, as T.fields() and x.fields() list them:
+//   for (auto f : Hero.fields()) printf("%s %s +%d\n", f.name, f.type.name, f.offset);
+//   for (auto f : hero.fields()) printf("%s = %s\n", f.name, f.value.text().data());
+// A loop that uses member(x, f) (or x.member(f)) is written out once per field at compile time instead,
+// and there member(x, f) is x's field itself, of its own type ([[inline]] on the loop says so; optional).
+[[export]] typedef struct c2member {
+    const char *name;
+    const c2type *type;
+    int offset, flags;           // from the struct's start (an anonymous member's fields: from the outer one)
+    const c2field *field;        // its row in the type's table: key, comment, clamp...
+    any value;                   // x.fields(): the field in x; T.fields(): none (value.p NULL)
+} c2member;
+
+array(c2member) members_of(array(c2member) out, const c2type *t, char *base, int at) {
+    for (int i = 0; t && i < t.count; i++) {
+        const c2field *f = &t.fields[i];
+        if ((f.flags & C2_SKIP) || !f.type) continue;
+        if (!f.name[0] && (f.type.kind == C2_STRUCT || f.type.kind == C2_UNION)) {   // anonymous: its fields
+            out = members_of(out, f.type, base, at + f.offset);
+            continue;
+        }
+        char *p = base ? base + at + f.offset : NULL;
+        out.push((c2member){f.name, f.type, at + f.offset, f.flags, f, (any){f.type, p, f, f.bits, f.bitpos}});
+    }
+    return out;
+}
+// T.fields(): a struct's or union's fields ([[skip]] ones left out), with no values
+[[export]] array(c2member) c2type_fields(const c2type *t) {
+    array(c2member) r = {};
+    if (t && (t.kind == C2_STRUCT || t.kind == C2_UNION)) r = members_of(r, t, NULL, 0);
+    return r;
+}
+// x.fields(): the same, each with its value in x (f.value, an any: f.value.text(), f.value.p)
+[[export]] array(c2member) any_fields(any x) {
+    array(c2member) r;
+    const c2type *t = x.type;
+    char *p = x.p;
+    if (t && t.kind == C2_PTR && t.of && (t.of.kind == C2_STRUCT || t.of.kind == C2_UNION)) { p = p ? *(char **)p : NULL; t = t.of; }
+    if (t && p && (t.kind == C2_STRUCT || t.kind == C2_UNION)) r = members_of(r, t, p, 0);
+    return r;
+}
+// the field called name, in a loop written out per field (the compiler's; NULL base: a type's)
+[[export]] c2member c2member_named(const c2type *t, const char *name, void *base) {
+    array(c2member) all = members_of((array(c2member)){}, t, base, 0);
+    c2member r = {};
+    for (c2member *m : all) if (!strcmp(m.name, name)) { r = *m; break; }
+    return r;
+}
 // global("player.hp"): the program's global player, its field hp; globals(), functions(): the lists
 #define global(path) reflect_global(reflect_globals(), (path))
 #define globals() reflect_globals()

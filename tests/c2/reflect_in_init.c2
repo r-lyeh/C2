@@ -1,0 +1,5 @@
+// a global initializer that reflects: the tables are ready before it (they were filled after it: [null 0])
+struct Vec { float x, y; };
+int show() { printf("[%s %d]\n", reflect(Vec).name, reflect(Vec).count); return 0; }
+int _ = show();
+int main() { show(); }

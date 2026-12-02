@@ -1,0 +1,15 @@
+// glyphs back to front: s.glyphs().reversed(), reversed(s.glyphs()), from a string, a char *, a char array;
+// and [[unroll(4)]] on a for-each  (MR)
+int f(int n) { int s = 0; [[unroll(4)]] for (int i : 0..n) s += i * 3; return s; }
+int main() {
+    string t = "éa👍🏽";
+    for (string g : t.glyphs().reversed()) printf("[%s]", g.data());
+    puts("");
+    const char *z = "ab👍🏽c";
+    char a[] = "x🇪🇸y";
+    for (string g : z.glyphs().reversed()) printf("[%s]", g.data());
+    for (string g : reversed(a.glyphs())) printf("<%s>", g.data());
+    puts("");
+    for (int k = 0; k < 20000; k++) for (string g : z.glyphs().reversed()) if (!g.len()) puts("?");
+    printf("%d\n", f(10));
+}

@@ -1,0 +1,15 @@
+// a program in several files: `c2 several_files.c2 inc/several_a.c inc/several_b.c` (C2_add_file), or as here, by
+// #import "x.c": each file a translation unit of its own (its static names and types its own), the
+// others' functions and globals reached by their declarations, as when C files are linked
+#import "inc/several_a.c"
+#import "inc/several_b.c"
+#include "inc/several.h"
+int plus_thousand(int v);
+const char *b_name(void);
+struct Hero { string name; int hp; };                 // this file's Hero, not several_b.c's
+static int helper(int v) { return -v; }               // and a third static helper
+int main() {
+    Point p = point_add((Point){1, 2}, (Point){3, 4});
+    Hero h = {"Ada", 100};
+    printf("%d %d %d %d %d %d %s %s\n", twice(21), p.x, p.y, calls, plus_thousand(1), helper(5), b_name(), h.name.data());
+}

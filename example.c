@@ -1,9 +1,10 @@
-/* example.c: embedding C² in a host program.     Build and run: make example   (Windows: make.bat example)
+/* example.c: embedding C² in a host program.     Build and run: make example   (Windows/Linux/macOS)
    Shows: host symbols without a signature (the script declares them) and with one (declared once by the
    host: scripts just use them, and a script that disagrees gets an error), structs by value both ways,
    calling script functions, hot reload ([[persist]], __on_reload, a failed compile keeping the old
    program), and the script call stack (C2_set_debug, C2_backtrace). */
 #include <stdio.h>
+#define C2_IMPLEMENTATION                 /* in one file of the program: the compiler too */
 #include "c2.h"
 
 typedef struct { float x, y, z; } Vec3;

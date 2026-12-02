@@ -1,0 +1,5 @@
+// a.countof() on a pointer: no count to give
+int main() {
+    int v[4], *p = v;
+    return (int)p.countof();
+}

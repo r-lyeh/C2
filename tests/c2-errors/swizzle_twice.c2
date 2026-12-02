@@ -1,0 +1,3 @@
+// a swizzle written must name each component once
+struct vec3 { float x, y, z; };
+int main() { vec3 v = {0}; v.xx = v.yz; }

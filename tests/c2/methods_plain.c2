@@ -1,0 +1,27 @@
+// x.f() finds a plain f(T, ...) of the program's; f(x) with no f finds x's T_f; a.countof()  (MR)
+struct vec2 { float x, y; };
+struct vec3 { float x, y, z; };
+struct ivec { int x, y; };
+void int_print(int x) { fprintf(stdout, "%d ", x); }
+void float_print(float x) { fprintf(stdout, "%g ", x); }
+void double_print(double x) { fprintf(stdout, "%g ", x); }
+void str_print(const char *x) { fprintf(stdout, "%s ", x); }
+void vec2_print(vec2 v) { fprintf(stdout, "%g %g ", v.x, v.y); }
+void vec3_print(vec3 v) { fprintf(stdout, "%g %g %g ", v.x, v.y, v.z); }
+void show(ivec v) { printf("(%d, %d) ", v.x, v.y); }
+ivec add(ivec a, ivec b) { return ivec(a.x + b.x, a.y + b.y); }
+void grow(ivec *v, int k) { v.x *= k; v.y *= k; }       // takes a pointer: &v is passed
+int main() {
+    int values[] = {10, 20, 30, 40};
+    char grid[3][7];
+    printf("%zu %zu %zu\n", values.countof(), grid.countof(), grid[0].countof());
+    1.print();
+    print(1);
+    print(1, 2.f, 3.1415, "hello", "world", vec2(1, 2), vec3(3, 2, 1) ...);
+    puts("");
+    ivec v1 = ivec(x: -1, y: 4), v2 = ivec(x: 5, y: -2);
+    ivec v3 = add(v1, v2), v4 = v1.add(v2), v5 = v1.add(v2).add(v4);
+    v5.grow(10);
+    show(v1, v2, v3, v4, v5 ...);
+    puts("");
+}

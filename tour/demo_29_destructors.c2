@@ -1,11 +1,11 @@
-// Constructors make values; a [[destructor]] frees them.  A returned T nobody keeps is freed at the end
+// Constructors make values; a [[free]] function (or [[destructor]], the long name) frees them.  A returned T nobody keeps is freed at the end
 // of its statement; one kept in a variable, where the variable's block ends (return x hands it out).
 // Freeing earlier is fine: early.free() is buf_free(&early), a type method, and leaves it empty.
 
 struct buf { char *p; };
 
 buf  buf(const char *s) { printf("made %s\n", s); return (buf){strdup(s)}; }
-void buf_free(buf *b) [[destructor]] { printf("free %s\n", b.p); free(b.p); b.p = NULL; }
+void buf_free(buf *b) [[free]] { printf("free %s\n", b.p); free(b.p); b.p = NULL; }
 
 int main() {
     printf("*%s*\n", buf("temporary").p); // printed, then freed right after this line

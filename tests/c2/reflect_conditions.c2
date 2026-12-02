@@ -1,0 +1,14 @@
+// in a loop written out per field, these are constants, so an if on them keeps one branch:
+// f.name == "hp", f.type == reflect(float), f.type.name == "Vec", f.type.kind, f.type.size, f.offset  (MR)
+struct Vec { float x, y; };
+struct Hero { string name; int hp, mana; float speed; Vec pos; };
+int main() {
+    Hero h = {"Ada", 75, 20, 1.5, {3, 4}};
+    for (auto f : h.fields()) {
+        if (f.name == "hp") printf("hp is %d\n", member(h, f));
+        if (f.type == reflect(float)) printf("%s is a float: %g\n", f.name, member(h, f));
+        if (f.type.name == "Vec") printf("%s is a Vec: %g %g\n", f.name, member(h, f).x, member(h, f).y);
+        if (f.type == reflect(string)) printf("%s says %s\n", f.name, member(h, f).data());
+        if (f.name != "name" && f.type.kind == C2_INT) printf("int %s\n", f.name);
+    }
+}

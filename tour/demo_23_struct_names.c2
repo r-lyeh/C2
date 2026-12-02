@@ -1,6 +1,7 @@
 // Struct and unions are typename as in C++: no `struct` / `union` keyword needed, and no typedefs.
 
 struct Vec { float x, y; };
+
 int main() {
     Vec v = {3, 4};
     printf("%g %g\n", v.x, v.y);   // 3 4

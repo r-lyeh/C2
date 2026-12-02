@@ -1,0 +1,1 @@
+:7: error: no [[operator+]] for 'struct meters' + 'struct seconds'

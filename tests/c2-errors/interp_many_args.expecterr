@@ -1,0 +1,1 @@
+:4: error: 'f' with 70 arguments: the interpreter (-i) passes at most 64 in a call; the JIT and c2 -C take 127

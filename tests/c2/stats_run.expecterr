@@ -1,0 +1,10 @@
+c2 stats: stats_run.c2
+lines      local        18 lines in   1 file  (14 of code)
+             library       0 lines in   0 files
+; exit code 3
+main()     1 call
+memory     2 allocations, 1 free, 0 reallocations; peak 150 B in 2 blocks; 150 B in all
+unfreed    100 B in 1 block
+files      2 opened: 9 B read, 9 B written
+console    9 B written, 0 B read
+sockets    none

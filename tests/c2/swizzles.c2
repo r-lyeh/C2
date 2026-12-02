@@ -1,0 +1,29 @@
+// swizzles: a struct of 2 to 4 numbers of one type, named by single letters, reads v.zyx and writes v.xy = w
+struct vec2 { float x, y; };
+struct vec3 { float x, y, z; };
+struct vec4 { float x, y, z, w; };
+struct Color { u8 r, g, b, a; };
+struct u8x3 { u8 r, g, b; };
+int main() {
+    vec4 v = {1, 2, 3, 4};
+    vec3 a = v.zyx;
+    vec2 b = v.xw;
+    vec4 c = v.xxxx;
+    vec4 d = v.abgr;                                   // rgba names for xyzw
+    printf("%g %g %g | %g %g | %g %g %g %g | %g %g\n", a.x, a.y, a.z, b.x, b.y, c.x, c.y, c.z, c.w, d.x, d.w);
+    v.xy = v.yx;                                       // writes
+    v.zw = b;
+    printf("%g %g %g %g\n", v.x, v.y, v.z, v.w);
+    v.xyz += a;
+    v.w *= 10;
+    v.yz = 0;
+    printf("%g %g %g %g\n", v.x, v.y, v.z, v.w);
+    vec4 *p = &v;
+    p.xy = p.wz;
+    printf("%g %g %.1f\n", p.x, p.y, p.zyx.z);
+    Color col = {10, 20, 30, 255};
+    u8x3 bgr = col.bgr;
+    printf("%d %d %d\n", bgr.r, bgr.g, bgr.b);
+    vec3 s = v.uvs;
+    printf("%g\n", s.z);
+}

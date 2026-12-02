@@ -1,0 +1,1 @@
+:4: error: member(x, f): f is a field of 'Vec', x is a 'struct P'

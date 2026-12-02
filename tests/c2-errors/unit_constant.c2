@@ -1,0 +1,4 @@
+// a unit is a constant when its body is returns of arithmetic (under ifs); this one isn't
+[[suffix]] int KiB(int n) { int k = n << 10; return k; }
+char buf[4KiB];
+int main() {}

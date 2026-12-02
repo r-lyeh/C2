@@ -1,0 +1,30 @@
+// runtime/units: a number followed by a unit.  10km is km(10), a [[suffix]] function; each quantity is
+// a struct of its own (meters, seconds, kilograms...), so units only combine where physics agrees:
+// meters / seconds is a speed, and 3km + 2h is a compile error.  The sizes and angles are constants,
+// evaluated at compile time: char buf[64KiB] works.
+#import "runtime/units"
+
+char buf[64KiB];                                       // 65536: a constant
+enum { PAGE = 4KiB };
+
+// your own unit: [[suffix]], one number in, a value out, pure (no globals, no printf)
+[[suffix]] meters furlong(double v) { return v * 201.168m; }
+
+int main() {
+    meters run = 42km + 195m;
+    seconds time = 2h + 1min + 9s;
+    mps pace = run / time;
+    printf("marathon: %.3f km in %.2f h, %.2f m/s = %.1f km/h\n", run / 1km, time / 1h, pace.mps, pace / 1kmh);
+    printf("that's %.1f mi, or %.0f furlongs\n", run / 1mi, run / 1furlong);
+
+    meters2 pitch = 105m * 68m;
+    printf("a pitch: %.2f ha, %.2f acres\n", pitch / 1ha, pitch / 1acre);
+    printf("a stone: %.2f kg, %.0f%% of 14lb\n", 6.35kg / 1kg, 100 * (6.35kg / 14lb));
+    printf("37 C is %.1f F; is 38.5 C > 100 F? %s\n", fahrenheit(37degC), 38.5degC > 100degF ? "yes" : "no");
+    printf("sin(30deg) = %g, 15pct of 80 = %g\n", sin(30deg), 15pct * 80);
+    printf("buffer: %zu bytes, page: %d, 1.5 GB disk: %zu bytes\n", sizeof buf, PAGE, 1500MB);
+
+    pace.print();                                      // a quantity prints in its SI unit (so does the REPL)
+    puts("");
+    // meters wrong = 3km + 2h;     // error: no [[operator+]] for 'struct meters' + 'struct seconds'
+}

@@ -1,0 +1,29 @@
+// flags: -g
+// stacktrace(n) names the n calls that led here, innermost first: for logs and asserts.  It reads the
+// call stack that -g keeps: run it as c2 -g tour/demo_50_stacktrace.c2 (without -g it is empty).
+
+void load_level(int n) {
+    string where = stacktrace(3);
+    printf("loading level %d, from:\n%s", n, where.len() ? where : "  (run with -g to see)\n");
+}
+
+void start_game() { load_level(1); }
+
+int main() {
+    start_game();
+}
+
+// assert(cond) and assert(cond, "why") report the condition, the caller's line and the call stack,
+// stop in the debugger if one is attached (debugging()), then abort; with -DNDEBUG they vanish, condition
+// included (asserting() says which).  breakpoint() stops in the debugger, and does nothing without one.
+// Both are hooks a program can replace: here, failed asserts are counted instead.
+
+int failed;
+void __on_assert(const char *what, const char *where) { failed++; printf("check failed: %s\n", what); }
+
+int main() {
+    int hp = -3;
+    assert(hp >= 0, "hp went negative");
+    printf("%d failed; asserting %d, debugging %d\n", failed, asserting(), debugging());
+    breakpoint();
+}

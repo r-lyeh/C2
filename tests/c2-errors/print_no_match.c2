@@ -1,0 +1,4 @@
+// print(x): no print, no double_print
+void int_print(int x) { printf("%d", x); }
+void str_print(const char *s) { puts(s); }
+int main() { print(2.5); }

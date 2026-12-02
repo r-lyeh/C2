@@ -1,0 +1,3 @@
+// [[suffix]]: one number in, a value out
+[[suffix]] double add(double a, double b) { return a + b; }
+int main() {}

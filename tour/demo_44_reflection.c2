@@ -1,0 +1,32 @@
+// Reflection: the compiler describes every type, so code can walk values it was never written for.
+// T.fields() and x.fields() list a struct's fields (x's with their values), x.find("a.b") reaches a part
+// by path, an enum knows its names, and x.print() / f"{x}" show a whole struct.  A loop over fields that
+// uses member(x, f) is written out once per field at compile time: there, member(x, f) is the field
+// itself, of its own type, and an `if` on f.type.kind keeps only the branch that applies.
+
+enum Class { WARRIOR, MAGE };
+struct Vec { float x, y; };
+struct Hero { string name; int hp, mana; Class cls; Vec pos; int cache [[skip]]; };   // [[skip]]: left out
+
+int main() {
+    Hero h = {"Ada", 75, 20, MAGE, {3, 4}, 99};
+    h.print();                                         // Hero { name = "Ada", hp = 75, ... }
+    puts("");
+
+    auto t = reflect(Hero);                            // the description: name, size, fields
+    printf("%s, %d bytes:", t.name, t.size);
+    for (auto f : Hero.fields()) printf(" %s (%s, +%d)", f.name, f.type.name, f.offset);
+    puts("");
+
+    for (auto f : h.fields()) printf("%s = %s; ", f.name, f.value.text());   // values, as any
+    printf("\npos.y is %s\n", h.find("pos.y").text());
+
+    int points = 0;                                    // written out per field, each typed as its own:
+    for (auto f : h.fields())
+        if (f.type.kind == C2_INT) points += member(h, f);             // hp + mana
+    printf("points: %d\n", points);
+
+    Class c = Class.value("WARRIOR");                  // enums, both ways
+    printf("%s, %s of %d classes; %s\n", h.cls.name(), Class.name(c), Class.count(),
+           f"a {h.cls} with {h.hp} hp");
+}

@@ -1,0 +1,1 @@
+:2: error: no unit 'km': declare one as `[[suffix]] T km(double v)`

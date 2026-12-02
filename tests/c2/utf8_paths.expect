@@ -1,0 +1,10 @@
+mkdir: 0
+stat(dir): 0, a folder: 1, a file: 0
+fopen for writing: ok
+stat(file): 0, a file: 1, size 18
+access: 0
+read back: hola, señor 👋
+rename: 0, the old name: 0, the new: 1
+chdir: 0
+getcwd ends with the folder: 1
+unlink: 0, rmdir: 0, gone: 1

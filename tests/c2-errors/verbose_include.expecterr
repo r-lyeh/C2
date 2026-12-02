@@ -1,0 +1,4 @@
+headers/missing_inner.h:1: error: cannot open include file <no_such_header_c2_test.h>
+     1 | #include <no_such_header_c2_test.h>
+  included from verbose_include.c:3
+  looked for <no_such_header_c2_test.h> in:

@@ -1,0 +1,1 @@
+:4: error: [[suffix]] 'm' is pure: it writes the global 'calls' (a unit converts its number, and nothing else)

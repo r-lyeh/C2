@@ -1,0 +1,3 @@
+// v.xy needs a struct of 2 floats to be its type
+struct vec3 { float x, y, z; };
+int main() { vec3 v = {0}; float f = v.xy.x; return (int)f; }

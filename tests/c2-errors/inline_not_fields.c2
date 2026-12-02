@@ -1,0 +1,2 @@
+// [[inline]] is for a for (f : T.fields())
+int main() { [[inline]] for (int i = 0; i < 3; i++) {} }

@@ -1,0 +1,12 @@
+// plain C a .c2 file once refused: a string literal in braces initializes a char array, as in C: {"text"}, also with a comma after it
+char g[] = {"global"};
+int puts(const char *);                                // a prototype without parameter names
+char (*hp)[] = &"pointed";                             // a pointer to an array of unknown size
+int main() {
+    char c[] = {"World" "hello",};
+    char d[2][4] = {{"ab"}, "cd"};
+    char e[8] = {"x"};
+    printf("%s %d %s %s %s %d %s %d\n", c, (int)sizeof c, d[0], d[1], e, (int)sizeof e, g, (int)sizeof g);
+    puts("named or not");
+    puts(*hp);
+}

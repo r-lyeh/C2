@@ -1,0 +1,5 @@
+// a unit converts its number and nothing else: [[suffix]] implies [[pure]], strictly
+struct meters { double v; };
+int calls;
+[[suffix]] meters m(double v) { calls++; return meters(v); }
+int main() { meters x = 3m; }

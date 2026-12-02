@@ -1,0 +1,9 @@
+// c ? a_string : "text": the string passes as its text (a char *), as it does to printf's %s
+int main(int argc, char **argv) {
+    string w = "a long string, longer than twenty-three", e = {};
+    printf("%s|%s|%s\n", argc ? w : "none", e.len() ? e : "empty", argc > 5 ? f"x{argc}" : "lit");
+    const char *p = argc ? w : "none";
+    puts(p);
+    string s = argc ? w : "x";                    // a string wanted: the "x" becomes one
+    puts(s.data());
+}

@@ -1,0 +1,1 @@
+:4: error: '.countof()' on 'int *', which is not an array (a pointer has no element count)

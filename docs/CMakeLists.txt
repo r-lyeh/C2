@@ -45,12 +45,14 @@ if(NO_MIR)
 else()
     target_link_libraries(c2 PRIVATE mir)
 
-    # C² as a library (c2.h) and the embedding example
-    add_library(c2_lib STATIC ${ROOT}/c2.c)
-    target_compile_definitions(c2_lib PRIVATE C2_NO_MAIN)
+    # C² as a library (c2.h with C2_IMPLEMENTATION, in a file of its own) and the embedding example,
+    # which defines C2_IMPLEMENTATION itself
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/c2_lib.c "#define C2_IMPLEMENTATION\n#include \"c2.h\"\n")
+    add_library(c2_lib STATIC ${CMAKE_CURRENT_BINARY_DIR}/c2_lib.c)
     target_include_directories(c2_lib PUBLIC ${ROOT})
     target_link_libraries(c2_lib PUBLIC mir)
 
     add_executable(c2_example ${ROOT}/example.c)
-    target_link_libraries(c2_example PRIVATE c2_lib)
+    target_include_directories(c2_example PRIVATE ${ROOT})
+    target_link_libraries(c2_example PRIVATE mir)
 endif()

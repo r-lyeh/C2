@@ -4,7 +4,227 @@ Newest first.  Proposals marked *(MR)* came from MR.
 
 ### Dec/2026
 
+**The language**
+- `char` is signed on every target, said so *(MR)*: it always was (`CHAR_MIN` -128, no
+  `__CHAR_UNSIGNED__`, `c2 -C` writes `int8_t`, so the same even under `gcc -funsigned-char`); now the
+  book (chapter 2) and the README say it, and `tests/c2/char_signed.c` keeps it.
+- The tour renumbered: swizzles is demo 31, next to the struct demos (64 demos).
+- Swizzles *(MR)*: a struct of 2 to 4 numbers of one type, each named by one letter (`vec3 { float x, y,
+  z; }`), reads `v.zyx`, `v.xxxx`, `v.xy` (a new vector of the matching type: the struct itself, or one
+  with the same first letters, `vec4.xyz` a `vec3`) and writes `v.xy = w`, `v.xyz *= 2`, `v.yz = 0`.
+  The letters are the struct's own (`Color { r, g, b, a }`: `c.bgr`); `x y z w` also answer to `r g b a`
+  and `u v s t` (`.uv` is `.xy`).  At compile time.  Book chapter 10, `tour/demo_31_swizzles.c2`.
+- Literate programs *(MR)*: `c2 tutorial.md` (or `.txt`) compiles the file's ```` ```c ```` and
+  ```` ```c2 ```` blocks as one program, in order, its messages naming the file's lines (```` ```c2
+  skip ````: not that one; `// file: NAME` blocks: files shown).  `c2 --each tutorial.md` runs each
+  block that has a ```` ```text ```` block after it and compares what it prints (```` ```c2 cont ````:
+  with the one before; file blocks written where the programs find them); `-x c2` / `-x c`: the
+  language of ```` ```c ```` blocks.  `c2 --each -x c2 docs/QUICKREF.md`: 9 of 9.  Several blocks with a
+  `main()` all run, as a program's several `main()`s do.
+- `#include "x.h"` after a `#line` is looked for next to the file itself, as C compilers do, not next
+  to the name the `#line` gave.
+- `c2 --stats` counts lines by where they come from *(MR)*: local (the program's `.c` files, its modules),
+  library (`"x.h"` headers), system (`<x.h>` and C²'s runtime), and the total; each with its files and
+  its lines of code.  Functions are counted the same way.
+- C moved into a `.c2` file keeps its own names *(MR)*: a declaration of a name that the runtime's
+  macros (`eval`, `let`, `global`, `test`...) or the always-included headers (`div`, `time`, `printf`,
+  `FILE`...) use makes it the program's from there on, as long as the program hadn't used theirs.  The
+  runtime's types and functions (`string`, `string_len`) can't be: "'string' is C²'s, a type of
+  runtime/string.c2: name yours differently, or use a .c file" (it was an error inside the runtime).
+  382 of the 387 C test programs now run the same as `.c2` (375 before); the other 5: trigraphs,
+  `int f()` meaning `int f(void)` and array parameter sizes, a type named `string`.
+- A label in a statement expression inside a call's arguments: "duplicate label" in `.c2` files (the
+  arguments are looked at twice, for overloads).
+- `<windows.h>`'s architecture macros (`_AMD64_`, `_ARM64_`) are predefined: SDK headers such as
+  `<winnt.h>` work included first ("No Target Architecture").
+- Swizzles: `u v s t` instead of GLSL's `s t p q` (`.uv` is `.xy`).
+- `#line N "C:\\x\\y.c"` reads the name as the string it is (`C:\x\y.c`): on Windows `c2 --each` gave
+  some examples' functions the wrong file, so their methods weren't found (2 of the book's, in CI).
+- `c2 --each` and literate files read a Markdown file checked out with `\r\n` as with `\n`: a block
+  written to a file (`// file: embed_me.txt`) kept its `\r`s on Windows.
+- `make test`: `NAME.skip-macos` (`-windows`, `-linux`) skips a test, or a whole host suite
+  (`tests/c2-abi/abi.skip-macos`), on that system only: on macOS for now c2m's two variadic-struct
+  tests and c2-abi (structs of floats between host and script).  The c2-abi and c2-reload hosts say
+  where they were when they crash.
+- macOS: `C2_guard` contains a stack overflow after an earlier guarded crash (it died with SIGILL): a
+  `siglongjmp` out of the alternate signal stack left macOS thinking the thread was still on it; the
+  handler now returns into the jump instead.
+- macOS: `<sys/stat.h>` is c2's own, on Apple's layout (64-bit inodes on Apple silicon): the SDK's
+  picks its `struct stat` by compiler macros, and `S_ISDIR(st.st_mode)` read the wrong field.
+  `__arm64__` is predefined on Apple silicon, as Apple's compilers do.  `make test` builds its
+  hosts without gcc's `-fno-tree-sra` on macOS (clang has none).
+- macOS: c2.h's names for kinds of file (`PF_LOCAL`...) clashed with `<sys/socket.h>`'s macros: now
+  `FK_LOCAL`...; clang's warnings on `cur_file` checks gone.
+- `c2 --stats` lists the code and the data *(MR)*: each function compiled, with its file:line, its
+  prototype as C writes it (`util.c:4  int twice(int v)`) and its MIR instructions; each global, with
+  its file:line (its definition's, not an `extern`'s), its declaration (`double table[100]`), its size,
+  and whether it is initialized or zeroed.  Local, library and system ones apart, in the order their
+  files were read; what c2 made itself (reflection thunks, string literals) counted, not listed.
+- A program in several files *(MR)*: `c2 main.c2 util.c more.c2 [--] args`, `#import "util.c"`, and
+  `C2_add_file(c2, "util.c")` for a host.  Each file is a translation unit of its own, as with a C
+  compiler and a linker: its `static` functions and globals and its types are its own, its other
+  functions and globals the program's (two non-static definitions of one name: an error).  A `.c` file
+  stays C (`int f()` unprototyped), a `.c2` one is C²; a C main file can't have `.c2` files.  Book
+  chapter 3, `tests/c2/several_files.c2`.
+- A function compiled later (a module's, at its first call) kept the parameter names of a later
+  prototype without them (`int f(int);` after its definition): "undeclared identifier".
+- CI (.github/workflows/ci.yml): the tests on Windows, macOS and Linux at each push; weekly every mode,
+  Csmith and the benchmarks.  The book and the quick reference are also checked through `c2 --each`.
+- `c2 --stats` reports the run too *(MR)*: memory (allocations, frees, peak bytes and blocks, what is
+  left unfreed), files (opened, left open, bytes read and written), the console, sockets (opened, left
+  open, bytes received and sent), `main()` calls and their time, the total time and the exit code, also
+  `exit()`'s.  `C2_set_stats(c2, 1)` for a host.
+- Plain C in a `.c2` file, as a C compiler takes it *(MR)*: `char s[] = {"text"}` (in `.c` files too: it
+  gave a 1-byte array), a prototype without parameter names (`int puts(const char *);`), a pointer to an
+  array of unknown size (`char (*p)[] = &"text";`).  375 of the 387 C test programs, renamed to `.c2`,
+  run the same; the README lists what the other 12 meet.
+- `c2 -C` writes three translations *(MR)*: Windows', macOS' (under `#elif defined(__APPLE__)`, with
+  BSD's errno and locale values) and Linux's, so one file builds on all three; `--target macos`.
+- `countof(T.fields())` is a constant *(MR)*: an array's size, an enum, `static_assert` (the fields
+  reflection lists, `[[skip]]` ones left out).
+- c2 compiles `c2 -C`'s output *(MR)*: a global declared `extern` with a union not yet defined, its
+  address taken, then defined with a value ("internal: unknown MIR item"); `#line` naming one file
+  thousands of times ("too many included files"); the compiler's own numbered names (`_str0`,
+  `__c2_ginit0`) taken by the program; `c2_rt()` known to the JIT.  Every tour demo's translation, run
+  by c2, prints what the demo does.
+- The REPL's files where the system keeps such things *(MR)*: the prelude in `~/.config/c2/prelude.c2`
+  (`$XDG_CONFIG_HOME/c2/`, `%APPDATA%\c2\` on Windows), the history in `~/.local/state/c2/history`
+  (`$XDG_STATE_HOME/c2/`).  `~/.prelude.c2` and `~/.c2_history` are still read when the new ones aren't
+  there.
+- `c2 -C -b` *(MR)*: the translation with its runtime in the same file, so `cc game.c -lm` (or `cl
+  game.c`) builds it, on Windows or Linux.  The runtime's `c2_rt()` is static there: several such files
+  (with `-prefix`) still link together.  `c2 -b` alone and `c2 -C` alone are as before.  The test suite's
+  C mode builds that way now.
+- `c2 -C`: a C library function the translation links directly (`sin`, `uname`, `MoveFileExA`) is
+  declared a function, not a `char[]`: such output failed to link at `-O0` in a position-independent
+  build (gcc's default).
+- `c2 -C` for both OSes: a translation for the other OS uses what that OS's c2 finds in its own C library
+  (Windows' cross translation linked `MoveFileExA` through c2_rt; found by `tests/cross_check`) *(MR)*;
+  and a header only this system has (`<sys/utsname.h>`) makes the output this OS's only (with an
+  `#error` for the other), with a note, instead of failing.
+- `c2 -C` output builds on Windows and on Linux *(MR)*: it holds both translations, each under its `#if
+  defined(_WIN32)`, so one file goes to either compiler (the OS's `#ifdef`s in the program and the
+  runtime, `wchar_t`, `va_list`, errno's and signals' values, how structs pass, `long` in printf's
+  formats).  `--target windows` / `--target linux` writes one; a system header only one OS has stops a
+  translation for the other with a message.
+- A unit's body may have `if`s and several `return`s and still be a constant *(MR)*: `[[suffix]] int
+  pct(int n) { if (n < 0) return 0; if (n > 100) return 100; return n; }`, `char a[150pct]`.
+- Start-up *(MR)*: ~30% fewer instructions for a hello world (277M to 195M; ~35 ms on Linux, 1.0.0 ~42 ms): the preprocessor makes each
+  token with one allocation and finds `<<=` without trying every operator; tokens without `[[...]]`
+  before them skip the attributes' bookkeeping; a new compile clears only the registers and labels the
+  last one used (10 MB were cleared each time).
+- `bench.py` counts CPU cycles on Windows (`QueryProcessCycleTime`), as `perf` counts instructions on
+  Linux: a second table, steadier than seconds *(MR)*.
+- `tests/cross_check/`: c2 -C's translations for the other OS compared with that OS's own (refs written
+  on Linux, checked on Windows; `--update` rewrites them) *(MR)*.
+- Tests: `utf8_paths` (UTF-8 file and folder names through fopen, mkdir, chdir, getcwd, rename, unlink,
+  rmdir; `stat()` and `S_ISDIR`), `units_branches`.
+- `c ? name : "none"`, a string and a `char *` in one `?:`, was "incompatible operand types": the string
+  gives its text (a `char *`), as it does when passed to `printf("%s")`; with a string wanted (`string s
+  = c ? name : "x";`) both become strings, as before *(MR)*.
+- `T.reflect()` and `x.reflect()` (`p->reflect()`), the same as `reflect(T)` *(MR)*: `for (auto f :
+  Hero.reflect())`.
+- Reflection, the rest *(MR)*: in a loop over fields, an `if` on `f.name == "hp"`, `f.type ==
+  reflect(int)`, `f.type.name == "vec2"` (and `!=`) also keeps only the branch that applies, so
+  `member(x, f)` can be used as that type there.
+- Units, the rest *(MR)*: a struct whose fields are numbers, and a unit that returns one, is a
+  compile-time constant at file scope: `const meters MARATHON = 42.195km;` is static data, not code that
+  runs at start-up.
+- Glyphs back to front *(MR)*: `for (string g : s.glyphs().reversed())`, of a string, a `char *` or an
+  array of them.  `[[unroll]]` on a for-each (over an array of known length) works too.
+- Windows *(MR)*: file names are UTF-8 there as elsewhere: `fopen`, `freopen`, `remove`, `rename`,
+  `mkdir`, `rmdir`, `chdir`, `unlink`, `access`, `getcwd` and `stat` go through the wide-character
+  calls.  `<sys/stat.h>` is POSIX's on Windows too: `struct stat`, `stat()`, `fstat()`, `S_ISDIR()`...
+- README: the benchmark table measured again (Dec/2026, gcc 13.3, a 2-core machine): 0.76x.
+- `c2 -b` (or `--bootstrap`) prints c2_rt.c, the C runtime that `c2 -C` output is compiled with *(MR)*;
+  it was `-Crt` (still accepted).
+- Start-up *(MR)*: keywords and module names are found through hash tables: ~9% fewer instructions for
+  a hello world.
+- Reflection, simpler *(MR)*: `T.fields()` and `x.fields()` list a struct's fields (`[[skip]]` ones left
+  out, an anonymous member's included) as `c2member` records: `f.name`, `f.type`, `f.offset`, and from a
+  value `f.value` (an `any`); `x.find("pos.x")` as before.  Examples use `auto`: `for (auto f :
+  Hero.fields())`.  A loop over fields whose body uses `member(x, f)` (or `x.member(f)`) is written out
+  once per field at compile time: there `member(x, f)` is x's field itself, of its own type, and an `if`
+  on `f.type.kind`, `f.type.size` or `f.offset` keeps only the branch that applies.  `[[inline]]` on such a
+  loop says so (optional).  `foreach_field(T, X)` stays.
+- `[[free]]`, the short name of `[[destructor]]` *(MR)* (as `[[tail]]` is `[[musttail]]`'s); the
+  book, the tour and the quick reference use the short ones.
+- Fixed: C23's empty initializer on a scalar or a pointer, `int x = {};`, `int *p = {};` (local, global,
+  static), was "expression expected".
+- Fixed: a `for` didn't free what its header owned when the loop ended: the array of `for (x : f())`
+  leaked, and a second such loop in the function freed its own array before using it (a crash); `for
+  (string s = ...; ...)` leaked s.
+- Fixed: `reflect()` in a global initializer saw empty tables (`[null 0]`): the tables' own
+  initializers now run first.  And `typeof(T.f())`, `(T.f())`: an expression, not a type or a cast.
+- Units *(MR)*: `[[suffix]]` on a function of one number makes it a unit, `10km` is `km(10)`, `1.5h`,
+  `64KiB`.  With a struct per unit and only the operators that make sense, `3m + 2s` is a compile
+  error.  A unit is pure, strictly (writing a global or calling an impure function: an error); an integer
+  literal picks the overload with an integer parameter; C's suffixes (`10ul`, `1.5f`) stay C's.  A unit
+  whose body is one `return` of arithmetic is a constant, evaluated at compile time: `char buf[4KiB]`,
+  `case 8KiB:`, `enum { PAGE = 4KiB }`.  A unit declared with only an integer parameter refuses a
+  fraction (`1.5pages`: an error, not 1).
+- `runtime/units` *(MR)*: ready-made units, one struct per quantity (meters, meters2, kilograms,
+  seconds, mps, kelvin) with their operators (`meters / seconds` is `mps`), plus angles, `pct` and the
+  sizes in bytes (`KB`...`PB`, `KiB`...`PiB`, fractions too: `0.5GiB`).  `#import "runtime/units"` (not part of the default runtime).  tour/demo_64_units.c2.
+- `x.f()` also finds a plain function of the program's own whose first parameter takes `x` *(MR)*: with
+  `vec2 add(vec2 a, vec2 b)`, `v1.add(v2)` is `add(v1, v2)`, without a `vec2_add` wrapper (`T_f` and
+  overloads still come first, `any_f` last).  The library's functions are left out: `"hi".strlen()`
+  stays an error.  This reverses the old rule that a plain function is never a method.
+- `f(x)` with no function `f` calls `x`'s method `T_f` *(MR)*: `print(1)` is `int_print(1)`, so
+  `print(1, 2.f, "hi", vec2(1, 2) ...)` calls each argument's own `T_print`.  With none for `x`'s type,
+  the error names the ones there are.
+- `a.countof()` is `countof(a)` *(MR)* (on a pointer, an error, as `countof` is).
+
 **The c2 tool**
+- `c2.h` is the whole compiler, as stb's libraries are *(MR)*: its API first, and the implementation where
+  one file of the program defines `C2_IMPLEMENTATION` before including it (the others get the
+  declarations alone).  `c2.c` is now only the `c2` tool, the command line and the REPL, on top of it
+  (`-DC2_NO_MAIN` still gives the library alone).  Builds are unchanged: `cc c2.c 3rd/mir.c ...`.
+- Fixed: `#pragma once` compared a header's path as written, so one reached two ways
+  (`../../vkfast.h` and `../../extra/x/../../../vkfast.h`, or a symlink) was included twice *(MR)*:
+  "redefinition of enumerator".  It now compares the resolved path (realpath; Windows: `_fullpath`,
+  case and slashes folded).
+- The REPL edits lines as bash does *(MR)*: arrows, Home/End, Delete, Ctrl-A/E/B/F/P/N, Alt-B/F and
+  Ctrl-arrows by word, Ctrl-K/U/W/Alt-D kill and Ctrl-Y yank, Ctrl-T, Ctrl-L, Ctrl-C drops the input,
+  Ctrl-D quits on an empty line; any other escape sequence (F5, ...) is read whole and dropped, not
+  echoed as garbage.  The history persists in `~/.c2_history`.  Pipes and `TERM=dumb`: plain lines, as
+  before.  tests/repl_tty.py drives it through a pseudo-terminal (with the c2 suite, not on Windows).
+- The REPL `#import`s `~/.prelude.c2` (`%USERPROFILE%\.prelude.c2`) at the start, after the runtime, when
+  there is one *(MR)*: debug printers and helpers always at hand; `c2 --no-prelude` leaves it out.
+- `c2 -v` / `--verbose`, `C2_set_verbose()` *(MR)*: an error shows its source line and the chain of
+  `#include`s to it ("included from main.c:3"); a header not found lists every folder it was looked for in.
+- Fixed: an error in a header was reported at the including file's line 1 when the lexer had looked
+  ahead past the header's end (`prescan_whole_reads`): the look-ahead now keeps the file name too.
+- Windows: `<windows.h>`, `<shellscalingapi.h>` and the rest of the SDK's headers are found from any
+  prompt *(MR)*, not only a VS developer prompt: without `INCLUDE`, c2 looks where the newest Windows SDK
+  (`Windows Kits\10\Include\<version>\um, shared, winrt, ucrt`) and the newest MSVC (`Microsoft Visual
+  Studio\<year>\<edition>\VC\Tools\MSVC\<version>\include`) install.  MSVC's `<vadefs.h>` is C²'s own
+  (its `va_list` clashed with C²'s).
+- `#include "x.h"` not next to the includer nor in the `-I` folders is looked for as `<x.h>`, as C
+  compilers do *(MR)* (the Windows SDK's `shtypes.h` includes `"rpc.h"` from another folder); so is
+  `__has_include("x.h")`.
+- Functions take up to 127 parameters and calls up to 127 arguments, as C11 promises *(MR)* (it stopped at
+  32: `too many parameters`); parameters and signatures grow as needed.  The interpreter (`-i`) passes at
+  most 64 arguments in a call (MIR's limit): past that, an error instead of a crash.  `c2 -C` writes
+  prototypes of any length (they were cut at 1 KB).
+- `c2 -det` starts about 20 ms sooner *(MR)* (33 to 12 ms for an empty program here): runtime/libm.c2's
+  147 functions are compiled only when the program uses them (`sin(1) + pow(2, .5)`: 20 of them).
+- `tests/fuzz.py` and `make fuzz` *(MR)*: differential testing with [Csmith](https://github.com/csmith-project/csmith)
+  or [YARPGen](https://github.com/intel/yarpgen): random programs run by c2's JIT, interpreter and `c2 -C`,
+  compared with the C compiler's output (skipped when `cc -O0` and `-O2` disagree: undefined behavior);
+  differences are kept in `tests/fuzz-failures/`.
+- `make bench` counts instructions too *(MR)*, where `perf` works (Linux): a second table, steadier than
+  seconds on a busy machine (`--counts off` / `--counts perf`), and columns in bench_results.csv.
+- The quick reference *(MR)*: docs/QUICKREF.md (source; its examples run in the `c2-book` suite) and
+  docs/QUICKREF.pdf, all of C² on one A4 page (`python docs/quickref.py` remakes the .html and .pdf).
+- tests/test.py: `c2 -i: skipped` in a test's first lines leaves the interpreter mode out, as
+  `c2 -C: skipped` does the C mode (both looked at the first 6 lines; now 8).
+- `c2 --stats` and `C2_stats(c2)` *(MR)*: a report of the compile: its time (preprocessing, parsing,
+  linking), lines (its own, from headers and modules), macros, functions (its own, from headers, from
+  modules, those left out unused), MIR instructions, data sizes, imports and the program's own symbols.
+- `C2_set_arena` *(MR)*: any number of instances at once (it was 8: each now gets its `malloc` and company
+  made for it, with its arena built in), and `C2_arena_stats(c2, &used, &peak, &mapped, &frozen)`.
+- Macros take any number of parameters *(MR)* (it stopped at 64: `too many macro parameters`).
 - `__C2C__` is the compiler's version *(MR)*: `100` for 1.0.0 (it was 1).  The tour's demo_03 prints it
   and `__C2__`; demo_54 is now `demo_54_weak_functions`.
 - `c2` without a file is a REPL *(MR)*, as python's or lua's: a declaration stays, a statement runs

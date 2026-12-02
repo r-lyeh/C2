@@ -1,0 +1,1 @@
+:4: error: no 'print', and no 'double_print' for its first argument (a double): there are int_print, str_print

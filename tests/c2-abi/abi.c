@@ -7,8 +7,8 @@
    With two more arguments (abi_lib.h and the abi_lib library without extension) it also tests
    C2_load / C2_unload.
    Exit code 0 when every check passes. */
-#define C2_NO_MAIN
-#include "../../c2.c"          /* C² itself, as a library (c2.h's API) */
+#define C2_IMPLEMENTATION
+#include "../../c2.h"          /* C² itself, as a library */
 #include "abi_types.h"
 
 #define HOST_DEF(T) \
@@ -120,6 +120,7 @@ static void run_typed(void) {
 }
 
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);                  /* (a crash: what was printed before it is in the log) */
     const char *path = argc > 1 ? argv[1] : "tests/c2-abi/abi_script.c";
     FILE *f = fopen(path, "rb");
     if (!f) { printf("cannot open %s\n", path); return 2; }

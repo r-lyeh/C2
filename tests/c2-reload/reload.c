@@ -6,8 +6,8 @@
        cl /O1 /DNDEBUG /MT tests\c2-reload\reload.c 3rd\mir.c 3rd\mir-gen.c && reload
        cc -O1 -DNDEBUG tests/c2-reload/reload.c 3rd/mir.c 3rd/mir-gen.c -lm -ldl -lpthread -o reload && ./reload
    Exit code 0 when every check passes. */
-#define C2_NO_MAIN
-#include "../../c2.c"          /* C² itself, as a library (c2.h's API) */
+#define C2_IMPLEMENTATION
+#include "../../c2.h"          /* C² itself, as a library */
 #include <signal.h>
 
 static int failures, checks;
@@ -219,7 +219,10 @@ static void guarded(void *ud) {
     if (guard_which == 3) FN(void (*)(void), "fail")();
     if (guard_which == 4) *out = FN(int (*)(int), "deep")(1);
 }
-static const char *guard_run(int which, int *out) { guard_which = which; *out = 0; return C2_guard(c2, guarded, out); }
+static const char *guard_run(int which, int *out) {
+    printf("reload:   guard %d\n", which), fflush(stdout);   /* (a crash it doesn't contain: which one) */
+    guard_which = which; *out = 0; return C2_guard(c2, guarded, out);
+}
 static void guard(void) {
     const char *src =
         "int safe(int x) { return x + 1; }\n"
@@ -265,16 +268,52 @@ static void arena(void) {
     CHECK(compile(src) && !strcmp(VAR(char *, "kept"), "hero"), "a [[persist]] pointer into it survives a reload");
     int n = FN(int (*)(void), "hog")();
     CHECK(n > 100 && n < 300 && C2_arena_used(c2) <= (1 << 20), "the cap: malloc returns NULL past 1 MiB (%d blocks)", n);
+    size_t used, peak, mapped, frozen;
+    C2_arena_stats(c2, &used, &peak, &mapped, &frozen);
+    CHECK(used == C2_arena_used(c2) && peak >= used && mapped >= peak && frozen == 0,
+          "C2_arena_stats: used %zu, peak %zu, mapped %zu, frozen %zu", used, peak, mapped, frozen);
     int out;
     CHECK(compile("[[persist]] char *kept; int deref(int *p) { return *p; } char *again(void) { return strdup(\"new\"); }"), "recompiled");
     guard_which = 1;
     const char *r = C2_guard(c2, guarded, &out);
     CHECK(*r && C2_arena_used(c2) == 0, "a crash froze the arena (%zu bytes in use)", C2_arena_used(c2));
     CHECK(!strcmp(VAR(char *, "kept"), "hero"), "what it held is still readable");
+    C2_arena_stats(c2, &used, &peak, &mapped, &frozen);
+    CHECK(frozen > 0 && frozen <= mapped && peak > 0, "the frozen part: %zu of %zu bytes mapped", frozen, mapped);
     CHECK(compile("[[persist]] char *kept; char *again(void) { return strdup(\"new\"); }") &&
           !strcmp(FN(char *(*)(void), "again")(), "new") && C2_arena_used(c2) > 0, "new memory from new chunks");
     C2_delete(c2);
     c2 = saved;
+}
+
+/* any number of instances with an arena at once (it was 8), each program's memory from its own:
+   instance i holds i + 1 blocks, so each arena's use differs from the others' */
+static void many_arenas(void) {
+    enum { N = 20 };
+    C2 *all[N];
+    int ok = 1;
+    for (int i = 0; i < N; i++) {
+        all[i] = C2_new();
+        if (!strcmp(mode_name, "interp")) C2_use_interpreter(all[i], 1);
+        ok &= C2_set_arena(all[i], 1, 0);
+        char src[200];
+        snprintf(src, sizeof src, "#include <stdlib.h>\nint take(void) { int n = 0; for (int k = 0; k < %d; k++) n += malloc(100) != 0; return n; }", i + 1);
+        ok &= !*C2_compile(all[i], "arena.c", src);
+    }
+    CHECK(ok, "%d instances with an arena, each compiled", N);
+    for (int i = 0; i < N; i++) {
+        int (*take)(void) = (int (*)(void))C2_get(all[i], "take");
+        ok &= take && take() == i + 1;
+    }
+    size_t one = 0;
+    for (int i = 0; i < N; i++) {
+        size_t used;
+        C2_arena_stats(all[i], &used, NULL, NULL, NULL);
+        if (i == 0) one = used;
+        ok &= one > 0 && used == one * (size_t)(i + 1);   /* its own blocks, none of another's */
+    }
+    CHECK(ok, "each program's malloc from its own instance's arena (%zu bytes a block)", one);
+    for (int i = 0; i < N; i++) C2_delete(all[i]);
 }
 
 /* C2_functions (a host calling a .c program's functions by name), C2_diagnostics (errors as records),
@@ -457,6 +496,7 @@ int main(void) {
         printf("reload: at [%s] safe_reload\n", mode_name); safe_reload();
         printf("reload: at [%s] guard\n", mode_name); guard();
         printf("reload: at [%s] arena\n", mode_name); arena();
+        printf("reload: at [%s] many arenas\n", mode_name); many_arenas();
         printf("reload: at [%s] host_api\n", mode_name); host_api();
         C2_delete(c2);
     }

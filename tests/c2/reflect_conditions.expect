@@ -1,0 +1,6 @@
+name says Ada
+hp is 75
+int hp
+int mana
+speed is a float: 1.5
+pos is a Vec: 3 4

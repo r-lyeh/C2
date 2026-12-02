@@ -1,0 +1,4 @@
+// member(x, f): x must be the struct f is a field of
+struct Vec { float x, y; };
+struct P { int a; };
+int main() { Vec v = {}; P p = {}; for (auto f : Vec.fields()) printf("%d\n", member(p, f)); }

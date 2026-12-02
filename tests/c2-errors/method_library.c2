@@ -1,0 +1,4 @@
+// x.f() finds your own f(T, ...), not the library's: "hi".strlen() stays an error
+int main() {
+    printf("%zu\n", "hi".strlen());
+}

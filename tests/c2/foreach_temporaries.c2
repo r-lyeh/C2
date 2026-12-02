@@ -1,0 +1,12 @@
+// for-each over arrays from calls, twice in a function: the first loop's array was never freed and the
+// second's was freed before its loop (a stale owner); for (string s = ...) frees s when the loop ends
+typedef struct big { const char *name; long a, b, c, d, e, f, g; } big;
+array(big) make(int n) { array(big) r = {}; for (int i : 0..n) r.push((big){i ? "two" : "one"}); return r; }
+int main() {
+    for (auto f : make(2)) printf("A %s\n", f.name);
+    for (auto f : make(2)) printf("B %s\n", f.name);
+    for (big *f : make(1)) printf("C %s\n", f->name);
+    for (int k = 0; k < 20000; k++) for (auto f : make(3)) if (!f.name) puts("?");
+    for (string s = "ab"; s.len() < 5; s += "c") printf("%s ", s.data());
+    puts("");
+}
