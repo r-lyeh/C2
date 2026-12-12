@@ -1,1 +1,1 @@
-:2: error: too many parameters (C allows 127)
+:2: error: a function with more than 127 parameters: C's limit

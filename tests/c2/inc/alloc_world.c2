@@ -1,0 +1,10 @@
+// tests/c2/allocators_module.c2's module: globals made at start-up, and a throw out of it
+static int *grid = ({ int *g = malloc(64 * sizeof(int)); g; });   // made with the importer's allocator too
+[[export]] const char *grid_in(void) { return allocator_of(grid).name(); }
+[[export]] int step(int x) {
+    char *scratch = malloc(32);                          // the module's allocator: freed below or by its reset
+    if (x < 0) throw(7);
+    free(scratch);
+    return x + 1;
+}
+[[export]] int calls_back(void (*f)(void)) { f(); return 0; }

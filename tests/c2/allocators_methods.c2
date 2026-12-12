@@ -1,0 +1,12 @@
+// an allocator's methods (runtime/heap.c2): a.alloc(), a.name()... the same as its one function, without casts
+static char buf[4096];
+int main() {
+    allocator f = arena_allocator(buf, sizeof buf, "frame");
+    char *p = f.alloc(100);
+    p = f.realloc(p, 200);
+    printf("%s %zu %zu\n", f.name(), f.used(), f.size(p));
+    puts(f.stats());
+    f.free(p);
+    f.reset();
+    printf("%zu %s %s\n", f.used(), allocator_top().name(), heap.name());
+}

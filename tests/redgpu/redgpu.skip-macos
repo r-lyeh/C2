@@ -1,0 +1,1 @@
+redgpu.c on macOS needs a Vulkan loader (vkGetInstanceProcAddr: MoltenVK / the Vulkan SDK), which the CI runners lack: skipped there.

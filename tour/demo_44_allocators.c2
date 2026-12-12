@@ -1,0 +1,29 @@
+// Allocators: where memory comes from.  malloc (and so every string, array and map) asks the allocator on
+// top of a stack: heap, the C library's, at the bottom.  An arena hands out memory in order from a buffer
+// and takes it all back at once.  An allocator is one plain C function; in C² it has methods too.
+
+static char frame_buf[1 << 16];
+
+int main() {
+    allocator frame = arena_allocator(frame_buf, sizeof frame_buf, "frame");
+
+    char *kept = strdup("from the heap");              // nothing pushed: heap
+    allocator_push(frame);                               // from here, malloc is the frame's
+    char *note = strdup("temporary");
+    string line = f"{kept}, then a line long enough to need memory of its own";
+    array(int) xs;
+    for (int i : 0..100) xs.push(i);
+    allocator_pop();                                     // heap on top again...
+
+    printf("note: %s's, kept: %s's\n", allocator_of(note).name(), allocator_of(kept).name());
+    free(note);                                          // ...yet each block goes back where it came from
+    free(kept);
+
+    // its methods: alloc, realloc, free, and what it knows: name, bytes in use, a block's size, stats (JSON5)
+    void *p = frame.alloc(100);                          // (C's way: frame(NULL, 100), frame(NULL, ALLOC_USED)...)
+    printf("%s holds %zu bytes; a block of %zu\n", frame.name(), frame.used(), frame.size(p));
+    puts(frame.stats());
+
+    frame.reset();                                       // all of the frame's, at once (arena_reset)
+    printf("after the reset: %zu bytes\n", frame.used());
+}                                                        // (line and xs: freed at the end, harmlessly)

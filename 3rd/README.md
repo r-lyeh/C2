@@ -18,5 +18,6 @@ compiles (mir.c and mir-gen.c, plus the headers and per-target files they #inclu
 the tools and the tests are left out.  To update, copy the same files from a newer checkout.
 
 Local changes, marked `C²:` in the code: mir-x86_64.c, the Windows lazy-generation stub (patch
-offsets and stack alignment; sent upstream as a pull request).  Keep them when updating unless
-upstream has the fix.
+offsets and stack alignment; sent upstream as a pull request); mir-gen-aarch64.c, `va_start` on
+Apple (it pointed at the first argument passed on the stack, a named one when there were more than
+fit in registers, not at the first variadic one).  Keep them when updating unless upstream has the fix.  All of them, and what was sent upstream: PR.md.

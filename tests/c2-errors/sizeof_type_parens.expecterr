@@ -1,0 +1,1 @@
+:3: error: sizeof of a type needs parentheses: sizeof(Info)

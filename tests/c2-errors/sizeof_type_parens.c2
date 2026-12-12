@@ -1,0 +1,3 @@
+// sizeof of a type without parentheses: C wants sizeof(T); the error says so
+typedef struct { int a, b; } Info;
+int main() { return (int)sizeof Info; }

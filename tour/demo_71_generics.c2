@@ -1,0 +1,30 @@
+// A generic function: its parameters use capital letters that aren't types (T, S...), and each call works
+// out what they are from its arguments, getting a version of its own for them, compiled once and as fast
+// as one written by hand: heavier(a, b) makes heavier for (Apple, Apple), (c, d) for (Crate, Crate), and
+// (b, c) for (Apple, Crate). Inside, a.grams() is whichever grams() that type has (Apple_grams or Crate_grams).
+
+struct Apple { int g; };
+struct Crate { int apples; int empty; };
+
+int Apple_grams(Apple *a) { return a.g; }
+int Crate_grams(Crate *c) { return c.empty + c.apples * 150; }
+
+bool heavier(T a, S b) {                          // T and S: two types, maybe the same
+    return a.grams() > b.grams();
+}
+
+T biggest(T *xs, int n) {                         // T as the result too, and for a local
+    T best = xs[0];
+    for (int i = 1; i < n; i++) if (xs[i] > best) best = xs[i];
+    return best;
+}
+
+int main() {
+    Apple a = 120, b = 180;
+    Crate c = {4, 900}, d = {9, 0};
+    printf("%d %d %d\n", heavier(a, b), heavier(b, c), heavier(c, d));   // 0 0 1
+
+    int ints[] = {3, 9, 2};
+    double reals[] = {1.5, -2, 8.25};
+    printf("%d %g\n", biggest(ints, 3), biggest(reals, 3));              // 9 8.25
+}

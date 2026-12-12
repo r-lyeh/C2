@@ -1,0 +1,10 @@
+// A package: a module someone published on GitHub, imported by its address.  The first time, c2 downloads
+// it (saying so on stderr: "c2: fetching github.com/r-lyeh/c2hello") into stable/ or dev/ next to c2, by the
+// repository's topic (c2-stable, c2-dev); after that it's just there, as `c2 pkg add r-lyeh/c2hello` would
+// leave it.  @tag, @branch or @commit pins a version: #import "https://github.com/r-lyeh/c2hello@c0abfd3"
+
+#import "https://github.com/r-lyeh/c2hello"       // or, installed: #import "dev/c2hello"
+
+int main() {                                      // (its functions: whatever the package [[export]]s)
+    hello("module");
+}

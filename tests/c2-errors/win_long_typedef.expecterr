@@ -1,0 +1,2 @@
+:2: warning: DWORD is 32 bits on Windows, but long is 64-bit in C²: write unsigned int (or uint32_t), or #include <windows.h>
+:3: warning: LPDWORD points to 32 bits on Windows

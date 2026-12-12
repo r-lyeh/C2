@@ -1,0 +1,2 @@
+(int, string) two(void) { return (1, "a"); }
+int main() { let t = two(); return t.2; }

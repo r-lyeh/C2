@@ -42,17 +42,36 @@ static_assert(sizeof(string) == STRING_SHORT + 1);
     return str.is_long() ? str.l.capacity : STRING_SHORT + 1;
 }
 
-// grows to `bytes`; returns `s` moved along if it pointed into str itself
+// grows to `bytes`; returns `s` moved along if it pointed into str itself.  Its first block: from the
+// allocator a global string was given ([[allocator(a)]]: runtime/heap.c2), or malloc's
 const char* string_grow_(string *str, size_t bytes, const char *s) {
     char *old = str.data(), *p;
     size_t at = s >= old && s < old + str.cap() ? (size_t)(s - old) : SIZE_MAX;
     if( str.is_long() ) p = realloc(old, bytes);
-    else if( (p = malloc(bytes)) ) memcpy(p, old, str.cap());
+    else {
+        allocator a = __c2_sbound_(str);
+        if( (p = a ? a(NULL, bytes) : malloc(bytes)) ) memcpy(p, old, str.cap());
+    }
     if( !p ) { fprintf(stderr, "string: out of memory (%zu bytes)\n", bytes); abort(); }
     str.l.buffer = p;
     str.l.capacity = bytes;
     str.l.is_long = 1;
     return at != SIZE_MAX ? p + at : s;
+}
+
+// string s [[allocator(a)]]: its text in a block of a's at once (a short one too), so it grows there
+[[export]] void __c2_string_in_(string *str, allocator a) {
+    if( !a || a == heap || (str.is_long() && allocator_of(str.l.buffer) == a) ) return;
+    size_t n = str.len(), bytes = n + 1 > 32 ? n + 1 : 32;
+    char *p = a(NULL, bytes);
+    if( !p ) return;
+    memcpy(p, str.data(), n);
+    p[n] = 0;
+    if( str.is_long() ) free(str.l.buffer);
+    str.l.buffer = p;
+    str.l.size = n;
+    str.l.capacity = bytes;
+    str.l.is_long = 1;
 }
 
 void string_setlen_(string *str, size_t l) {

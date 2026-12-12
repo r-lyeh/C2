@@ -1,0 +1,45 @@
+// .c2 tuples: (int, string) a type, one struct per list of types; (a, b) its value where one's wanted (a
+// return, an initializer, an assignment, an argument); r.0, r.1 (or names); let (a, b) = takes one apart
+(int, string) parse(const char *s) {
+    if (!*s) return (0, "empty");
+    return (atoi(s), f"read {s}");
+}
+(int n, string msg) parse2(const char *s) { return (strlen(s), s); }
+(T, S) pairup(T a, S b) { return (a, b); }                 // a generic returning a tuple
+(int, (int, string)) nest(void) { return (1, (2, "two")); }
+void show((int, string) p) { printf("[%d %s]\n", p.0, p.1.data()); }
+
+int main() {
+    allocator_push(debug_allocator(heap));                  // what's left unfreed (none): reported at the end
+    {
+        let (n, msg) = parse("42");
+        printf("%d %s\n", n, msg.data());
+        let r = parse("7");
+        printf("%d %s\n", r.0, r.1.data());
+        (int, string) q = (5, "five");
+        q = (6, "six");
+        printf("%d %s\n", q.0, q.1.data());
+        let e = parse("");
+        printf("%d %s\n", e.0, e.1.data());
+        let p = parse2("hello");
+        printf("%d %s\n", p.n, p.msg.data());
+        (int, int) a = (1, 2), *pa = &a;
+        printf("%d %d\n", pa.0, pa->_1);
+        r = q;                                              // the same list of types: the same type
+        printf("%d %s\n", r.0, r.1.data());
+        int x = (3, 4);                                     // C's comma operator, where no tuple's wanted
+        printf("%d\n", x);
+        let pp = pairup(1, "one");
+        printf("%d %s\n", pp.0, pp.1);
+        let (f, c) = pairup(2.5, 'c');
+        printf("%g %c\n", f, c);
+        show((7, "seven"));
+        show(q);
+        let t = nest();
+        printf("%d %d %s\n", t.0, t.1.0, t.1.1.data());
+        array((int, string)) xs;
+        xs.push(((int, string)){1, "a"});
+        printf("%zu %s\n", xs.count(), xs[0].1.data());
+    }
+    allocator_pop();
+}

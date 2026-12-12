@@ -1,0 +1,16 @@
+// #import "x" [[allocator(a)]]: x's global initializers run with a too (after the importer's globals, so a
+// is set by then; or when x is first entered before that), and a throw out of x leaves the stack as it was
+#import "inc/alloc_world" [[allocator(world_mem)]]
+static char buf[8192];
+allocator world_mem = arena_allocator(buf, sizeof buf, "world");
+static const char *early = grid_in();                   // x entered from an initializer: its globals first
+void fails(void *arg) { (void)arg; step(-1); }
+void thrower(void) { throw(9); }
+void through(void *arg) { (void)arg; calls_back(thrower); }
+int main() {
+    printf("early: %s, grid: %s\n", early, grid_in());
+    printf("step: %d, on top: %s\n", step(1), allocator_top().name());
+    printf("try: %d, on top: %s\n", try(fails), allocator_top().name());
+    printf("try: %d, on top: %s\n", try(through), allocator_top().name());
+    printf("step: %d, on top: %s\n", step(2), allocator_top().name());
+}

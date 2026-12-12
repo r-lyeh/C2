@@ -1,0 +1,25 @@
+// .c2: a struct of one member takes a value without braces: struct Apple { int g; } a = 120;
+struct Apple { int g; } a = 120, b = 180;
+typedef struct { double m; } Meters;
+typedef struct { Meters len; } Rope;                // one member, itself of one member
+typedef struct { char name[8]; } Tag;
+typedef struct { const char *s; } Name;
+Meters g_m = 2.5;
+Apple make(int g) { Apple x = g; return x; }
+static void dirty(void) { char junk[256]; memset(junk, 'x', sizeof junk); printf("%c", junk[255] - 'x' + '-'); }
+static Tag fresh(void) { Tag t = "tag"; return t; }  // its char[8] past "tag": zeros, whatever the stack had
+int main() {
+    Meters m = 3;                                   // an int into the double
+    Rope r = 7.5;
+    Name n = "ada";
+    Tag t = "tag";                                  // the array member from a string
+    Apple c = a;                                    // an Apple: copied, as always
+    struct Apple d = {5};                           // braces still work
+    static Rope sr = 1.25;
+    Apple arr[2] = {make(1), 2};
+    printf("%d %d %d %d %g %g %g %s %s %g %d %d\n", a.g, b.g, c.g, d.g, m.m, r.len.m, g_m.m, n.s, t.name, sr.len.m, arr[0].g, arr[1].g);
+    dirty();
+    Tag f = fresh();
+    printf(" %s %d\n", f.name, f.name[7]);
+    return 0;
+}

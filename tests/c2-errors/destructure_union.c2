@@ -1,0 +1,4 @@
+typedef union { int i; float f; } U;
+int main() {
+    let (q, w) = (U){1};
+}

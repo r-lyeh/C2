@@ -1,0 +1,5 @@
+early: world, grid: world
+step: 2, on top: heap
+try: 7, on top: heap
+try: 9, on top: heap
+step: 3, on top: heap

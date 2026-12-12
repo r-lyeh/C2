@@ -1,0 +1,31 @@
+// A tuple: several values as one, its type the list of theirs: (int, string).  (a, b) makes one where one's
+// wanted (a return, an initializer, an argument); r.0, r.1 read it, or the names it was given; and let (a, b)
+// takes it apart.  The same list of types is the same type anywhere.  (Elsewhere, (a, b) is C's comma
+// operator.)  An [[export]]ed function uses a named struct instead: what other modules and the host see.
+
+(int, string) parse(const char *s) {
+    if (!*s) return (0, "empty");
+    return (atoi(s), f"read {s}");
+}
+
+(int count, float mean) stats(float *xs, int n) {            // named values: r.count, r.mean
+    float sum = 0;
+    for (int i = 0; i < n; i++) sum += xs[i];
+    return (n, n ? sum / n : 0);
+}
+
+int main() {
+    let r = parse("42");
+    printf("%d, %s\n", r.0, r.1.data());                      // 42, read 42
+
+    let (n, msg) = parse("");                                 // taken apart
+    printf("%d, %s\n", n, msg.data());                        // 0, empty
+
+    float xs[] = {2, 4, 9};
+    let s = stats(xs, 3);
+    printf("%d values, mean %g\n", s.count, s.mean);          // 3 values, mean 5
+
+    (int, int) pos = (3, 4);
+    pos = (pos.1, pos.0);                                     // a new value: the old one read first
+    printf("%d %d\n", pos.0, pos.1);                          // 4 3
+}

@@ -1,0 +1,8 @@
+struct Apple { int g; };
+int Apple_grams(Apple *a) { return a.g; }
+bool heavier(T *a, S *b) { return a.grams() > b.grams(); }
+int main() {
+    Apple a = 1;
+    int n = 3;
+    return heavier(&a, &n);
+}

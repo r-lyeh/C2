@@ -1,0 +1,1 @@
+:3: error: no member or function 'grams' (nor a T_grams, nor a grams() of yours taking a int * first) for int *.grams(...)

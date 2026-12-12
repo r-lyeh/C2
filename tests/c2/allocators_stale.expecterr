@@ -1,0 +1,1 @@
+allocators_stale.c2:8: xs used after its arena (level) was reset

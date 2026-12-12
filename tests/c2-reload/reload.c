@@ -229,7 +229,7 @@ static void guard(void) {
         "int deref(int *p) { return *p; }\n"
         "int divide(int x) { return 10 / x; }\n"
         "void fail(void) { abort(); }\n"
-        "int deep(int n) { volatile int pad[64]; pad[0] = n; return deep(n + 1) + pad[0]; }\n";
+        "int deep(int n) { volatile int pad[64]; pad[0] = n; return deep(n + 1) / 2 + pad[0]; }\n";   /* (deep(n + 1) + x: a loop now) */
     int out;
     CHECK(compile(src) && !*guard_run(0, &out) && out == 21 && !C2_faulted(c2), "a guarded call that returns");
     const char *r = guard_run(1, &out);
@@ -288,6 +288,48 @@ static void arena(void) {
 
 /* any number of instances with an arena at once (it was 8), each program's memory from its own:
    instance i holds i + 1 blocks, so each arena's use differs from the others' */
+/* C2_set_allocator: the host's own allocator at the bottom of its programs' stack */
+static size_t host_calls, host_live;
+static void *host_alloc(void *p, size_t size, size_t opts) {
+    host_calls++;
+    if (!size) { host_live--; free(p); return NULL; }
+    size_t al = opts & ~((size_t)0xFF << 56);
+    void *r = NULL;
+    if (al < 16) al = 16;
+#ifdef _WIN32
+    r = malloc(size);                                  /* (16-aligned on x64: all this test asks for) */
+#else
+    if (posix_memalign(&r, al, size)) r = NULL;
+#endif
+    if (r) host_live++;
+    return r;
+}
+static void host_allocator(void) {
+    C2 *saved = c2;
+    c2 = C2_new();
+    if (!strcmp(mode_name, "interp")) C2_use_interpreter(c2, 1);
+    C2_set_allocator(c2, host_alloc);
+    const char *src =
+        "char *keep(const char *s) { return strdup(s); }\n"
+        "int grow(int n) { array(int) a; for (int i = 0; i < n; i++) a.push(i); int s = 0; for (int x : a) s += x; return s; }\n"
+        "void drop(char *p) { free(p); }\n";
+    CHECK(compile(src), "compiles with the host's allocator");
+    host_calls = host_live = 0;
+    char *k = FN(char *(*)(const char *), "keep")("hero");
+    CHECK(k && !strcmp(k, "hero") && host_calls >= 1 && host_live == 1, "strdup through it (%zu calls)", host_calls);   /* (a block at a page's start is skipped: more calls) */
+    CHECK(FN(int (*)(int), "grow")(1000) == 499500 && host_live == 1, "an array grows and goes back in it (%zu calls)", host_calls);
+    FN(void (*)(char *), "drop")(k);
+    CHECK(host_live == 0, "the program's free() finds it");
+    C2_set_allocator(c2, NULL);
+    CHECK(compile(src), "and without it again");
+    host_calls = 0;
+    k = FN(char *(*)(const char *), "keep")("x");
+    CHECK(k && host_calls == 0, "the C library's");
+    free(k);
+    C2_delete(c2);
+    c2 = saved;
+}
+
 static void many_arenas(void) {
     enum { N = 20 };
     C2 *all[N];
@@ -385,12 +427,12 @@ static void host_api(void) {
 
 static void safe_reload(void) {
     /* C2_safe_reload: a compile from inside a script call is refused; after it returns, it works */
-    const char *src = "int host_recompile(void);\nint depth(int n) { return n ? depth(n - 1) : host_recompile(); }\n"
+    const char *src = "int host_recompile(void);\nint depth(int n) { return n ? depth(n - 1) : host_recompile(); }\n"   /* (a loop: run, depth) */
                       "int run(void) { return depth(3); }\nint value(void) { return 1; }\n";
     C2_add_symbol(c2, "host_recompile", (void *)host_recompile);
     C2_safe_reload(c2, 1);
     CHECK(compile(src), "a script that calls the host");
-    CHECK(FN(int (*)(void), "run")() == 1 && strstr(inner_error, "can't reload while 5 script functions are running"), "refused: %s", inner_error);
+    CHECK(FN(int (*)(void), "run")() == 1 && strstr(inner_error, "can't reload while 2 script functions are running"), "refused: %s", inner_error);
     CHECK(FN(int (*)(void), "value")() == 1, "the program is still the old one");
     CHECK(compile("int value(void) { return 3; }") && FN(int (*)(void), "value")() == 3, "after the call returns: fine");
     C2_safe_reload(c2, 0);
@@ -498,6 +540,7 @@ int main(void) {
         printf("reload: at [%s] arena\n", mode_name); arena();
         printf("reload: at [%s] many arenas\n", mode_name); many_arenas();
         printf("reload: at [%s] host_api\n", mode_name); host_api();
+        printf("reload: at [%s] host_allocator\n", mode_name); host_allocator();
         C2_delete(c2);
     }
     printf("reload: %d checks, %d failed\n", checks, failures);

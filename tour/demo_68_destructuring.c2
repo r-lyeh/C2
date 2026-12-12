@@ -1,0 +1,27 @@
+// A struct taken apart into variables: let (a, b) = ...; names its members in order, _ skips one.
+// What a member owns (a string, an array) is moved into the variable, not copied.  (a, b) = ...;
+// assigns existing ones.  After a list on the left, a list on the right is a list too, read whole
+// first, so (a, b) = (b, a) swaps.  Only there: elsewhere (x, y) is C's comma operator, as always.
+// Remember 'let' is a shorter alias for 'auto'.
+
+struct parsed { int value; string msg; };
+
+parsed parse(const char *s) {
+    if (!s || !*s) return (parsed){0, "empty"};
+    return (parsed){atoi(s), f"read {s}"};
+}
+
+int main() {
+    let (n, msg) = parse("42");                   // n: int, msg: string (moved out)
+    printf("%d, %s\n", n, msg.data());            // 42, read 42
+
+    let (zero, _) = parse("");                    // _: the message isn't wanted
+    (n, msg) = parse("7");                        // into the ones above
+    printf("%d %d, %s\n", zero, n, msg.data());   // 0 7, read 7
+
+    int a = 1, b = 2;
+    (a, b) = (b, a);                              // a swap: a list on each side
+    printf("%d %d\n", a, b);                      // 2 1
+    int c = (a, b);                               // C's comma operator: c = b
+    printf("%d\n", c);                            // 1
+}

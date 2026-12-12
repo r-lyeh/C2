@@ -1,0 +1,21 @@
+// without NDEBUG: a container read after its arena was reset (count(), a for loop, a map lookup) stops with
+// where and which; one only left behind (its scope ends) frees nothing, as its memory went with the arena
+static char buf[4096];
+static void left_behind(allocator level) {
+    array(int) xs [[allocator(level)]];
+    map(int, int) m [[allocator(level)]];
+    xs.push(1), m[1] = 2;
+    arena_reset(level);
+}
+int main() {
+    allocator level = arena_allocator(buf, sizeof buf, "level");
+    left_behind(level);
+    puts("left behind: fine");
+    array(int) xs [[allocator(level)]];
+    xs.push(1), xs.push(2);
+    for (int x : xs) printf("%d ", x);
+    puts("");
+    arena_reset(level);
+    for (int x : xs) printf("%d ", x);
+    puts("not reached");
+}

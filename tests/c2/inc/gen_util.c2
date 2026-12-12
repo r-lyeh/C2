@@ -1,0 +1,3 @@
+// tests/c2/generics.c2's module: an exported generic, using a private helper
+[[export]] T maxof(T a, T b) { return pick(a > b) ? a : b; }
+static int pick(int x) { return x; }

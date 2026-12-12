@@ -1,0 +1,1 @@
+:2: error: add(): T is 'int' in one argument, 'char *' in "x"

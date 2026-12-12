@@ -1,7 +1,7 @@
 # C² quick reference
 
 What C² adds to C, on one page. A `.c2` file has all of it; a `.c` file is plain C23. Every example
-runs as shown (`python tests/test.py c2-book` checks them). The book: docs/LANGUAGE.md.
+runs as shown (`python tests/test.py c2-book` checks them). The book is [LANGUAGE.md](LANGUAGE.md).
 
 ## Basics
 
@@ -67,7 +67,7 @@ int main() {
     printf("%g ", v.len());               // vec2_len(v)
     v.grow();
     printf("%g %g %d ", v.x, v.y, 7.sq());
-    v.xy = v.yx;                          // swizzles: v.yx, v.xxyy (structs of 2-4 one-letter numbers)
+    v.xy = v.yx;                          // a swizzle
     printf("%g\n", v.x);
 }
 ```
@@ -144,6 +144,8 @@ int main() {
     age["ana"] = 31; age["bo"] += 7;
     set(int) seen;
     for (int i : 0..9) seen += i % 3;
+    allocator f = arena_allocator(malloc(4096), 4096);
+    array(int) tmp [[allocator(f)]];        // in arena f
     for (int x : reversed(a)) printf("%d ", x);
     for (int i : 5..0..-2) printf("%d ", i);
     for (int i : 1..=3) printf("%d ", i);
@@ -181,6 +183,28 @@ Output:
 end
 try: 7
 step 0 | step 1 | 
+```
+
+## Generics, tuples
+
+```c
+struct Apple { int g; };
+int Apple_grams(Apple *a) { return a.g; }
+bool heavier(T *a, S *b) { return a.grams() > b.grams(); }  // generic
+(int, string) parse(const char *s) { return (atoi(s), "ok"); }
+int main() {
+    Apple a = 120, b = 90;                  // one member: no braces
+    let (n, msg) = parse("42");             // a tuple, taken apart
+    int x = 1, y = 2;
+    (x, y) = (y, x);                        // swapped
+    printf("%d %d %s %d %d\n", heavier(&a, &b), n, msg, x, y);
+}
+```
+
+Output:
+
+```text
+1 42 ok 2 1
 ```
 
 ## Reflection and data
@@ -262,10 +286,11 @@ sq . 1/1
 `[[complete]]` (every argument given) `[[inline]] for (f : T.fields())` `[[suffix]]` (a unit: `10km` is `km(10)`) `[[name("x")]]` `[[comment("x")]]` `[[math(precise|libc|fast)]]`
 `[[persist]]` (kept across reloads) `[[operator[]]]` `[[operator==]]` ... `__VA_OPT__` `#embed`
 `#export MACRO` (a header's macros stay home) `#pragma comment(lib, "SDL3")` `__C2__` `__C2C__`
+`[[allocator(a)]]` (a container's, string's or `#import`'s own)
 
 ## The c2 command
 
 `c2 f.c2 args` JIT and run · `c2` a REPL · `-i` interpret · `-g` call stacks · `-det` same results
 everywhere · `-sandbox` no files, programs, libraries · `-C -b` to C, one file · `-O0..-O3` ·
-`-eager` · `--stats` · `-load h.h,lib` · `-S` MIR · `-E` preprocess · `-I` `-D` · Embedding:
-`C2_new`, `C2_compile`, `C2_call` (docs/EMBEDDING.md)
+`-eager` · `--stats` (`-code`, `-data`) · `-load h.h,lib` · `-S` MIR · `-E` preprocess · `-I` `-D` · Embedding:
+`C2_new`, `C2_compile`, `C2_call` (docs/EMBEDDING.md) · Packages: `c2 pkg add user/repo`, `#import "https://github.com/user/repo"`

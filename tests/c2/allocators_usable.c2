@@ -1,0 +1,8 @@
+// allocator_size(heap, p): a C library block's usable size too (malloc_usable_size, _msize, malloc_size)
+int main() {
+    char *p = malloc(100);
+    printf("%d %d\n", allocator_size(heap, p) >= 100, allocator_size(heap, NULL) == 0);
+    char *q = heap(NULL, 100, 64);                     // 64-aligned: one of heap's own blocks, its size asked for
+    printf("%zu\n", allocator_size(heap, q));
+    free(p); free(q);
+}

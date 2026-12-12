@@ -1,0 +1,4 @@
+typedef struct { int a; int b; } P;
+int main() {
+    let (q, w, e) = (P){1, 2};
+}

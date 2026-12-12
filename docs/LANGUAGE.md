@@ -210,8 +210,8 @@ Output:
 The preprocessor learned new tricks too: `#embed` pastes a file's bytes into an initializer,
 `__VA_OPT__(x)` produces `x` only when a variadic macro got arguments, and `#elifdef` / `#elifndef`
 shorten `#elif defined(...)`. A `.c2` (or `.h2`) file has `__C2__` defined, to the language's version
-(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`101`:
-1.0.1), so a header shared with other compilers can tell them apart:
+(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`102`:
+1.0.2), so a header shared with other compilers can tell them apart:
 
 ```c
 // file: embed_me.txt
@@ -733,6 +733,15 @@ Output:
 50000005000000
 ```
 
+The accumulator can be left to C²: in a function returning an integer, `return x + f(...);` (or
+`x * f(...)`) becomes a loop that adds `x` to a hidden total, and every other `return v` returns the
+total plus `v`. Integers wrap, so the order of the additions changes nothing:
+
+```c
+long sum(long n) { if (n == 0) return 0; return n + sum(n - 1); }   // a loop: no stack
+int fib(int n) { if (n < 2) return n; return fib(n - 1) + fib(n - 2); }   // one call of the two
+```
+
 ### Overloading
 
 Functions can share a name when their first parameters have different types. The first argument picks
@@ -807,6 +816,44 @@ and an error too.
 ---
 
 # Part II: functions and types
+
+### Generic functions
+
+A function whose parameters use capital letters that aren't types, `T`, `S` and so on, is generic. It
+isn't compiled where it's written: each call works out what `T` and `S` are from its arguments (a
+`T *` given a `double *`: `T` is `double`), and gets a version of its own for them, compiled once and
+used by every later call with those types, as fast as one written by hand. Arguments that disagree are
+an error, except numbers, which meet at their common type (`maxof(1, 2.5)`: `T` is `double`):
+
+```c
+T maxof(T a, T b) { return a > b ? a : b; }
+void swap(T *a, T *b) { T t = *a; *a = *b; *b = t; }
+T biggest(T *xs, int n) {
+    T best = xs[0];
+    for (int i = 1; i < n; i++) if (xs[i] > best) best = xs[i];
+    return best;
+}
+int main() {
+    printf("%d %g\n", maxof(3, 7), maxof(1, 2.5));
+    string a = "one", b = "two";
+    swap(&a, &b);
+    double xs[] = {1.5, -2, 8.25};
+    printf("%s %s %g\n", a.data(), b.data(), biggest(xs, 3));
+}
+```
+
+Output:
+
+```text
+7 2.5
+two one 8.25
+```
+
+In a version, everything resolves as if you'd written it for those types: `a.grams()` is `Apple_grams(a)`
+for an `Apple *`, `Crate_grams(c)` for a `Crate *` (see Methods). A version that doesn't fit is an
+error at the line in the generic, saying which version and whose call asked for it. `T` must appear in a
+parameter (a `T make(void)` can't be worked out). In `-C` output the versions are ordinary functions:
+`maxof__int`, `maxof__double`.
 
 ## 6. Arguments
 
@@ -976,6 +1023,25 @@ Output:
 
 ```text
 3 4 1
+```
+
+A struct of one member takes a value without braces: the value goes to that member. A value of the
+struct's own type is still copied whole:
+
+```c
+struct Meters { double m; };
+struct Rope { Meters len; };                 // one member, itself of one member
+int main() {
+    Meters a = 3, b = a;                     // a.m = 3; b: a copy of a
+    Rope r = 7.5;
+    printf("%g %g %g\n", a.m, b.m, r.len.m);
+}
+```
+
+Output:
+
+```text
+3 3 7.5
 ```
 
 ### `.` on pointers
@@ -1323,6 +1389,78 @@ Ada the Bold | Eda the Bold
 
 A struct that defines its own `T_free` or `T_copy` keeps them. Unions are left alone (C² can't know
 which member is in use), as is a struct declared before its members' destructors.
+
+### Taking a struct apart
+
+A function that has two things to give back returns a struct, and the caller can take it apart into
+variables in one line: `let (a, b) = ...;` names the members in order (two names at least: C23's
+`auto (x) = v;` keeps its meaning), `_` skips one, and names left off at the end skip the rest. What a member owns (a string, an array) is moved into its variable, not
+copied; the members nobody takes are freed with the struct. `(a, b) = ...;` does the same into
+variables you already have. After a list on the left, a list on the right, `(x, y)`, is read as a list
+too, all of it before anything is written, so `(a, b) = (b, a)` swaps. Only there: anywhere else
+`(x, y)` is C's comma operator, as always (`n = (b, a);` sets `n` to `a`):
+
+```c
+struct parsed { int value; string msg; };
+parsed parse(const char *s) {
+    if (!s || !*s) return (parsed){0, "empty"};
+    return (parsed){atoi(s), f"read {s}"};
+}
+int main() {
+    let (n, msg) = parse("42");                   // n: int, msg: string (moved out)
+    let (zero, _) = parse("");                    // _: not wanted
+    printf("%d %d, %s\n", n, zero, msg.data());
+    int a = 1, b = 2;
+    (a, b) = (b, a);
+    printf("%d %d\n", a, b);
+}
+```
+
+Output:
+
+```text
+42 0, read 42
+2 1
+```
+
+A union has no members in order, so it can't be taken apart, nor can a bit-field be taken by name.
+
+### Tuples
+
+When the struct would only exist to carry a few values out of a function, a tuple saves declaring it:
+its type is the list of the values' types, `(int, string)`, and the same list is the same type
+anywhere. `(a, b)` makes one where a tuple is wanted: a `return`, an initializer, an assignment, an
+argument (elsewhere `(a, b)` is C's comma operator, as always). `r.0`, `r.1` read its values, or the
+names, if it gives them: `(int count, float mean)`. And `let (a, b) =` takes it apart, as any struct:
+
+```c
+(int, string) parse(const char *s) {
+    if (!*s) return (0, "empty");
+    return (atoi(s), f"read {s}");
+}
+(int count, float mean) stats(float *xs, int n) {
+    float sum = 0;
+    for (int i = 0; i < n; i++) sum += xs[i];
+    return (n, n ? sum / n : 0);
+}
+int main() {
+    let r = parse("42");
+    let (n, msg) = parse("");
+    float xs[] = {2, 4, 9};
+    let s = stats(xs, 3);
+    printf("%d %s | %d %s | %d %g\n", r.0, r.1.data(), n, msg.data(), s.count, s.mean);
+}
+```
+
+Output:
+
+```text
+42 read 42 | 0 empty | 3 5
+```
+
+A tuple is a struct C² declares, so it costs what that struct would, and a `string` in it is freed
+with it. A function others see, `[[export]]`ed, takes and returns named structs instead: other modules,
+the host and `-C` output read those, and the error says which struct to write.
 
 ## 10. Operators
 
@@ -1871,6 +2009,153 @@ s.glyphs())`: chapter 11.
 `break`, `continue` and `defer` work as in any loop. Two more kinds come later: `reflect(T)` walks a
 type's fields (chapter 15), and a type of your own walks with a method `bool T_next(T *it, X *out)`,
 called until it returns false.
+
+### Allocators
+
+Strings, arrays, maps and everything else a program allocates take their memory from `malloc`, and
+`malloc` asks the *allocator* on top of a stack: `allocator_push(a)` until `allocator_pop()`. At the
+bottom is `heap`, the C library's `malloc` as it is, so a block from it can still go to C code that
+frees it. An allocator is one plain C function, `void *a(void *p, size_t size, size_t opts)`, that
+mallocs (`a(NULL, n)`), reallocs (`a(p, n)`) and frees (`a(p, 0)`); `opts` holds the alignment (0: 16)
+and flags, and leaving it out passes `ALLOC_FLAG_DEFAULT` (not zeroed; `a(NULL, n, 0)` is zeroed, as
+`calloc`). Sizes from the top are questions: `a(NULL, ALLOC_NAME)`, `a(NULL, ALLOC_USED)` (bytes handed
+out), `a(p, ALLOC_SIZE)` (a block's), `a(NULL, ALLOC_THREAD_STATS)` (a JSON5 line). That is the call C
+code and other languages make; in C² an allocator has methods that ask the same without casts:
+`a.alloc(n)`, `a.realloc(p, n)`, `a.free(p)`, `a.name()`, `a.used()`, `a.size(p)`, `a.stats()`,
+`a.context()`, and `a.reset()` for an arena. Every block an
+allocator other than `heap` makes knows where it came from, so `free` and `realloc` give it back to
+that allocator whatever is on top by then:
+
+```c
+#import "runtime"
+static char frame_buf[1 << 16];
+
+int main() {
+    allocator frame = arena_allocator(frame_buf, sizeof frame_buf, "frame");
+    allocator_push(frame);
+    string title = string("a title long enough to need memory of its own");
+    array(int) hits;
+    for (int i : 0..50) hits.push(i * i);
+    char *note = strdup("temporary");
+    allocator_pop();
+
+    printf("%s: %zu bytes in use\n", frame.name(), frame.used());
+    printf("%d hits, the last %d; note from the frame: %d\n", (int)hits.count(), hits[49], allocator_of(note) == frame);
+    free(note);                                     // back to the frame, though heap is on top again
+    frame.reset();                                  // the rest, all at once (arena_reset)
+    puts(frame.stats());
+}
+```
+
+Output:
+
+```text
+frame: 328 bytes in use
+50 hits, the last 2401; note from the frame: 1
+{ name: "frame", used: 0, peak: 462, blocks: 0, calls: 12 }
+```
+
+An *arena* hands memory out in order from a buffer and gets it back all at once with `arena_reset`;
+freeing one block gives nothing back, so it suits what lives for a frame, a request or a level.
+Without `NDEBUG`, a reset overwrites what it had with `0xDD`, so a pointer still into it shows at once.
+Containers made in it that outlive the reset (`title` and `hits` above, freed when `main` returns) may
+still be freed: an arena knows its blocks by their address. An allocator of your own is a function
+that only mallocs and frees; `allocator_new(fn, state, "name")` makes it one, with C² doing the
+zeroing, the alignment, the reallocs and the counting:
+
+```c
+#import "runtime"
+static char pool[4096];
+static size_t top;
+
+void *bump(void *state, void *p, size_t size, size_t opts) {   // malloc (p NULL) and free (size 0)
+    if (!size) return NULL;                         // free: nothing, as an arena
+    size_t align = opts & 0xFFFF;
+    top = (((uintptr_t)pool + top + align - 1) & ~(align - 1)) - (uintptr_t)pool;
+    if (top + size > sizeof pool) return NULL;
+    top += size;
+    return pool + top - size;
+}
+
+int main() {
+    allocator mine = allocator_new(bump, NULL, "bump");
+    int *a = mine.alloc(8 * sizeof(int), 0);        // zeroed (opts 0)
+    double *d = mine.alloc(sizeof(double), 64);     // 64-byte aligned
+    a = mine.realloc(a, 64 * sizeof(int));          // in `mine` still
+    printf("%d %d %d\n", a[7], (int)((uintptr_t)d % 64), allocator_of(a) == mine);
+    free(a), free(d);
+    printf("%s\n", mine.stats());                    // what C² counted for it
+}
+```
+
+Output:
+
+```text
+0 0 1
+{ name: "bump", used: 0, peak: 296, blocks: 0, calls: 6 }
+```
+
+Up to 63 allocators live at once (`allocator_delete(a)` frees one's place). Each block of theirs
+carries a word in front of it, a random number of this run with the allocator's place and generation,
+so a block from anywhere else (the C library's) is never taken for one of theirs.
+
+A container, or a string, can have an allocator of its own, whatever is on top: `[[allocator(a)]]`
+after its name.
+Its memory comes from `a`, and so does what it holds: storing a value copies it, and the copy's
+strings and arrays are made in the container's allocator too, so one `arena_reset` frees a whole level.
+A whole module can have one where it is imported, and every allocation it makes (its containers too)
+comes from it while the program is inside the module:
+
+```c
+// file: inc/engine.c2
+[[export]] array(int) engine_step(int n) {      // knows nothing about allocators
+    array(int) hits;
+    for (int i : 0..n) hits.push(i);
+    return hits;
+}
+```
+
+```c
+#import "runtime"
+#import "inc/engine" [[allocator(engine_mem)]]
+static char level_buf[1 << 16], engine_buf[1 << 14];
+allocator engine_mem;
+typedef struct { string name; array(int) items; } Hero;
+
+int main() {
+    allocator level = arena_allocator(level_buf, sizeof level_buf, "level");
+    engine_mem = arena_allocator(engine_buf, sizeof engine_buf, "engine");
+    map(string, Hero) heroes [[allocator(level)]];
+    Hero ada = {"Ada Lovelace, Countess of Lovelace"};
+    ada.items.push(7);
+    heroes["ada"] = ada;                            // the copy: name and items in the level too
+    array(int) hits = engine_step(4);               // made inside the module: the engine's
+    printf("level %zu bytes, engine %zu bytes\n", level.used(), engine_mem.used());
+    array_free(hits);
+}
+```
+
+Output:
+
+```text
+level 691 bytes, engine 48 bytes
+```
+
+A global container's or a module's allocator is read when it is first needed, so it can be set after
+the declaration (`engine_mem` above).  A module's globals made at start-up use it too: they're made
+after the importer's own globals (so `allocator engine_mem = arena_allocator(...);` is set by then), or
+when the module is first called before that. Without `NDEBUG`, a container used after its arena was reset stops
+the program with where and which (`game.c2:68: heroes used after its arena (level) was reset`), and so
+does reading it: `count()`, a `for` loop over it, a map lookup, and each `heroes[i]` under `-g` (reads cost
+nothing until an arena is first reset).  Set it to `NULL` after the reset, and it starts again in the
+arena; one just left behind, its scope ending, frees nothing (its memory went with the arena). Two more allocators help: running out of
+memory calls `__on_oom(a, size)`, a `[[weak]]` default (a message) the program can replace, say to
+reset an arena, after which the allocation is tried once more; and `debug_allocator(a)` wraps any
+allocator to record each block, with its call stack under `-g`, and report those never freed when the
+program ends: `allocator_push(debug_allocator(heap))` at the start of `main` checks the whole program.
+And `#import "runtime/tlsf"` adds `tlsf_allocator(pool, size, name)`, a general-purpose allocator in a
+fixed pool (zloc's Two-Level Segregated Fit: malloc and free in constant time, any alignment), with
+`tlsf_add_pool(a, memory, size)` for more; it isn't part of the runtime every program reads.
 
 ## 13. Coroutines
 
@@ -2648,7 +2933,7 @@ A C² program can call any C library. There are two ways to reach one from a scr
 
 **By hand,** with `dlopen` and `dlsym` (`<dlfcn.h>`, which C² provides on Windows too, on top of
 `LoadLibrary`). You declare function pointers and fill them yourself. This needs no headers and lets
-you decide when, and whether, to load the library: see `tour/demo_58_dlsym_sdl3.c2`.
+you decide when, and whether, to load the library: see `tour/demo_61_dlsym_sdl3.c2`.
 
 **Through a header,** as LuaJIT's `ffi.cdef` and `ffi.load` do: `#include` the declarations, then
 name the library with `#pragma comment(lib, "name")` (MSVC's spelling). Calls are plain C calls,
@@ -2676,11 +2961,11 @@ A name without a dot gets the platform's prefix and extension; a name with one (
 that exact file. Either is looked for by the system first, then in the current folder. A program that
 embeds C² can do the same for every script with `C2_load(c2, "sdl3.h", "SDL3")`, and the `c2` command
 with `-load sdl3.h,SDL3`. A plain `.c` file can do it too, with `#pragma comment(lib, "SDL3")`:
-`tour/demo_57_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
-`tour/demo_56_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
+`tour/demo_60_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
+`tour/demo_59_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
 
 The header can be the library's own: `#include <SDL3/SDL.h>` reads SDL's headers from where they are
-installed (or from `-I`, chapter 3), and `tour/demo_56_ffi_sdl3.c2` opens the same window with them.
+installed (or from `-I`, chapter 3), and `tour/demo_59_ffi_sdl3.c2` opens the same window with them.
 
 ## 18. Attributes
 
@@ -2823,6 +3108,6 @@ initializer, with a warning that names it.
 | `char buf[64]; snprintf(...)` | `string`, `f"..."` |
 
 Things C² keeps from C, unchanged: the types and their sizes (`long` is 64-bit everywhere, Windows
-included), memory and pointers, `malloc` and `free` (the host's own, so memory passes freely between a
+included, except inside the Windows SDK's own headers), memory and pointers, `malloc` and `free` (the host's own, so memory passes freely between a
 program and the host that embeds it), the C library, and the platform's calling convention, so C² and C
 code call each other directly.

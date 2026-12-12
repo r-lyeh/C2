@@ -1,0 +1,1 @@
+:1: error: make(): T, in its return type only, can't be worked out from a call's arguments: a parameter of type T (or T *) says what it is

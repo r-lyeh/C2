@@ -1,0 +1,5 @@
+// every unresolved symbol in one error, not the first one alone
+// c2 -C: skipped (there the C compiler's linker reports them)
+void nowhere_a(void);
+int nowhere_b(int);
+int main() { nowhere_a(); return nowhere_b(1); }

@@ -1,0 +1,10 @@
+// without NDEBUG: a container used after its arena was reset stops with where and which
+static char buf[4096];
+int main() {
+    allocator level = arena_allocator(buf, sizeof buf, "level");
+    array(int) xs [[allocator(level)]];
+    array_push(xs, 1);
+    arena_reset(level);
+    array_push(xs, 2);
+    puts("not reached");
+}

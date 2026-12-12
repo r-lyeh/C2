@@ -1,0 +1,39 @@
+// .c2: let (a, b, _) = struct; (a, b) = struct; (a, b) = (x, y): members in order, owned ones moved
+typedef struct { int value; string msg; } Parsed;
+typedef struct { float x, y, z; } vec3;
+typedef struct { array(int) items; string name; int n; } Bag;
+Parsed parse(const char *s) {
+    if (!s || !*s) return (Parsed){0, "empty"};
+    return (Parsed){atoi(s), f"ok: {s}"};
+}
+Bag bag(int n) { Bag b = {.name = f"bag {n}", .n = n}; for (int i = 0; i < n; i++) b.items.push(i * i); return b; }
+int main() {
+    allocator_push(debug_allocator(heap));            // what's left unfreed (none): reported at the end
+    {
+        let (n, msg) = parse("42");
+        printf("%d [%s]\n", n, msg.data());
+        let (k, _) = parse("7");                         // the first member only
+        let (v, _) = parse("");
+        printf("%d %d\n", k, v);
+        (n, msg) = parse("5");                           // existing variables
+        printf("%d [%s]\n", n, msg.data());
+        int a = 1, b = 2;
+        (a, b) = (b, a);
+        printf("%d %d\n", a, b);
+        string s1 = "one", s2 = "two";
+        (s1, s2) = (s2, s1);
+        printf("%s %s\n", s1.data(), s2.data());
+        let (x, y, z) = (vec3){1, 2, 3};
+        printf("%g %g %g\n", x, y, z);
+        let (p, q) = (10, "ten");
+        printf("%d %s\n", p, q);
+        let (items, name) = bag(4);                      // an array and a string: moved, not copied
+        printf("%s: %zu items, last %d\n", name.data(), items.count(), items[3]);
+        let (_, _, count) = bag(2);                      // the array and the string: freed with the temporary
+        printf("%d\n", count);
+        (void)n;                                         // (C's own statements starting with '(')
+        (a) = 3;
+        printf("%d\n", a);
+    }
+    allocator_pop();
+}

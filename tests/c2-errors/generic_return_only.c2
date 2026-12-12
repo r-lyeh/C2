@@ -1,0 +1,2 @@
+T make(int n) { T x = {0}; return x; }
+int main() { return make(3); }

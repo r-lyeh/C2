@@ -3,6 +3,7 @@
    host: scripts just use them, and a script that disagrees gets an error), structs by value both ways,
    calling script functions, hot reload ([[persist]], __on_reload, a failed compile keeping the old
    program), and the script call stack (C2_set_debug, C2_backtrace). */
+#include <assert.h>
 #include <stdio.h>
 #define C2_IMPLEMENTATION                 /* in one file of the program: the compiler too */
 #include "c2.h"
@@ -49,10 +50,9 @@ static const char *game_clash = "void draw(int id);\nVec3 update(float dt) { dra
 
 int main(void) {
     C2 *c2 = C2_new();
-    C2_set_debug(c2, 1);                                /* scripts keep a call stack: C2_backtrace() */
 
-    /* without a signature: just a name and an address; the script declares it as it should be */
-    C2_add_symbol(c2, "log_line", (void *)log_line);
+    /* scripts keep a call stack: C2_backtrace() */
+    C2_set_debug(c2, 1);
 
     /* with a signature: declared once by the host, checked against what scripts say */
     C2_declare(c2, "typedef struct { float x, y, z; } Vec3;");
@@ -62,6 +62,10 @@ int main(void) {
     if (!*err) err = C2_add_variable(c2, "int score;", &score);   /* `extern` is implied */
     if (*err) { printf("%s\n", err); return 1; }
 
+    /* without a signature: just a name and an address; the script declares it as it should be */
+    C2_add_symbol(c2, "log_line", (void *)log_line);
+
+    /* v1, working */
     puts("version 1:");
     err = C2_compile(c2, "game.c2", game_v1);
     if (*err) { printf("%s", err); return 1; }
@@ -71,14 +75,18 @@ int main(void) {
     int *frames = (int *)C2_get(c2, "frames");
     printf("  returned (%g, %g, %g), score %d, frames %d\n", p.x, p.y, p.z, score, *frames);
 
-    puts("a broken edit:");
-    err = C2_compile(c2, "game.c2", game_bad);              /* fails: version 1 stays loaded */
-    printf("%s", err);
+    /* showcase failure */
+    puts("a broken edit, version 1 stays loaded:");
+    err = C2_compile(c2, "game.c2", game_bad);
+    assert(err[0]); // printf("%s", err);
     update(1);
 
-    puts("a script that disagrees with the host's signature:");
-    printf("%s", C2_compile(c2, "game.c2", game_clash));
+    /* showcase failure */
+    puts("a script that disagrees with the host's signature, version 1 stays loaded:");
+    err = C2_compile(c2, "game.c2", game_clash);
+    assert(err[0]); // printf("%s", err);
 
+    /* v2, working */
     puts("version 2 (hot reload):");
     err = C2_compile(c2, "game.c2", game_v2);
     if (*err) { printf("%s", err); return 1; }
@@ -87,7 +95,5 @@ int main(void) {
     p = update(0.25f);
     printf("  returned (%g, %g, %g), score %d, frames %d\n", p.x, p.y, p.z, score, *frames);
 
-    printf("not in the script: %s\n", C2_get(c2, "nope") ? "found" : "NULL");
     C2_delete(c2);
-    return 0;
 }

@@ -1,0 +1,2 @@
+(int n, string) half(void) { return (1, "a"); }
+int main() {}

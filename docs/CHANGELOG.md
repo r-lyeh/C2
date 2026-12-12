@@ -5,6 +5,241 @@ Newest first.  Proposals marked *(MR)* came from MR.
 ### Dec/2026
 
 **The language**
+- Allocators *(MR)*: runtime/heap.c2.  An `allocator` is one plain C function (`a(NULL, n)` malloc,
+  `a(p, n)` realloc, `a(p, 0)` free; `opts`: the alignment and `ALLOC_FLAG_UNCLEAR`; sizes from the top
+  are queries: `ALLOC_NAME`, `ALLOC_USED`, `ALLOC_SIZE`, `ALLOC_THREAD_STATS`...).  The program's
+  `malloc`, `calloc`, `realloc`, `free`, `strdup` (so its strings, arrays and maps) use the one on top
+  of `allocator_push`/`allocator_pop`; at the bottom `heap`, the C library's malloc untouched.  A block
+  of any other allocator carries a word in front (a random number of the run, a slot, a generation), so
+  `free` gives it back to its allocator whatever is on top.  `arena_allocator(buf, size, name)` and
+  `arena_reset`; `allocator_new(fn, state, name)` for your own (it only mallocs and frees: C² zeroes,
+  aligns, reallocs and counts).  A program's own `malloc` still replaces C²'s (`[[weak]]`).  Book:
+  chapter 12, *Allocators*.
+- A container's own allocator *(MR)*: `map(string, Hero) heroes [[allocator(level)]]`.  What it holds
+  goes there too: storing a value copies it into the container's allocator (`heroes["ada"] = ada`: the
+  name and the items as well), so one `arena_reset` frees a whole level; its keys and index too.  A
+  local's gets its block at once, a global's when it first grows (its allocator read then, so it may be
+  set later in `main`).  A module's: `#import "physics" [[allocator(phys_mem)]]` (a file of the program
+  too): everything the module allocates while the program is inside it.  Without `NDEBUG`, a container
+  used after its arena was reset stops with where and which.  `__on_oom(a, size)` (`[[weak]]`: replace
+  it to reset an arena; the allocation is tried once more) and `debug_allocator(a)` (each block with its
+  call stack under `-g`, the unfreed ones reported at exit).
+- Tour: allocators in three demos, `demo_44_allocators.c2` (the stack, arenas, the queries),
+  `demo_45_allocator_scopes.c2` (a container's and a module's), `demo_46_custom_allocators.c2` (your own,
+  `debug_allocator`, `__on_oom`, `tlsf_allocator`); the demos after them renumbered (67 demos).
+- An allocator's methods: `a.alloc(n)`, `a.realloc(p, n)`, `a.free(p)`, `a.name()`, `a.used()`,
+  `a.size(p)`, `a.stats()`, `a.context()`, `a.reset()`: the queries without their casts, the one function
+  unchanged for C and other languages.  For that, a function pointer typedef'd `T` gets methods as a
+  struct does: `x.f()` calls `T_f(x)` (or `T_f(&x)` when it takes a `T *`).  A function named as a
+  module (`heap`, and module heap) takes the method when the module has no such function: `heap.name()`.
+- A string's own allocator: `string title [[allocator(a)]]` (its text in a block of a's, short or
+  not, and again after each `title = ...`).  A local container with one, emptied (`xs = NULL` after its
+  arena's reset), gets a block of its allocator's again.  The stale-container message names the
+  container for method calls too (`heroes used after its arena (level) was reset`).
+- `tlsf_allocator(pool, size, name)` and `tlsf_add_pool` *(MR)*: `#import "runtime/tlsf"`, zloc (3rd/zloc.h,
+  github.com/peterigz/zloc) behind the allocator signature.  To compile zloc as it is: a C header a module
+  includes sees the module's own macros (`#define ZLOC_IMPLEMENTATION`), and `[[export]]` on a prototype
+  exports its definition.
+- `C2_set_allocator(c2, a)` *(MR)*: a host's own allocator at the bottom of its programs' allocator stack.
+- Recursion into a loop, with an accumulator *(MR)*: in an integer function, `return X + f(args);` (or
+  `X * f(args)`), `f` the function itself, keeps `acc += X`, gives the parameters `args` and jumps to the
+  start; every other `return v` returns `acc + v`.  Integer `+` and `*` wrap, so the regrouping changes
+  no bits.  A sum or a factorial becomes a plain loop (a million deep: no stack), fib one call of two:
+  `fib(38)` 0.42 s to 0.26 s (gcc -O2: 0.11).  `tests/c2/recursion_accumulator.c`.
+- A container member from a value *(MR)*: `Hero("Ada", {42})` and `Hero h = {"Ada", {1, 2, 3}}` give
+  `items` those items (they crashed: the 42 was taken for the array's pointer); `{}` an empty one, and a
+  plain number is an error ("array(int) is not made from a number (int): {item, ...} lists an array's
+  items").
+- From feedback (compiling stb_image and CUI):
+  - a variable named `hr`, `fp` or another of MIR's reserved names ("MIR: redefining a reserved name");
+  - two functions of a header, each with its own `enum { B = ... }`: "redefinition of enumerator 'B'"
+    (a function's enumerators now end with it);
+  - no fixed limit on a program's functions, globals, typedefs, structs, enums and enumerators, static
+    names or items (was 2,048 to 16,384 each): the tables grow in blocks that never move (the
+    compiler keeps pointers into them).  Struct tags are hashed and only a block's own hidden at its
+    end: 40,000 structs compile in 0.2 s (were quadratic, 6 s).  The limits left (per function: 2,048
+    locals, 128 defers...) say what and where: "more than 2048 local variables and parameters in 'f'";
+  - "function too large" (redgpu.c): a function's registers (65,536) and labels (16,384) grow as it needs
+    too; its register names are hashed wider and `c2 -C` caches them (a 20,000-branch function: 2.9 s to
+    2.3 s);
+  - `<mntent.h>` (and other glibc headers using `__FILE`) and C²'s `FILE`: one type now;
+  - `<emmintrin.h>`, `<xmmintrin.h>`, `<immintrin.h>`: a clear error (SSE intrinsics aren't there:
+    stb_image takes `#define STBI_NO_SIMD`).
+- `<windows.h>` itself *(MR)*: `_M_AMD64` / `_M_X64` (or `_M_ARM64`) are predefined, as MSVC does
+  (`<winnt.h>`: "Must define a target architecture"); and inside the SDK's headers (any header found in
+  the system's folders, and its own "x.h" files) `long` is 32-bit, as the DLLs behind them were built,
+  so `DWORD`, `LONG` and their structs (`SYSTEM_INFO`, `FILETIME`...) lay out as Windows has them.  The
+  program's own `long` stays 64-bit.  A 32-bit integer passed through `...` on Windows is widened, so a
+  `DWORD` printed with `%lu` (read as `%llu`) prints right.  c2.h's own few Windows declarations (`Sleep`,
+  `VirtualProtect`, the console's...) say `DWORD` as 32 bits when c2 compiles c2.h itself (`c2 c2.c`:
+  "conflicting types for parameter 1 of 'Sleep'").
+- Fixed: `a ? x : b ? y : c ? ...` chains took 2^n time and memory: each `?:` parsed its arms twice
+  (once to learn the result's type), nested ones too.  redgpu.c's 90-deep `REDGPU_PRINT_PROCEDURE_ID`
+  went past 32 GB; it compiles in a second now.  `tests/c2/cond_chain.c`.
+- .c2: a struct of one member takes a value without braces *(MR)*: `struct Apple { int g; } a = 120;`,
+  `Meters m = 3;`, nested too (`Rope r = 7.5;` with `Rope { Meters len; }`).  A value of the struct's
+  own type is still a copy.  `tests/c2/one_member_init.c2`.
+- Recursion into a loop, more shapes *(MR)*: `return c ? a : b;` is taken as two returns (so
+  `return n == 0 ? 0 : n + sum(n - 1);` and `return b == 0 ? a : gcd(b, a % b);` loop); the call first
+  (`return sum(n - 1) + n;`, `f(n - 1) - n`); and `&`, `|`, `^` besides `+` and `*`.
+  `tests/c2/recursion_accumulator2.c` (a million deep, in every mode).
+- A self-test before the first compile *(MR)*: a small program compiled by c2 and by the C compiler that
+  built it, run both ways (about 1 ms, once per process).  When they differ, c2 says its build is
+  broken and how to build MIR (`-fsigned-char`, `-fno-tree-sra` under gcc), and every compile fails with
+  that, instead of programs going wrong later.  `-DC2_NO_SELF_TEST` leaves it out.
+  It's silent when it passes.  c2 runs it at every start *(MR)*: a badly built c2 says so and stops (not
+  even `-h` or the REPL).  `c2 --self-test` prints what both builds computed (exit 1 on a failure),
+  `C2_self_test()` from the API, and the tests run it (so Windows/MSVC CI checks it too).
+- `#import "x" [[allocator(a)]]`: x's global initializers run with `a` too *(MR)*, after the importer's
+  globals (so `a` is set by then), or when x is first entered before that (an importer's initializer
+  calling it).  A `throw` out of x was already fine (its `defer`s run): now tested.
+- Fixed: under `-g`, a global initializer declaring a variable (`int *grid = ({ int *g = ...; g; });`)
+  crashed at start-up: its line stores went to another function's debug frame.
+- A container read after its arena was reset stops too *(MR)*, naming it (`xs read after its arena (level)
+  was reset`): `count()`, a `for` loop's start and a map lookup without `NDEBUG`, and each `xs[i]` under
+  `-g`.  They cost a load and a branch until an arena is first reset (`__c2_arena_resets`).  A stale one
+  whose scope ends frees nothing (its memory went with the arena): before, a map's crashed there.
+- Faster *(MR)*: in a program that throws, each call's way out (destroying the live locals, running the
+  defers) is made once per set of them and shared, not repeated after every call: tests/c2/runtime_2611.c2's
+  main went from 59,594 MIR instructions to 10,624, and from ~10 s (Windows) / 12.9 s (`-g`) to under a
+  second: its debug run timed out.  Then the ways out are chained: one piece per local (destroy it, jump
+  to the way out of the ones below), so a new local adds one piece, not a copy of all the others: 4,467.
+- Fixed *(MR)*: `#include <windows.h>` stopped at servprov.h's `#pragma comment(lib, "uuid.lib")` (a static
+  library of GUIDs, with no DLL to load).  A library a system header names that doesn't load is skipped now;
+  a symbol the program uses from it is still reported (`cannot resolve external symbol`).  In your own files
+  the pragma is still an error when the library doesn't load.
+- `__alignof` (MSVC) and `__alignof__` (GCC) are `alignof` *(MR)*: winioctl.h uses the first.  On Windows,
+  `__assume(x)` and `__noop(...)` are accepted and do nothing.
+- On Windows, MSVC's intrinsics are functions C² has *(MR)*: `#include <windows.h>` failed with `cannot resolve
+  external symbol '_InterlockedExchangeAdd'` (winnt.h's inline functions use them, and they have no DLL).  The
+  `_Interlocked*` family (8, 16, 32, 64 bits, pointers, bit tests), `_BitScanForward`/`Reverse`, `_bittest*`,
+  the fences, `__stosb`/`__movsb`, `_umul128`/`_mul128`/`__umulh`/`__mulh`, the 128-bit shifts, `__popcnt*`,
+  `__readgs*` (`NtCurrentTeb`) and `__rdtsc`.
+- An `inline` function definition (not `extern`, not `static`) is compiled when it's called *(MR)*, as a static
+  one in a header already was (C99: an inline definition is no external one).  winnt.h has thousands
+  (`FORCEINLINE`): they were all compiled, and the intrinsics they call (`_ReadWriteBarrier`...) had to exist
+  for any program including <windows.h>.  Faster, too.  `_ReadWriteBarrier`, `_ReadBarrier`, `_WriteBarrier`
+  are there, doing nothing (a call is a barrier already).
+- `__C2C__` is `102` (1.0.2).
+- README's "What C² adds" and the quick reference brought up to date *(MR)*: generic functions, tuples, taking
+  a struct apart, allocators, packages, `<windows.h>`; QUICKREF has a "Generics, tuples" section (its
+  example run by c2-book, as the others) and `c2 pkg`, `[[allocator(a)]]`; QUICKREF.png made again.
+- README: the comparison with C and C++ has generics, tuples, taking a struct apart, allocators and
+  packages; the benchmark table measured again (gcc 13.3, a 2-core machine): 0.78x (was 0.76x), fib
+  0.20x to 0.32x, binary-trees 0.97x to 1.18x.
+- Windows: a warning for an SDK type declared by hand with `long` *(MR)*: `typedef unsigned long DWORD;` makes
+  `MONITORINFO` 48 bytes, not MSVC's 40 (long is 64-bit in C², 32-bit in MSVC).  `DWORD is 32 bits on
+  Windows, but long is 64-bit in C²: write unsigned int (or uint32_t), or #include <windows.h>`; for
+  `DWORD`, `LONG`, `ULONG`, `BOOL`, `HRESULT`, `COLORREF`, their pointers (`LPDWORD`...) and a few more.
+  Any other `long` is left alone.
+- `allocator_size(heap, p)` knows a C library block's size too *(MR)* (`malloc_usable_size`, `_msize`,
+  `malloc_size`; 0 where the C library can't say): it was 0 for any block but heap's aligned ones.  The
+  allocators' other two leftovers are decided (docs/IDEAS.md): per-thread stacks wait for C² threads, and
+  the block's two words stay.
+- `sizeof T` without parentheses (a type) says what's wrong *(MR)*: `sizeof of a type needs parentheses:
+  sizeof(MONITORINFO)`, instead of `undeclared identifier 'MONITORINFO'`.  (C wants them for a type; an
+  expression's `sizeof x` stays as it is.)
+- Every unresolved symbol in one error *(MR)*: `cannot resolve 2 external symbols: 'a', 'b'` (up to 64),
+  instead of the first one alone.
+- `c2 pkg add` and `#import "https://github.com/..."` work when GitHub's API doesn't answer *(MR)*: it allows 60
+  requests an hour per address without `$GITHUB_TOKEN`, and CI machines share theirs (macOS's CI failed
+  tour/demo_70_packages.c2 so).  The tarball comes alone then, from codeload (no such limit), into dev/, with a
+  warning.  The CI jobs pass their `GITHUB_TOKEN`.
+- A `for` with an empty body in c2.h made clang warn (`-Wempty-body`).
+- Faster compiles *(MR)*: the prescan's call graph (which functions may throw) looked each callee up in a
+  list of every function: now a hash.  runtime_2611.c2 compiles and runs in 0.25 s (0.4 s with `-g`); in
+  all, 10% fewer instructions.
+- `make test`'s pass rate is rounded down *(MR)*: 3376/3377 is 99%, 100% only when every test passed.
+- Tuples *(MR)*, in .c2: `(int, string) parse(const char *s) { return (atoi(s), "ok"); }`.  A tuple type is
+  a struct C² declares, one per list of types (`(int count, float mean)`: named values); `(a, b)` makes one
+  where one's wanted (a return, an initializer, an assignment, an argument; nested ones too); `r.0`, `r.1`
+  (`.N` after a tuple) or the names read it; `let (a, b) =` takes it apart; `((int, string)){1, "a"}` is
+  its literal anywhere.  Elsewhere `(a, b)` stays C's comma operator.  An `[[export]]`ed function takes and
+  returns named structs instead (the error suggests one).  The book's "Tuples", tour/demo_69_tuples.c2.
+- Generic functions *(MR)*, in .c2: `bool heavier(T *a, S *b) { return a.grams() > b.grams(); }`: parameters
+  using capital letters no type is named.  Each call works out T, S... from its arguments and gets a version
+  for them, compiled once at the end of the unit (`heavier__Apple_Apple`, plain C in `-C` output); numbers
+  meet at their common type (`add(1, 2.5)`: double).  A version that doesn't fit: an error at the generic's
+  line, naming the version and the call.  A module's generic sees its private names.  The book's "Generic
+  functions", tour/demo_71_generics.c2.
+- Package topics and folders renamed *(MR)*: `c2-ext-stable` is `c2-stable`, into `stable/`; `c2-ext-experimental`
+  is `c2-dev`, into `dev/`.  `#import "stable/vec2"`, `#import "dev/noise"`.  (Packages in `ext/` and `lab/`:
+  `c2 pkg add` them again.)
+- `#import "https://github.com/user/repo[@ref]"` installs a missing package again *(MR)*, as `c2 pkg add`
+  would (another version installed: replaced), saying so on stderr; no `c2.lock`.  Failing, the error names
+  the `c2 pkg add` to run.
+- Fixed *(MR)*: `c2 pkg add` from a folder reached through a link or junction (`C:\prj\c2` ->
+  `C:\prj\compiler.c`) failed: `tar` won't unpack through one.  It unpacks into the folder's real path.
+- `c2 pkg add main.c2` *(MR)*: every package the program `#import`s by URL, at the ref each names, for a
+  fresh clone or CI; through the program's own modules (`#import "util"`) and each package's main file
+  (its dependencies).
+- A compile writes no files *(MR)*: `#import "https://github.com/user/repo"` no longer installs a missing
+  package or writes `c2.lock`.  It uses what `c2 pkg add` installed; missing, or installed at another ref,
+  it's an error naming the `c2 pkg add` to run.  Pinning is `@commit` in the `#import`.  `--offline`
+  is gone (nothing to fetch).
+- Taking a struct apart *(MR)*, in .c2: `let (n, msg) = parse("42");` names its members in order (two names
+  at least: C23's `auto (x) = v;` and C's `(x) = v;` keep their meaning; `_` skips one, names left off skip
+  the rest); what a member owns (a string, an array) is moved into its variable,
+  the rest freed with the hidden temporary.  `(n, msg) = ...;` into existing variables; a list on the
+  right is read whole first: `(a, b) = (b, a)` swaps.  The book's "Taking a struct apart", and
+  tour/demo_68_destructuring.c2.
+- The book's `allocator_new` example prints what C² counted (`mine.stats()`), not its own count of the
+  function's calls: one more malloc and free when a block lands at a page's start (Windows, `-g`).
+- Fixed: an allocation whose block landed at a page's start (it gets a bigger pad, so `free` can read its
+  word) failed in a full arena instead of calling `__on_oom` and trying again.  It depended on where the
+  arena's buffer was, so a test passed or failed with the length of the runtime folder's path.
+- A compile running out of stack stops with an error, not a crash *(MR)*: `out of stack: a compile here had
+  N KB (...)`, from the parser's recursion (a deeply nested expression, or a small thread stack: Windows'
+  1 MB with an unoptimized build).  It keeps 192 KB in reserve (`-DC2_STACK_RESERVE=bytes`); no check
+  up front, so a host's 1 MB thread compiles what fits in it.  The self-test, out of stack, isn't a bad
+  build.
+- Fixed: a one-member struct's array from a string (`Tag t = "tag";`, `char name[8]`) left the rest of
+  the array as the stack had it, not zeros.
+- Fixed *(MR)*: a c2.exe built with a plain `cl c2.c 3rd\mir.c 3rd\mir-gen.c` (Windows' 1 MB stack, not
+  Make.bat's `/STACK:8388608`) quit in silence on its first compile with the runtime (the REPL at once):
+  c2 needs ~8 MB of stack.  Now, given less, c2.exe runs itself on a thread of its own with 8 MB.
+- Faster compiles after the first in a process: each file's tokens are kept (the runtime, system headers),
+  and a file read again with the same text is copied instead of tokenized: ~10% off each compile (a
+  trivial .c2 program: ~40 → ~36 ms in a host compiling one after another).  Shared by C2 instances.
+- Fixed *(MR)*: `c2 -C` stopped at a header only another OS has (`#include <X11/Xlib.h>` on Windows): a
+  header missing here, not one of c2's, is taken as the other OS's, and the C is written for this OS only,
+  with a note.
+- Fixed: `x & (n | 1)` took `n`'s address (so `n` lived in memory, and a tail call there stayed a call).
+- `c2 pkg`, a package manager *(MR)*, after v3's: packages are GitHub repositories with the topic
+  `c2-ext-stable` (installed into `ext/`) or `c2-ext-experimental` (`lab/`).  `c2 pkg dir` lists them;
+  `add|del|syn user/repo[@ref]`, `*` or `@list.txt` install (a tarball of the commit: no git needed),
+  remove (only what it installed: a `.c2pkg` file says so) and update.  `download()` underneath: WinINet
+  on Windows, `curl` or `wget` elsewhere; `file://` too (mirrors, tests).  And `#import
+  "https://github.com/user/repo[@ref]"` installs it while compiling, saying so, and pins the commit in
+  `c2.lock` next to the program; `--offline` fetches nothing.  `tests/pkg_local.py`: all of it on a
+  GitHub made of files.  (`C2_set_fetch(c2, fn, user)`: an embedding host's own way to resolve them.)
+  `c2 pkg new name`: a package to publish (`name.c2`, a demo, a test, a README).  The guide:
+  `docs/PACKAGES.md`.
+- `#pragma pack(N)`, `pack(push, N)`, `pack(pop)`, `pack()` and MSVC's `__pragma(pack(...))` *(MR)*: struct
+  members are aligned to at most N, as gcc and MSVC lay them out (it was ignored: the Windows SDK's
+  `IMAGE_DOS_HEADER` and friends were the wrong size).  `tests/c2/pragma_pack.c`.
+- Checked against the real Windows SDK and MSVC headers *(MR)*: `<windows.h>` (lean) now compiles, and 23 of
+  its structs have MSVC's sizes (`SYSTEM_INFO` 48, `WIN32_FIND_DATAA` 320, `IMAGE_NT_HEADERS64` 264...).
+  For it: `__int64` / `__int32` / `__int16` / `__int8`, `__ptr64` and friends on Windows; `&((T *)0)->m`
+  in constant expressions (`FIELD_OFFSET` in a `C_ASSERT`; `tests/c2/offsetof_old.c`); a struct member of
+  an incomplete type is an error (it divided by zero).  And `c2 c2.c` itself gets through every header
+  (c2.h uses `<windows.h>` there, with `_dup`, `_strdup`, `_wfopen`, `_findfirst`... declared by C²'s
+  own); what it still lacks is `setjmp` / `longjmp`, which C² doesn't have.
+- Fixed: `((char *)&d)[i]` said "cannot take the address of this expression" (the `)` after `&d` was
+  taken for one around `d`, and `[i]` for indexing it: d stayed in a register).  stb_sprintf has it.
+  `tests/c2/addr_cast_index.c`.
+- Fixed: `(const Opnd[]){R(1), v.op}`: an item of the element's struct type was counted as one member
+  with the braces left out, so the array came out too short ("too many initializers").
+  `tests/c2/compound_literal_items.c`.
+- Fixed: on Windows (where `va_list` is a `char *`), `va_start(ap, x)` warned "'ap' is used uninitialized".
+- Fixed: a `.c2` file starting with `array(int) xs;` (or another runtime macro) took it for its own name;
+  a module imported with `[[allocator(a)]]` read its leave-the-module code from freed memory at a
+  function's second return (`tour/demo_45` failed, depending on the build).
+- Fixed (macOS): `free` read the 8 bytes before every block to tell C²'s from the C library's; macOS's
+  small blocks have no header, so one at the start of a page could read an unmapped one (`tests/c2/rt_map.c2`
+  under `-g` crashed in CI).  A block at a page's start is now never C²'s, and nothing is read for it.
+- The quick reference is an image in the README: `docs/QUICKREF.png` (16 colours, 170 KB; as a GIF,
+  210 KB), made by `python docs/quickref.py` from QUICKREF.md; it replaces QUICKREF.pdf.
 - `char` is signed on every target, said so *(MR)*: it always was (`CHAR_MIN` -128, no
   `__CHAR_UNSIGNED__`, `c2 -C` writes `int8_t`, so the same even under `gcc -funsigned-char`); now the
   book (chapter 2) and the README say it, and `tests/c2/char_signed.c` keeps it.
@@ -55,11 +290,13 @@ Newest first.  Proposals marked *(MR)* came from MR.
   hosts without gcc's `-fno-tree-sra` on macOS (clang has none).
 - macOS: c2.h's names for kinds of file (`PF_LOCAL`...) clashed with `<sys/socket.h>`'s macros: now
   `FK_LOCAL`...; clang's warnings on `cur_file` checks gone.
-- `c2 --stats` lists the code and the data *(MR)*: each function compiled, with its file:line, its
-  prototype as C writes it (`util.c:4  int twice(int v)`) and its MIR instructions; each global, with
-  its file:line (its definition's, not an `extern`'s), its declaration (`double table[100]`), its size,
-  and whether it is initialized or zeroed.  Local, library and system ones apart, in the order their
-  files were read; what c2 made itself (reflection thunks, string literals) counted, not listed.
+- `c2 --stats-code` and `--stats-data` list the code and the data *(MR)* (`--stats` stays the summary;
+  `C2_stats_code(c2)`, `C2_stats_data(c2)` for a host): each function compiled, with its file:line, its
+  prototype as C writes it (`util.c:4  static int twice(int v)`, `static` when it is) and its MIR
+  instructions; each global, with its file:line (its definition's, not an `extern`'s), its declaration
+  (`double table[100]`), its size, and whether it is initialized or zeroed.  Local, library and system
+  ones apart, in the order their files were read; what c2 made itself (reflection thunks, string
+  literals) counted, not listed.
 - A program in several files *(MR)*: `c2 main.c2 util.c more.c2 [--] args`, `#import "util.c"`, and
   `C2_add_file(c2, "util.c")` for a host.  Each file is a translation unit of its own, as with a C
   compiler and a linker: its `static` functions and globals and its types are its own, its other
@@ -180,6 +417,20 @@ Newest first.  Proposals marked *(MR)* came from MR.
   one file of the program defines `C2_IMPLEMENTATION` before including it (the others get the
   declarations alone).  `c2.c` is now only the `c2` tool, the command line and the REPL, on top of it
   (`-DC2_NO_MAIN` still gives the library alone).  Builds are unchanged: `cc c2.c 3rd/mir.c ...`.
+- Fixed: ARM64 (Apple silicon, ARM64 Linux) passed and returned structs by value as x86-64 does, so
+  structs of floats or doubles (`{float x, y, z, w}`, `{double a, b, c}`) and mixed ones
+  (`{int i; double d}`) between the host and scripts came out wrong, or crashed.  Now as AAPCS64 says:
+  an HFA (1-4 floats, or 1-4 doubles) in as many FP registers, both ways; any other struct of up to
+  16 bytes in integer registers; larger ones by reference, returned through x8.  c2-abi and c2m's
+  `hfa-vararg-host` run on macOS again (CI; not yet tried on ARM64 Linux).
+- Fixed: on Apple silicon, `va_arg` in a script's variadic function read the named arguments passed on
+  the stack (past the 8 registers) before the variadic ones: MIR's `va_start` left them out (a local
+  change in 3rd/mir-gen-aarch64.c).  c2m's `va-struct-args` runs on macOS again.
+- Tests: `NAME.files` names a test's other files (`c2 NAME.c a.c`): c2m's `issue211`, a program in
+  two files, runs again.
+- Fixed: on Windows, a stack overflow in `C2_guard` could end the host (CI: `0xC0000005`) instead of
+  coming back as an error: the exception had no stack left to be handled on.  C2_guard now asks for
+  64 KB of room first (`SetThreadStackGuarantee`), as macOS and Linux have their signal stack.
 - Fixed: `#pragma once` compared a header's path as written, so one reached two ways
   (`../../vkfast.h` and `../../extra/x/../../../vkfast.h`, or a symlink) was included twice *(MR)*:
   "redefinition of enumerator".  It now compares the resolved path (realpath; Windows: `_fullpath`,

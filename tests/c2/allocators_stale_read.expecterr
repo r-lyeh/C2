@@ -1,0 +1,1 @@
+allocators_stale_read.c2:19: xs read after its arena (level) was reset

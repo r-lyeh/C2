@@ -1,0 +1,1 @@
+redgpu.c on Linux needs the X11 headers (<X11/Xlib.h>), which the CI runners lack: skipped there.

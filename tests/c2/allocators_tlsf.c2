@@ -1,0 +1,22 @@
+// tlsf_allocator (runtime/tlsf.c2, on 3rd/zloc.h): a general-purpose allocator in a fixed pool, O(1)
+#import "runtime/tlsf"
+static char pool[1 << 20], more[1 << 19];
+bool in(void *p, char *b, size_t n) { return (char *)p >= b && (char *)p < b + n; }
+
+int main() {
+    allocator t = tlsf_allocator(pool, sizeof pool, "physics");
+    array(int) xs [[allocator(t)]];
+    for (int i = 0; i < 10000; i++) xs.push(i);         // grows, freeing as it goes: reused, not piled up
+    char *s = t(NULL, 6);
+    strcpy(s, "hello");
+    void *a = t(NULL, 100, 256);
+    printf("%d %d %s aligned %d, in the pool %d\n", xs[9999], (int)xs.count(), s, (int)((uintptr_t)a % 256), in(xs, pool, sizeof pool));
+    free(s), free(a);
+    array_free(xs);
+    printf("%s\n", (const char *)t(NULL, ALLOC_THREAD_STATS));
+    void *big = t(NULL, 800 << 10), *b2 = t(NULL, 400 << 10);   // the second: no room left (a message)
+    printf("big %d, then %d; ", big != NULL, b2 != NULL);
+    printf("a pool added %d, ", tlsf_add_pool(t, more, sizeof more));
+    b2 = t(NULL, 400 << 10);                            // in the pool added
+    printf("then %d\n", b2 != NULL && in(b2, more, sizeof more));
+}

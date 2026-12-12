@@ -1,0 +1,3 @@
+// array(int) from a number: a pointer to address 42 before; an error now
+struct H { string name; array(int) items; };
+int main(){ H h = {"Ada", 42}; }

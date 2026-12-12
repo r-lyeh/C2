@@ -1,0 +1,11 @@
+// array(T) = {a, b, c}: its items (in a struct's initializer and constructor too); a number is an error
+struct H { string name; array(int) items; };
+int main() {
+    map(string, H) heroes;
+    heroes["ada1item"] = H("Ada", {42});
+    heroes["three"] = (H){"Bo", {1, 2, 3}};
+    array(int) xs = {7, 8};
+    array(string) names = {"a", "a much longer string than the small buffer can hold"};
+    heroes.print();
+    printf("%d %d %s\n", (int)xs.count(), xs[1], names[1].data());
+}

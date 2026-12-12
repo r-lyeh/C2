@@ -9,10 +9,12 @@ Each test is a .c file (C) or a .c2 file (C with the C² extensions).  Expected 
     t.c.expecterr or  t.expecterr  lines that must appear, in order, in the compiler's messages
                                    (each a substring, e.g. ":3: error: ..."); when one of them is an
                                    error, the test is meant not to compile and nothing is run
+    t.files                        the program's other files, one a line: c2 t.c a.c b.c
 Every test is run once per mode: api (`c2 t.c`) and text (`c2 -T t.c`) by default; also
 interp (`c2 -i t.c`), lazy (`c2 -lazy t.c`) and c (`c2 -C -b t.c`: one file, the runtime in it, compiled by --cc, and run).
 """
 import argparse, glob, os, re, subprocess, sys, tempfile, time
+sys.dont_write_bytecode = True                         # (importing pkg_local, repl_tty: no tests/__pycache__)
 
 HERE = os.path.dirname(os.path.abspath(__file__))   # tests/
 ROOT = os.path.dirname(HERE)                        # repo root (c2.exe)
@@ -196,6 +198,17 @@ def main():
             for name, ok, why in repl_tty.run(a.c2):
                 n_total += 1
                 if not ok: failed.append(('repl_tty.py', 'tty', name + ': ' + why)); n_fail += 1
+        if s == 'c2' and not a.filter:                     # c2 --self-test: c2 and the C compiler agree (it prints both)
+            r = subprocess.run([os.path.abspath(a.c2), '--self-test'], capture_output=True, text=True)
+            n_total += 1
+            if r.returncode != 0 or 'passed' not in r.stdout:
+                failed.append(('--self-test', 'self-test', (r.stdout + r.stderr).strip())); n_fail += 1
+            elif a.verbose if hasattr(a, 'verbose') else False: print(r.stdout.strip())
+        if s == 'c2' and not a.filter:                     # c2 pkg, #import "https://...": a GitHub of files
+            import pkg_local
+            for name, ok, why in pkg_local.run(os.path.abspath(a.c2)):
+                n_total += 1
+                if not ok: failed.append(('pkg_local.py', 'pkg', name + ': ' + why)); n_fail += 1
         if s == 'c2-book':                                 # the same documents through c2 --each: its own
             for book, _ in BOOKS:                          # Markdown reading, block by block (JIT only)
                 if not os.path.exists(book) or (a.filter and a.filter not in book and a.filter not in 'c2-book'): continue
@@ -210,7 +223,7 @@ def main():
     total = passed + len(failed)
     for t, m, why in failed:
         print('FAIL [%s] %s: %s' % (m, t, why))
-    print('\n%d/%d passed (%.0f%%) in %.1fs' % (passed, total, 100.0 * passed / max(total, 1), time.time() - t0))
+    print('\n%d/%d passed (%d%%) in %.1fs' % (passed, total, passed * 100 // max(total, 1), time.time() - t0))   # (rounded down: 100% only when all did)
     if len(a.paths) == 2 and a.paths[0] == HERE and not a.filter:   # the whole run: say how to narrow it
         print('one suite: make test SUITE (Linux/macOS: make test ARGS=SUITE), with SUITE one of %s;  '
               'one test: -k NAME' % ' '.join(SUITE_ORDER))
@@ -347,6 +360,10 @@ def run_test(a, t, modes, flags, tmp, failed):
         no_i = any('c2 -i: skipped' in l for l in head)   # (not in the interp mode: past its limits)
     except OSError:
         no_c = no_i = False
+    try:                                               # NAME.files: the program's other files, one a line
+        more = open(os.path.splitext(t)[0] + '.files').read().split()   # (c2 main.c a.c b.c: tests we don't edit)
+    except OSError:
+        more = []
     must_fail = want_err is not None and any('error' in w for w in want_err)
     repl = t.endswith('.repl')                         # NAME.repl: typed at c2's prompt (c2 without a file)
     for m in modes:
@@ -354,14 +371,14 @@ def run_test(a, t, modes, flags, tmp, failed):
         if m == 'interp' and no_i: continue
         if m == 'c' and ('-g' in tflags or '-sandbox' in tflags or no_c): continue   # (-g's call stack is the JIT's; c2 -C has #line;
                                                         #  -C output links through c2_rt, which isn't sandboxed)
-        cmd = [a.c2] + flags.get(m, []) + [f for f in tflags if f not in flags.get(m, [])] + ([] if repl else [os.path.basename(t)])
+        cmd = [a.c2] + flags.get(m, []) + [f for f in tflags if f not in flags.get(m, [])] + ([] if repl else [os.path.basename(t)] + more)
         compile_msgs = ''                              # c mode: what c2 -C said
         try:
             if m == 'c':                                   # translate to C, compile, run
                 name = os.path.splitext(os.path.basename(t))[0].replace('-', '_')
                 src = os.path.join(tmp, name + '_gen.c')
                 exe = os.path.join(tmp, name + ('.exe' if os.name == 'nt' else ''))
-                g = subprocess.run([a.c2, '-C', '-b'] + [f for f in tflags if f.startswith(('-I', '-D')) or f in ('-det', '-noruntime')] + [os.path.basename(t)], cwd=os.path.dirname(t) or '.',
+                g = subprocess.run([a.c2, '-C', '-b'] + [f for f in tflags if f.startswith(('-I', '-D')) or f in ('-det', '-noruntime')] + [os.path.basename(t)] + more, cwd=os.path.dirname(t) or '.',
                                    capture_output=True, timeout=a.timeout)
                 if must_fail or g.returncode != 0:
                     why = match_err(g.stderr.decode(errors='replace'), want_err) if want_err is not None else None

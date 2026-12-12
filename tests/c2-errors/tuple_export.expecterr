@@ -1,0 +1,1 @@
+:1: error: 'api' is [[export]]ed: it returns a named struct, not the tuple (int, string) (what other modules, the host and -C output see): typedef struct { int v0; string v1; } Name;

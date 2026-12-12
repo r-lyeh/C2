@@ -1,0 +1,3 @@
+9999 10000 hello aligned 0, in the pool 1
+{ name: "physics", used: 0, peak: 98336, blocks: 0, calls: 30 }
+big 1, then 0; a pool added 1, then 1

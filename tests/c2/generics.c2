@@ -1,0 +1,39 @@
+// .c2 generics: a function whose parameters use capital letters no type is named (T, S...): a version per
+// call's argument types, compiled once each (heavier__Apple_Apple...)
+#import "inc/gen_util"
+struct Apple { int g; };
+struct Crate { int apples; int empty; };
+int Apple_grams(Apple *a) { return a.g; }
+int Crate_grams(Crate *c) { return c.empty + c.apples * 150; }
+
+bool heavier(T *a, S *b) { return a.grams() > b.grams(); }
+T add(T a, T b) { return a + b; }
+T biggest(T *xs, int n) {
+    T best = xs[0];
+    for (int i = 1; i < n; i++) if (xs[i] > best) best = xs[i];
+    return best;
+}
+void swap2(T *a, T *b) { T t = *a; *a = *b; *b = t; }
+T twice(T x) { return add(x, x); }                       // a generic calling a generic
+long fact(T n) { return n <= 1 ? 1 : n * fact(n - 1); }  // calling itself
+size_t size_of(T *p) { return sizeof(T); }
+int count_words(T *x, int N) { return N; }               // N: a parameter's name, not a type
+
+int main() {
+    Apple a = 120, b = 180;
+    Crate c = {4, 900}, d = {9, 0};
+    printf("%d %d %d\n", heavier(&a, &b), heavier(&c, &d), heavier(&c, &a));
+    printf("%d %g %g\n", add(1, 2), add(1.5, 2.25), add(1, 2.5));   // add(1, 2.5): T = double
+    int xs[] = {3, 9, 2};
+    double ds[] = {1.5, -2, 8.25};
+    printf("%d %g\n", biggest(xs, 3), biggest(ds, 3));
+    int x = 1, y = 2;
+    swap2(&x, &y);
+    string s = "one", t = "two";
+    swap2(&s, &t);
+    printf("%d %d %s %s\n", x, y, s.data(), t.data());
+    printf("%d %g %ld\n", twice(21), twice(0.25), fact(10));
+    char ch;
+    printf("%zu %zu %d\n", size_of(&ch), size_of(&xs), count_words(&ch, 4));
+    printf("%d %g\n", maxof(3, 7), maxof(2.5, 1.0));   // a module's, with its private helper
+}

@@ -4,13 +4,29 @@ Effort is a rough guess at the size of the change in `c2.h` (S: < 100 lines, M: 
 change or a design question first).
 
 ### 1. Next
+Planned for 1.0.3 *(MR)*: the rebuild.  The language and the API stay as they are (every test passes at each
+step); the machinery underneath changes.  In this order:
+- **One `Compiler` struct** (L): the compiler's state in one place instead of file-level statics; one arena
+  per compile and a separate struct for what lives for the process (the token cache, the self-test).  Gone:
+  the reset list in `compile_unit`, `(malloc)` for caches, "stale array from the last compile" bugs (`-C`'s
+  generics).  Opens compiling on several threads.
+- **A syntax tree** (L): parse to a tree, then lower it.  Tuples, destructuring and generics become nodes
+  instead of text rewrites (`(`→`{`, `ds__N`, bodies kept as text and lexed again); gone: `save_lex`/
+  `restore_lex` for rewrites, `emit_mark`/`emit_rollback`, `tuple_ahead`/`tuple_cast_ahead`, `gen_context`
+  (errors point at the real line).  Expected cost ~10-20% of the front end, small next to MIR's codegen.
+- **Our own small IR between the tree and MIR** (L): destroying locals and running defers on the ways out
+  as one pass (today spread through statement emission: the shared and chained unwind pieces); dropping
+  repeated stale-container checks (`__c2_cread_`); copy propagation; inlining small functions and loop work
+  MIR doesn't do (bench: fib 0.32x, sieve 0.48x, nbody 0.49x of cc -O2).
+- **The runtime compiled once** (M): runtime/*.c2 are compiled again on every run (runtime_2611's largest
+  functions are serial.c2's `call_text`, `ev_primary`, `load`).  Cache it per runtime version, or generate a
+  function only when first called by default.
+- **Names interned** (M): each identifier once, lookups by pointer; no linear scans (Dec/2026: `tfn_find`
+  was one, 4.4M `strcmp` in one compile).
+- **Tests of the shape of the code** (S-M): "this function under N MIR instructions", "no stale check in
+  this loop", so a 59,594-instruction `main` fails a test instead of timing out later.
 - **Iteration, the rest**: Unicode's rule GB9c (Indic conjuncts, Unicode 15.1: its `InCB` property isn't
   in the tables yet).
-- **Generics with `T` and `S`** (L) *(MR)*: `T add(T one, T two) { return one + two; }` makes a version
-  per argument types, as C++ templates; `S` a second type.  To settle: reserved only where not declared,
-  or always in .c2; calls where T can't be deduced (`zero(int)()`); mixed int/double arguments; generic
-  structs (`pair(int, string)`); overloads with a generic version; where versions live (`add__int` in
-  `-C` output).  Today's nearest: macros with `typeof`, and `array(T)`, `map(K, V)`, `set(K)`.
 - **Hot reload, the rest** (M): `[[persist]]` without the runtime's reflection (the compiler could emit
   the tables for persisted types alone), so plain `.c` files can persist; stable function addresses
   across reloads (a jump table the host keeps); keeping the previous program alive until suspended
@@ -19,34 +35,13 @@ change or a design question first).
 - **Start-up, the rest** (M): a hello world takes ~35 ms on Linux (1.0.0: ~42 ms on the same machine;
   Dec/2026: a module's functions compiled only when used, then ~30% fewer instructions: the
   preprocessor's tokens, attributes, the register table cleared).  Tried and dropped: keeping each token read for the parser's second read
-  (a lookup costs about what reading the token again does).  Most of the rest: preprocessing the
-  runtime, and the prescan's pass.  Next: an on-disk cache of the declarations keyed by a hash of source
-  and options (MIR's `MIR_write` / `MIR_read` for the bodies).
-- **Allocators: telling c2's blocks from C's** *(MR)*: a header at `ptr[-1]` (the block's realloc,
-  beside a magic word: the word is what makes it safe to read a block c2 didn't make), `[[c]]` on a
-  pointer for "C's, don't look"; or the unused top bits of a 64-bit address as the tag (to be cleared
-  before every use and every hand-over to C: x86-64 faults on them; ARM's TBI and Intel's LAM ignore them).
-- **Allocators** (M, runtime/heap.c2): one function type,
-  `typedef void *(*allocator)(void *p, size_t size, size_t align = 0, bool unclear = 0);` (`a(0, n)`
-  malloc, `a(p, n)` realloc, `a(p, 0)` free; `size = -1ull` the block's report, `-2ull` the thread's,
-  `-3ull` the program's).  Which one, from the narrowest: a container's own (`map(K, V) m
-  [[allocator(arena)]]`, kept in its header), a file's or module's (`#pragma allocator(arena)`, or at the
-  import: `#import "mymodule" [[realloc(myrealloc)]]` *(MR)*, the module's `malloc`/`realloc`/`free` all
-  through `myrealloc`, as the arena's per-instance wrappers do for a whole program), the
-  program's (`set_allocator(a)`).  `#pragma allocator_debug(callstacks, leaks)` wraps it to record call
-  stacks and report leaks at exit.  Out of memory: a 1 MiB reserve freed, then `__on_oom()` (`[[weak]]`).
-  `arena_allocator(buffer, size)` for fixed budgets.  **zloc** (github.com/peterigz/zloc) *(MR)* fits:
-  a single-header TLSF allocator (O(1), any power-of-two alignment, pools added and removed, a linear
-  allocator, remote pools for GPU memory); vendored as runtime/zloc.c2 behind the one signature.  Not the
-  default: the system malloc stays the program's allocator.
+  (a lookup costs about what reading the token again does).  Dec/2026: each file's tokens kept for the
+  process (~10% off every compile after the first).  Most of the rest: parsing the runtime, and the
+  prescan's pass; the way past it is the snapshot under Postponed.
 - **Fuzzing, the rest** (S): CI runs Csmith weekly (.github/workflows/ci.yml); YARPGen there too, and
   C-Reduce on what it finds.
-- **Eval, the rest** (S-M): a call's arguments as expressions (`heal(hero, level * 2)`: today a global, a
-  part of one or a literal), locals of a paused frame (the debugger's `C2_local`), `?:`, and `+=`.
 - **Crash containment, the rest**: a cheaper `C2_set_debug` (one store per call, the line from the
   return address: ~1.8x today on numeric loops); the Windows path of `C2_guard` run on Windows.
-- **Arena, the rest**: a host's own allocator (`C2_set_allocator(c2, alloc, realloc, free, ud)`), and
-  `aligned_alloc`.  Fits *Allocators* above.
 - **Safe mode** (L): bounds-checked pointers and arrays, null checks, overflow and shift traps,
   inserted by the compiler (2-3x slower).  Start with the cheap ones (null, division, array indexes with
   a known length, `array(T)` indexes against their count).
@@ -108,13 +103,6 @@ change or a design question first).
   [Fujitsu's](https://github.com/fujitsu/compiler-test-suite) `C/`;
   [CompCert-small-tests](https://github.com/AbsInt/CompCert-small-tests) (`abi/`: compare with c2-abi).
 
-- **`[attr]`, a shorter `[[attr]]`** (S) *(MR)*: in `.c2` files only.  `[free] void buf_free(buf *b)`,
-  `int hp [clamp(0, 100)];`.  The catch: `[` is also an array's size and a subscript, so the short form
-  goes only where an array can't be: before a declaration's type, after a function's `)`, and after a
-  declarator only when the brackets hold an attribute's name (`[clamp(...)]`, `[skip]`: a known
-  attribute, or `name(` / a name that isn't a constant in scope); `int a[N]` stays an array, and
-  `[[...]]` always works.  To decide: whether an unknown name in `[x]` after a declarator is an error or
-  an array size.
 - **Shaders: C² to SPIR-V** (L) *(MR)*: structs, functions and `main()`s of a `.c` (or `.c2`) file as GPU
   code.  Not from MIR: SPIR-V wants structured control flow (`if`, loops; MIR has jumps), typed values
   and pointers (MIR keeps memory as bytes and 64-bit integers), no recursion and no function pointers.
@@ -134,13 +122,81 @@ change or a design question first).
   - The same file runs on the CPU too (the JIT): a shader debugged with `printf`, tested by the suite.
 
 ### 3. Postponed
-- **macOS on Apple silicon, the rest** (needs a Mac; CI shows them): structs through `...` (c2m's
-  `va-struct-args`, `hfa-vararg-host`: skipped there, `NAME.skip-macos`), and structs of floats
-  between the host and scripts (c2-abi: `s_make(F4)`, `s_mix(ID)`... wrong, then a crash; skipped
-  there, `tests/c2-abi/abi.skip-macos`).
-- **The long type spellings** (S, postponed Dec/2026): `int8` ... `uint64`, `flt32`, `flt64` repeat `i8`
-  ... `f64`, and each is one more name a C file moved to `.c2` can clash with.  Drop them, or move them
-  to a header of their own.
+- **Eval, the rest** (S-M): a call's arguments as expressions (`heal(hero, level * 2)`: today a global, a
+  part of one or a literal), locals of a paused frame (the debugger's `C2_local`), `?:`, and `+=`.
+- **`c2 pkg`, the rest** (M) *(MR)*: done: `c2 pkg add main.c2` installs what
+  the program and its packages import (Dec/2026).  Left: versions side by side (`stable/vec2@3f5a9c0/`: two
+  programs, or a program and a package, pinning different commits of one package: today the last
+  `c2 pkg add` wins); testing a package (`c2 pkg test`: its `test.c2`).
+- **`[attr]`, a shorter `[[attr]]`** (S) *(MR)*: in `.c2` files only.  `[free] void buf_free(buf *b)`,
+  `int hp [clamp(0, 100)];`.  The catch: `[` is also an array's size and a subscript, so the short form
+  goes only where an array can't be: before a declaration's type, after a function's `)`, and after a
+  declarator only when the brackets hold an attribute's name (`[clamp(...)]`, `[skip]`: a known
+  attribute, or `name(` / a name that isn't a constant in scope); `int a[N]` stays an array, and
+  `[[...]]` always works.  To decide: whether an unknown name in `[x]` after a declarator is an error or
+  an array size.  Doubtful *(MR)*: attributes also go after a declarator, before the `;`, so
+  `int a[2][hp];` reads as an attribute, or as a second dimension once a `constexpr int hp` is
+  declared some lines above, and the meaning changes with no error.  Probably not worth it as it is.
+- **`_Alignas` on a variable** (S-M): honoured for struct members only; a global or a local
+  `_Alignas(4096) char pool[4096];` gets the usual 16 (MIR's data items take no alignment: a bigger
+  item and the symbol at its aligned offset, or a MIR change).  Found Dec/2026.
+- **Tuples, the rest** (S) *(MR)*: tuples done (Dec/2026).  Left: a tuple literal as a container's
+  argument (`xs.push((1, "a"))`: the container macros don't say what they want; `((int, string)){1, "a"}`
+  today); `r.1.0` on a tuple in a tuple written without spaces is lexed as one number when the pieces
+  aren't tuples.
+- **Generics, the rest** (M) *(MR)*: generic functions done (Dec/2026: a version per argument types, at
+  the end of the unit).  Left: naming the types where a call can't show them (`zero(int)()`, a `T` in
+  the result only); generic structs (`pair(int, string)`); a generic next to overloads of the same name;
+  a generic called from a global's initializer (a function's body only, today); versions shared between
+  units.
+- **Case ranges** (S) *(MR, postponed Dec/2026)*: `case 1..10:`, `case 'a'..'z':`, and `case 10..=100..5:` (10 to 100, every
+  5th), with the meaning `for (i : a..b)` gives them: `..` leaves the end out, `..=` keeps it, so
+  `case 'a'..'z':` would miss `'z'` (`'a'..='z'` is the one to write; an error could catch `..` with a
+  char).  GNU C's `case 1 ... 10:` (both ends in) could be taken too.  The switch keeps a table of cases:
+  a range becomes a compare pair before it, a step a remainder test.
+- **`.2.c` files** (S) *(MR, a passing thought)*: C² in `name.2.c`, so every editor colours it as C with
+  no setup (C²'s syntax is C's, mostly).  c2 would read `.2.c` as `.c2` (a `.c` today).  Against: C
+  tools take it for C (a Makefile's `%.c` rule, an IDE's build, `cc *.c`) and fail on it.  Today's
+  way: tell the editor (VS Code `"files.associations": {"*.c2": "c"}`, vim `// vim: ft=c`) and GitHub
+  (`.gitattributes`: `*.c2 linguist-language=C`).
+- **The runtime compiled once per process: a snapshot** (L) *(MR: what we want, not now)*.  A trivial
+  .c2 program takes ~45 ms (c2 -O2; ~70 ms a debug build), its own code ~2 ms: the rest is the runtime
+  (4,500 lines) read, parsed and compiled again by every compile and every C2 instance (a host with 11
+  scripts: 11 times at start-up, and again on each hot reload).  The idea: compile the runtime once,
+  then save the state at that point and start each later compile from a copy of it.  Two halves:
+  - c2's side: the front end's state after the runtime (types, structs, typedefs, functions,
+    globals, macros, modules, ~245 globals; `reset_compiler_state` lists them) copied out of the
+    compile's heap into a snapshot, and back in before each compile.  Keyed by what changes the
+    runtime's text: `-g`, `-det`, the target, `-D`s, the host's `C2_declare`s.
+  - MIR's side: the runtime's functions as MIR, loaded into each new context without generating them
+    again (`MIR_write` to memory once, `MIR_read` per instance; or, better, a MIR change to copy a
+    module between contexts).  Each instance still gets its own runtime: its own heap slots,
+    allocator stack, interned text, try/throw state, so isolation, `C2_sandbox` and hot reload stay
+    as they are.
+  First step (M): the big fixed arrays to the block tables (`TBL`, allocated as used), so the state to
+  save is only what a compile filled.  c2's static data is ~8 MB today (pages are only taken when
+  written): `tfns` 2.2 MB, `enum_vals` 1.1 MB, `vars` 576 KB, `mexports` 528 KB, `addr_taken` 512 KB,
+  `enum_infos`, `pending_inits`, `static_vars`, `module_path` 256 KB...  Also needed for threads (as
+  thread-locals they'd be 8 MB a thread), and it lifts their fixed limits (16,384 throwing functions,
+  8,192 enum values, 2,048 locals a function).
+  Expected: a compile at ~5-10 ms.  It's also the ground for compiling on threads: the state becomes
+  data that can move to thread-locals.  Dropped on the way: sharing one compiled runtime between
+  instances by address (one heap and allocator stack for all scripts: unsafe).
+- **`setjmp` / `longjmp`** (S-M) *(MR, not sold)*: C² has neither (`<setjmp.h>` gives the type only);
+  they're the last thing `c2 c2.c` lacks (c2.h's error recovery).  The likely way: no unwinding, just
+  the registers, as `C2_guard` already does on Windows: `setjmp(jb)` a macro capturing the context in
+  the calling function itself (`RtlCaptureContext`; `_setjmp` on Linux and macOS) and then reading a
+  value kept in `jb` (0 at first); `longjmp(jb, v)` sets it and restores (`RtlRestoreContext` /
+  `_longjmp`).  Windows' own `longjmp` unwinds by SEH, and MIR's frames have no unwind data: not that.
+  A `jmp_buf` of a `CONTEXT` (1,232 bytes, 16-aligned).  As in C, a local changed between the two may
+  come back old unless `volatile`; worse under MIR, which doesn't know `setjmp` returns twice (it may
+  keep a value in a register across it).  Coroutines (a stack per `setjmp`, the rest of the function
+  run on it, `longjmp` abandoning it) fit only an `if (setjmp(b)) ... else ...` shape: no.  Held back:
+  the volatile caveat bites silently.  The other way for `c2 c2.c` alone: c2.h's recovery on C²'s
+  `try` / `throw` when `__C2C__`.
+- **ARM64, the rest**: Windows on ARM64's struct ABI is still the x64 one in c2.h (HFAs not done);
+  on Apple, a C host calling a script with more than 8 integer (or float) arguments: Apple packs
+  the ones on the stack by their size (an int in 4 bytes), MIR gives each 8.
 - **Calls over many values, the declared forms** (S-M) *(MR)*.  Done: `f(a, b, c ... x)` at the call
   site.  Designed, not built:
   - **`free(a, b, c)`** by the compiler: one free per argument by its type (`[[destructor]]` →
@@ -188,6 +244,24 @@ change or a design question first).
   `index`, `time`...): drop the obscure ones from the `.c2` prelude, and let a file-scope definition
   shadow a prelude declaration the file never uses; a test for `struct stat` and `stat()`.
 ### 5. Decided against, or on hold
+- **The allocators' stack and counters per thread** (M), on hold, Dec/2026 *(MR)*: C² programs run one thread
+  (no atomics, no C11 threads; `try`/`throw`, coroutines and the stale checks are one copy each too).  One
+  piece alone wouldn't make a threaded program safe: it goes with C² threads, if they come (the host's
+  thread-local block for the runtime's state, `__c2_thread()`, and atomic counters once a second thread
+  shows up).
+- **The block's word in 8 bytes, not a 16-byte pad**, Dec/2026 *(MR)*: the pad holds two words, the owner
+  (48 random bits, generation, slot) and the size asked for (`realloc`'s copy, `allocator_size`,
+  `used`); one word can't hold both, and 16-aligned blocks need the 16 bytes anyway.  8 bytes a block
+  isn't worth a weaker owner check.
+- **Splitting c2.h into source files** (amalgamated at build time), Dec/2026 *(MR)*: two copies of the
+  same code confuse contributors: some fix the amalgamated file and leave the sources untouched, others fix a
+  source and never rebuild the amalgamation, others can't tell why the logic is there twice.  c2.h stays
+  one file, the only copy, for as long as that works.  The 1.0.3 rebuild works inside it (sections, not
+  files).
+- **The package manager out of c2.c** (a separate `c2-pkg`), Dec/2026 *(MR)*: one tool is simpler for
+  people; `c2 pkg` stays in c2.c.
+- **Dropping the long type spellings** (`int8` ... `uint64`, `flt32`, `flt64`), Dec/2026 *(MR)*: they
+  stay beside `i8` ... `f64`; `int32` reads better than `i32` to many programmers.
 - **`[[packed]] struct x {};`** (S), on hold: unaligned atomics and some vector instructions fault on
   ARM64, and packed structs by value must match clang on each ABI.  Test on macOS/ARM64 first.
 - **`a["b"]` as `a.b`** (M) for constant strings; with a run-time string it is reflection.
