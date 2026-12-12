@@ -4,7 +4,7 @@
 // in the code tested counts too.  With -g, a failure in a helper shows the calls that led there.
 //
 //   strings .F. 2/3
-//     demo_63_tests.c2:24: s.find("lo"): is 3, expected 2
+//     demo_66_tests.c2:24: s.find("lo"): is 3, expected 2
 #import "runtime/unittest"
 
 struct Vec { float x, y; };

@@ -1,7 +1,7 @@
 # C² quick reference
 
 What C² adds to C, on one page. A `.c2` file has all of it; a `.c` file is plain C23. Every example
-runs as shown (`python tests/test.py c2-book` checks them). The book: docs/LANGUAGE.md.
+runs as shown (`python tests/test.py c2-book` checks them). The book is [LANGUAGE.md](LANGUAGE.md).
 
 ## Basics
 
@@ -67,7 +67,7 @@ int main() {
     printf("%g ", v.len());               // vec2_len(v)
     v.grow();
     printf("%g %g %d ", v.x, v.y, 7.sq());
-    v.xy = v.yx;                          // swizzles: v.yx, v.xxyy (structs of 2-4 one-letter numbers)
+    v.xy = v.yx;                          // a swizzle
     printf("%g\n", v.x);
 }
 ```
@@ -144,6 +144,8 @@ int main() {
     age["ana"] = 31; age["bo"] += 7;
     set(int) seen;
     for (int i : 0..9) seen += i % 3;
+    allocator f = arena_allocator(malloc(4096), 4096);
+    array(int) tmp [[allocator(f)]];        // in arena f
     for (int x : reversed(a)) printf("%d ", x);
     for (int i : 5..0..-2) printf("%d ", i);
     for (int i : 1..=3) printf("%d ", i);
@@ -267,5 +269,5 @@ sq . 1/1
 
 `c2 f.c2 args` JIT and run · `c2` a REPL · `-i` interpret · `-g` call stacks · `-det` same results
 everywhere · `-sandbox` no files, programs, libraries · `-C -b` to C, one file · `-O0..-O3` ·
-`-eager` · `--stats` · `-load h.h,lib` · `-S` MIR · `-E` preprocess · `-I` `-D` · Embedding:
+`-eager` · `--stats` (`-code`, `-data`) · `-load h.h,lib` · `-S` MIR · `-E` preprocess · `-I` `-D` · Embedding:
 `C2_new`, `C2_compile`, `C2_call` (docs/EMBEDDING.md)

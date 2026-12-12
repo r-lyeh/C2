@@ -1,10 +1,10 @@
-// SDL3 loaded by hand: dlopen() + dlsym() into function pointers, no headers.  Run: c2 tour/demo_58_dlsym_sdl3.c2
+// SDL3 loaded by hand: dlopen() + dlsym() into function pointers, no headers.  Run: c2 tour/demo_61_dlsym_sdl3.c2
 // make test: skipped (needs SDL3 and a display)
 //
 // Needs the SDL3 library: SDL3.dll on Windows (next to c2.exe, in the current folder or on PATH),
 // libSDL3.so.0 on Linux and libSDL3.dylib on macOS (on the library path: LD_LIBRARY_PATH /
 // DYLD_LIBRARY_PATH).  Only the functions used are declared, as pointers that dlsym() fills: full
-// control over what is loaded and when.  demo_57_ffi_sdl3.c does the same with a header.  Esc quits.
+// control over what is loaded and when.  demo_60_ffi_sdl3.c does the same with a header.  Esc quits.
 
 #if defined(_WIN32)
 #define SDL_LIB "SDL3.dll"

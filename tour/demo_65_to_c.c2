@@ -1,7 +1,7 @@
 // c2 -C: any C² program, as plain C for another compiler, for platforms MIR doesn't run on (consoles,
 // WebAssembly, microcontrollers) or a release build with the platform's own optimizer:
 //
-//   c2 -C -b demo_62_to_c.c2 > game.c     the program, C² features turned into C, and the runtime it
+//   c2 -C -b demo_65_to_c.c2 > game.c     the program, C² features turned into C, and the runtime it
 //   cc -O2 game.c -lm -o game             uses (strings, arrays, maps...): one file for any C11 compiler
 //                                         (gcc, clang, MSVC, tcc...), on Windows, macOS or Linux
 //   (c2 -C, and c2 -b > c2_rt.c once: the runtime in a file of its own, shared by several programs)

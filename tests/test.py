@@ -9,6 +9,7 @@ Each test is a .c file (C) or a .c2 file (C with the C² extensions).  Expected 
     t.c.expecterr or  t.expecterr  lines that must appear, in order, in the compiler's messages
                                    (each a substring, e.g. ":3: error: ..."); when one of them is an
                                    error, the test is meant not to compile and nothing is run
+    t.files                        the program's other files, one a line: c2 t.c a.c b.c
 Every test is run once per mode: api (`c2 t.c`) and text (`c2 -T t.c`) by default; also
 interp (`c2 -i t.c`), lazy (`c2 -lazy t.c`) and c (`c2 -C -b t.c`: one file, the runtime in it, compiled by --cc, and run).
 """
@@ -347,6 +348,10 @@ def run_test(a, t, modes, flags, tmp, failed):
         no_i = any('c2 -i: skipped' in l for l in head)   # (not in the interp mode: past its limits)
     except OSError:
         no_c = no_i = False
+    try:                                               # NAME.files: the program's other files, one a line
+        more = open(os.path.splitext(t)[0] + '.files').read().split()   # (c2 main.c a.c b.c: tests we don't edit)
+    except OSError:
+        more = []
     must_fail = want_err is not None and any('error' in w for w in want_err)
     repl = t.endswith('.repl')                         # NAME.repl: typed at c2's prompt (c2 without a file)
     for m in modes:
@@ -354,14 +359,14 @@ def run_test(a, t, modes, flags, tmp, failed):
         if m == 'interp' and no_i: continue
         if m == 'c' and ('-g' in tflags or '-sandbox' in tflags or no_c): continue   # (-g's call stack is the JIT's; c2 -C has #line;
                                                         #  -C output links through c2_rt, which isn't sandboxed)
-        cmd = [a.c2] + flags.get(m, []) + [f for f in tflags if f not in flags.get(m, [])] + ([] if repl else [os.path.basename(t)])
+        cmd = [a.c2] + flags.get(m, []) + [f for f in tflags if f not in flags.get(m, [])] + ([] if repl else [os.path.basename(t)] + more)
         compile_msgs = ''                              # c mode: what c2 -C said
         try:
             if m == 'c':                                   # translate to C, compile, run
                 name = os.path.splitext(os.path.basename(t))[0].replace('-', '_')
                 src = os.path.join(tmp, name + '_gen.c')
                 exe = os.path.join(tmp, name + ('.exe' if os.name == 'nt' else ''))
-                g = subprocess.run([a.c2, '-C', '-b'] + [f for f in tflags if f.startswith(('-I', '-D')) or f in ('-det', '-noruntime')] + [os.path.basename(t)], cwd=os.path.dirname(t) or '.',
+                g = subprocess.run([a.c2, '-C', '-b'] + [f for f in tflags if f.startswith(('-I', '-D')) or f in ('-det', '-noruntime')] + [os.path.basename(t)] + more, cwd=os.path.dirname(t) or '.',
                                    capture_output=True, timeout=a.timeout)
                 if must_fail or g.returncode != 0:
                     why = match_err(g.stderr.decode(errors='replace'), want_err) if want_err is not None else None

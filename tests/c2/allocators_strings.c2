@@ -1,0 +1,19 @@
+// a string's own allocator: [[allocator(a)]] on a string, local or global; its text in a block of a's, and again
+// after each assignment
+static char buf[4096], gbuf[4096];
+allocator garena;
+string title [[allocator(garena)]];
+bool in(const char *p, char *b) { return p >= b && p < b + 4096; }
+int main() {
+    allocator a = arena_allocator(buf, sizeof buf, "a");
+    garena = arena_allocator(gbuf, sizeof gbuf, "g");
+    string s [[allocator(a)]] = "hi";
+    printf("%s %d\n", s.data(), in(s.data(), buf));
+    s += " there, a longer text than the small buffer holds";
+    printf("%d %d\n", in(s.data(), buf), (int)s.len());
+    title = "a global title, long enough to need a block";
+    printf("title %d\n", in(title.data(), gbuf));
+    arena_reset(a);
+    s = "after";
+    printf("%s %d\n", s.data(), in(s.data(), buf));
+}

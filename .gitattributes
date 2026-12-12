@@ -1,0 +1,3 @@
+# C² sources are C plus C²: GitHub colours them, and counts them, as C
+*.c2 linguist-language=C
+*.h2 linguist-language=C

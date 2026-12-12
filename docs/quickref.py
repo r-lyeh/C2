@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""docs/QUICKREF.md -> docs/QUICKREF.html (one A4 page, landscape) and, with Chrome/Chromium or wkhtmltopdf found,
-docs/QUICKREF.pdf.  QUICKREF.md is the source: its examples are tests (suite c2-book), so they stay true.
+"""docs/QUICKREF.md -> docs/QUICKREF.html (one A4 page, landscape) and, with Chrome/Chromium found,
+docs/QUICKREF.png (the README shows it: 16 colours, its blank bottom trimmed, with Pillow found).
+QUICKREF.md is the source: its examples are tests (suite c2-book), so they stay true.
 
-    python docs/quickref.py            # html + pdf
+    python docs/quickref.py            # html + png
     python docs/quickref.py --html     # html only
 """
 import html, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC, OUT_HTML, OUT_PDF = (os.path.join(HERE, n) for n in ('QUICKREF.md', 'QUICKREF.html', 'QUICKREF.pdf'))
+SRC, OUT_HTML, OUT_PNG = (os.path.join(HERE, n) for n in ('QUICKREF.md', 'QUICKREF.html', 'QUICKREF.png'))
 
 CSS = """
 @page { size: A4 landscape; margin: 6mm; }
@@ -78,18 +79,23 @@ def render(md):
             % (html.escape(title), CSS, html.escape(title), inline(intro), '\n'.join(sections)))
 
 
-def to_pdf():
+def to_png():
+    """the page as an image: 2246 px wide (A4 landscape at 2x), trimmed and down to 16 colours (~170 KB)"""
     for name in ('google-chrome', 'chromium', 'chromium-browser', 'chrome', 'msedge'):
         exe = shutil.which(name)
         if exe:
-            subprocess.run([exe, '--headless', '--disable-gpu', '--no-sandbox', '--no-pdf-header-footer',
-                            '--print-to-pdf=' + OUT_PDF, 'file://' + OUT_HTML.replace(os.sep, '/')],
-                           check=True, capture_output=True)
+            subprocess.run([exe, '--headless', '--disable-gpu', '--no-sandbox', '--hide-scrollbars',
+                            '--window-size=1123,794', '--force-device-scale-factor=2', '--screenshot=' + OUT_PNG,
+                            'file://' + OUT_HTML.replace(os.sep, '/')], check=True, capture_output=True)
+            try:
+                from PIL import Image, ImageChops
+                im = Image.open(OUT_PNG).convert('RGB')
+                box = ImageChops.difference(im, Image.new('RGB', im.size, (255, 255, 255))).getbbox()
+                if box: im = im.crop((0, 0, im.size[0], min(im.size[1], box[3] + 12)))
+                im.quantize(colors=16, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(OUT_PNG, optimize=True, compress_level=9)
+            except ImportError:
+                pass                                   # (as Chrome made it: larger)
             return exe
-    exe = shutil.which('wkhtmltopdf')
-    if exe:
-        subprocess.run([exe, '-q', '-s', 'A4', OUT_HTML, OUT_PDF], check=True)
-        return exe
     return None
 
 
@@ -98,8 +104,8 @@ def main():
     open(OUT_HTML, 'w', encoding='utf-8', newline='\n').write(render(md))
     print('wrote', OUT_HTML)
     if '--html' in sys.argv: return
-    exe = to_pdf()
-    print('wrote %s (%s)' % (OUT_PDF, os.path.basename(exe)) if exe else 'no Chrome/Chromium/wkhtmltopdf: html only')
+    exe = to_png()
+    print('wrote %s (%s)' % (OUT_PNG, os.path.basename(exe)) if exe else 'no Chrome/Chromium: html only')
 
 
 if __name__ == '__main__':

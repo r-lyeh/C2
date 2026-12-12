@@ -1,7 +1,7 @@
 // SDL3 through its own header, <SDL3/SDL.h>, as a C compiler would read it: a <header> that isn't one of
 // the C standard's is looked for in the -I folders, then CPATH / C_INCLUDE_PATH (INCLUDE on Windows), then
 // the system's (/usr/include...).  The C standard's headers (<stdio.h>, <string.h>...) are always C²'s own.
-// Run: c2 tour/demo_56_ffi_sdl3.c2  (Linux: apt install libsdl3-dev; Windows: c2 -I C:\SDL3\include ...)
+// Run: c2 tour/demo_59_ffi_sdl3.c2  (Linux: apt install libsdl3-dev; Windows: c2 -I C:\SDL3\include ...)
 // make test: skipped (needs SDL3 and a display)
 //
 // The header's static inline helpers (SDL_PointInRectFloat here) are compiled only when used: the

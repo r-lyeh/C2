@@ -1,7 +1,7 @@
 // This is a .C file
 //
 // SDL3 from plain C: its header and #pragma comment(lib, ...), as LuaJIT's ffi.cdef + ffi.load: the calls are
-// plain C calls, resolved from the library when the program is linked.  Run: c2 tour/demo_57_ffi_sdl3.c
+// plain C calls, resolved from the library when the program is linked.  Run: c2 tour/demo_60_ffi_sdl3.c
 // make test: skipped (needs SDL3 and a display)
 //
 // A .c file is C (C23): its own #includes, no runtime, no C² extensions; the same FFI works there.  A

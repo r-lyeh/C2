@@ -5,6 +5,42 @@ Newest first.  Proposals marked *(MR)* came from MR.
 ### Dec/2026
 
 **The language**
+- Allocators *(MR)*: runtime/heap.c2.  An `allocator` is one plain C function (`a(NULL, n)` malloc,
+  `a(p, n)` realloc, `a(p, 0)` free; `opts`: the alignment and `ALLOC_FLAG_UNCLEAR`; sizes from the top
+  are queries: `ALLOC_NAME`, `ALLOC_USED`, `ALLOC_SIZE`, `ALLOC_THREAD_STATS`...).  The program's
+  `malloc`, `calloc`, `realloc`, `free`, `strdup` (so its strings, arrays and maps) use the one on top
+  of `allocator_push`/`allocator_pop`; at the bottom `heap`, the C library's malloc untouched.  A block
+  of any other allocator carries a word in front (a random number of the run, a slot, a generation), so
+  `free` gives it back to its allocator whatever is on top.  `arena_allocator(buf, size, name)` and
+  `arena_reset`; `allocator_new(fn, state, name)` for your own (it only mallocs and frees: C² zeroes,
+  aligns, reallocs and counts).  A program's own `malloc` still replaces C²'s (`[[weak]]`).  Book:
+  chapter 12, *Allocators*.
+- A container's own allocator *(MR)*: `map(string, Hero) heroes [[allocator(level)]]`.  What it holds
+  goes there too: storing a value copies it into the container's allocator (`heroes["ada"] = ada`: the
+  name and the items as well), so one `arena_reset` frees a whole level; its keys and index too.  A
+  local's gets its block at once, a global's when it first grows (its allocator read then, so it may be
+  set later in `main`).  A module's: `#import "physics" [[allocator(phys_mem)]]` (a file of the program
+  too): everything the module allocates while the program is inside it.  Without `NDEBUG`, a container
+  used after its arena was reset stops with where and which.  `__on_oom(a, size)` (`[[weak]]`: replace
+  it to reset an arena; the allocation is tried once more) and `debug_allocator(a)` (each block with its
+  call stack under `-g`, the unfreed ones reported at exit).
+- Tour: allocators in three demos, `demo_44_allocators.c2` (the stack, arenas, the queries),
+  `demo_45_allocator_scopes.c2` (a container's and a module's), `demo_46_custom_allocators.c2` (your own,
+  `debug_allocator`, `__on_oom`, `tlsf_allocator`); the demos after them renumbered (67 demos).
+- A string's own allocator: `string title [[allocator(a)]]` (its text in a block of a's, short or
+  not, and again after each `title = ...`).  A local container with one, emptied (`xs = NULL` after its
+  arena's reset), gets a block of its allocator's again.  The stale-container message names the
+  container for method calls too (`heroes used after its arena (level) was reset`).
+- `tlsf_allocator(pool, size, name)` and `tlsf_add_pool` *(MR)*: `#import "runtime/tlsf"`, zloc (3rd/zloc.h,
+  github.com/peterigz/zloc) behind the allocator signature.  To compile zloc as it is: a C header a module
+  includes sees the module's own macros (`#define ZLOC_IMPLEMENTATION`), and `[[export]]` on a prototype
+  exports its definition.
+- `C2_set_allocator(c2, a)` *(MR)*: a host's own allocator at the bottom of its programs' allocator stack.
+- Fixed (macOS): `free` read the 8 bytes before every block to tell C²'s from the C library's; macOS's
+  small blocks have no header, so one at the start of a page could read an unmapped one (`tests/c2/rt_map.c2`
+  under `-g` crashed in CI).  A block at a page's start is now never C²'s, and nothing is read for it.
+- The quick reference is an image in the README: `docs/QUICKREF.png` (16 colours, 170 KB; as a GIF,
+  210 KB), made by `python docs/quickref.py` from QUICKREF.md; it replaces QUICKREF.pdf.
 - `char` is signed on every target, said so *(MR)*: it always was (`CHAR_MIN` -128, no
   `__CHAR_UNSIGNED__`, `c2 -C` writes `int8_t`, so the same even under `gcc -funsigned-char`); now the
   book (chapter 2) and the README say it, and `tests/c2/char_signed.c` keeps it.
@@ -55,11 +91,13 @@ Newest first.  Proposals marked *(MR)* came from MR.
   hosts without gcc's `-fno-tree-sra` on macOS (clang has none).
 - macOS: c2.h's names for kinds of file (`PF_LOCAL`...) clashed with `<sys/socket.h>`'s macros: now
   `FK_LOCAL`...; clang's warnings on `cur_file` checks gone.
-- `c2 --stats` lists the code and the data *(MR)*: each function compiled, with its file:line, its
-  prototype as C writes it (`util.c:4  int twice(int v)`) and its MIR instructions; each global, with
-  its file:line (its definition's, not an `extern`'s), its declaration (`double table[100]`), its size,
-  and whether it is initialized or zeroed.  Local, library and system ones apart, in the order their
-  files were read; what c2 made itself (reflection thunks, string literals) counted, not listed.
+- `c2 --stats-code` and `--stats-data` list the code and the data *(MR)* (`--stats` stays the summary;
+  `C2_stats_code(c2)`, `C2_stats_data(c2)` for a host): each function compiled, with its file:line, its
+  prototype as C writes it (`util.c:4  static int twice(int v)`, `static` when it is) and its MIR
+  instructions; each global, with its file:line (its definition's, not an `extern`'s), its declaration
+  (`double table[100]`), its size, and whether it is initialized or zeroed.  Local, library and system
+  ones apart, in the order their files were read; what c2 made itself (reflection thunks, string
+  literals) counted, not listed.
 - A program in several files *(MR)*: `c2 main.c2 util.c more.c2 [--] args`, `#import "util.c"`, and
   `C2_add_file(c2, "util.c")` for a host.  Each file is a translation unit of its own, as with a C
   compiler and a linker: its `static` functions and globals and its types are its own, its other
@@ -180,6 +218,20 @@ Newest first.  Proposals marked *(MR)* came from MR.
   one file of the program defines `C2_IMPLEMENTATION` before including it (the others get the
   declarations alone).  `c2.c` is now only the `c2` tool, the command line and the REPL, on top of it
   (`-DC2_NO_MAIN` still gives the library alone).  Builds are unchanged: `cc c2.c 3rd/mir.c ...`.
+- Fixed: ARM64 (Apple silicon, ARM64 Linux) passed and returned structs by value as x86-64 does, so
+  structs of floats or doubles (`{float x, y, z, w}`, `{double a, b, c}`) and mixed ones
+  (`{int i; double d}`) between the host and scripts came out wrong, or crashed.  Now as AAPCS64 says:
+  an HFA (1-4 floats, or 1-4 doubles) in as many FP registers, both ways; any other struct of up to
+  16 bytes in integer registers; larger ones by reference, returned through x8.  c2-abi and c2m's
+  `hfa-vararg-host` run on macOS again (CI; not yet tried on ARM64 Linux).
+- Fixed: on Apple silicon, `va_arg` in a script's variadic function read the named arguments passed on
+  the stack (past the 8 registers) before the variadic ones: MIR's `va_start` left them out (a local
+  change in 3rd/mir-gen-aarch64.c).  c2m's `va-struct-args` runs on macOS again.
+- Tests: `NAME.files` names a test's other files (`c2 NAME.c a.c`): c2m's `issue211`, a program in
+  two files, runs again.
+- Fixed: on Windows, a stack overflow in `C2_guard` could end the host (CI: `0xC0000005`) instead of
+  coming back as an error: the exception had no stack left to be handled on.  C2_guard now asks for
+  64 KB of room first (`SetThreadStackGuarantee`), as macOS and Linux have their signal stack.
 - Fixed: `#pragma once` compared a header's path as written, so one reached two ways
   (`../../vkfast.h` and `../../extra/x/../../../vkfast.h`, or a symlink) was included twice *(MR)*:
   "redefinition of enumerator".  It now compares the resolved path (realpath; Windows: `_fullpath`,

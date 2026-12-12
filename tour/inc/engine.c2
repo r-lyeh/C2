@@ -1,0 +1,7 @@
+// A module for demo_45_allocator_scopes.c2: written with no allocator in mind
+[[export]] array(int) engine_step(int n) {
+    array(int) hits;                                     // whatever allocator its importer gave it
+    for (int i : 0..n) hits.push(i * i);
+    return hits;
+}
+[[export]] char *engine_name(void) { return strdup("engine"); }

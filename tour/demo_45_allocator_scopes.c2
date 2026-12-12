@@ -1,0 +1,31 @@
+// An allocator for one container, or for a whole module, whatever is on top of the stack.  [[allocator(a)]]
+// after a container's name: its memory comes from a, and so does what it holds (a value stored in it is
+// copied there, strings and arrays inside it too), so one arena_reset frees a whole level.  After
+// #import "x": everything x allocates, while the program is inside it.
+#import "inc/engine" [[allocator(engine_mem)]]          // read when needed: set later, in main
+
+static char level_buf[1 << 16], engine_buf[1 << 14];
+allocator engine_mem;
+typedef struct { string name; array(int) items; } Hero;
+const char *owner(void *p) { return allocator_of(p)(NULL, ALLOC_NAME); }
+
+int main() {
+    allocator level = arena_allocator(level_buf, sizeof level_buf, "level");
+    engine_mem = arena_allocator(engine_buf, sizeof engine_buf, "engine");
+
+    map(string, Hero) heroes [[allocator(level)]];       // the map's own memory: the level's
+    Hero ada = {"Ada Lovelace, Countess of Lovelace"};   // (a local: heap)
+    ada.items.push(42);
+    heroes["ada"] = ada;                                 // the copy stored: name and items in the level too
+    printf("level %zu bytes, %d hero\n", (size_t)level(NULL, ALLOC_USED), (int)heroes.count());
+
+    char *name = engine_name();                          // made inside the module: the engine's
+    array(int) hits = engine_step(5);
+    printf("%s from %s, %d hits\n", name, owner(name), (int)hits.count());
+    free(name);
+
+    arena_reset(level);                                  // the level, all at once
+    heroes = NULL;                                       // (its memory went with it; using it now would stop
+    heroes["bo"] = (Hero){"Bo"};                         //  the program: "heroes used after its arena (level)
+    printf("a new level: %zu bytes\n", (size_t)level(NULL, ALLOC_USED));   //  was reset")
+}

@@ -1007,6 +1007,10 @@ static void target_machinize (gen_ctx_t gen_ctx) {
       gen_mov (gen_ctx, insn, MIR_MOV, prev_sp_op,
                _MIR_new_var_mem_op (ctx, MIR_T_I64, 16, FP_HARD_REG, MIR_NON_VAR, 1));
 #if defined(__APPLE__)
+      /* C²: va_list = prev_sp + mem_size: the variadic args follow the named ones passed on the stack
+         (all of them once the 8 registers are taken), not the start of the stack args */
+      new_insn = MIR_new_insn (ctx, MIR_ADD, prev_sp_op, prev_sp_op, MIR_new_int_op (ctx, mem_size));
+      gen_add_insn_before (gen_ctx, insn, new_insn);
       gen_mov (gen_ctx, insn, MIR_MOV,
                _MIR_new_var_mem_op (ctx, MIR_T_I64, 0, va_reg, MIR_NON_VAR, 1), prev_sp_op);
 #else

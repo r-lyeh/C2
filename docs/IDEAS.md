@@ -4,9 +4,10 @@ Effort is a rough guess at the size of the change in `c2.h` (S: < 100 lines, M: 
 change or a design question first).
 
 ### 1. Next
+Planned for 1.0.2: generics and allocators (the two below).
 - **Iteration, the rest**: Unicode's rule GB9c (Indic conjuncts, Unicode 15.1: its `InCB` property isn't
   in the tables yet).
-- **Generics with `T` and `S`** (L) *(MR)*: `T add(T one, T two) { return one + two; }` makes a version
+- **Generics with `T` and `S`** (L, 1.0.2) *(MR)*: `T add(T one, T two) { return one + two; }` makes a version
   per argument types, as C++ templates; `S` a second type.  To settle: reserved only where not declared,
   or always in .c2; calls where T can't be deduced (`zero(int)()`); mixed int/double arguments; generic
   structs (`pair(int, string)`); overloads with a generic version; where versions live (`add__int` in
@@ -22,31 +23,29 @@ change or a design question first).
   (a lookup costs about what reading the token again does).  Most of the rest: preprocessing the
   runtime, and the prescan's pass.  Next: an on-disk cache of the declarations keyed by a hash of source
   and options (MIR's `MIR_write` / `MIR_read` for the bodies).
-- **Allocators: telling c2's blocks from C's** *(MR)*: a header at `ptr[-1]` (the block's realloc,
-  beside a magic word: the word is what makes it safe to read a block c2 didn't make), `[[c]]` on a
-  pointer for "C's, don't look"; or the unused top bits of a 64-bit address as the tag (to be cleared
-  before every use and every hand-over to C: x86-64 faults on them; ARM's TBI and Intel's LAM ignore them).
-- **Allocators** (M, runtime/heap.c2): one function type,
-  `typedef void *(*allocator)(void *p, size_t size, size_t align = 0, bool unclear = 0);` (`a(0, n)`
-  malloc, `a(p, n)` realloc, `a(p, 0)` free; `size = -1ull` the block's report, `-2ull` the thread's,
-  `-3ull` the program's).  Which one, from the narrowest: a container's own (`map(K, V) m
-  [[allocator(arena)]]`, kept in its header), a file's or module's (`#pragma allocator(arena)`, or at the
-  import: `#import "mymodule" [[realloc(myrealloc)]]` *(MR)*, the module's `malloc`/`realloc`/`free` all
-  through `myrealloc`, as the arena's per-instance wrappers do for a whole program), the
-  program's (`set_allocator(a)`).  `#pragma allocator_debug(callstacks, leaks)` wraps it to record call
-  stacks and report leaks at exit.  Out of memory: a 1 MiB reserve freed, then `__on_oom()` (`[[weak]]`).
-  `arena_allocator(buffer, size)` for fixed budgets.  **zloc** (github.com/peterigz/zloc) *(MR)* fits:
-  a single-header TLSF allocator (O(1), any power-of-two alignment, pools added and removed, a linear
-  allocator, remote pools for GPU memory); vendored as runtime/zloc.c2 behind the one signature.  Not the
-  default: the system malloc stays the program's allocator.
+- **Allocators, the rest** (M, 1.0.2) *(MR)*: runtime/heap.c2 has the core (Dec/2026): `allocator`, one
+  plain C function `void *a(void *p, size_t size, size_t opts)` (opts: alignment | `ALLOC_FLAG_*`;
+  sizes from the top are queries, `ALLOC_CONTEXT` ... `ALLOC_ALL_THREAD_STATS`); the stack
+  (`allocator_push`/`pop`/`top`, `heap` at the bottom: the C library's malloc, no header, so C code can
+  free its blocks); `allocator_new(fn, ud, name)` (64 slots, each a real C function: C and FFI callers
+  get a plain pointer); the word in front of each block (`p[-1]`: 48 random bits of this run, a 10-bit
+  generation, a 6-bit slot; the size at `p[-2]`), so `free`/`realloc` find the owner and never mistake a
+  C library block; arenas (known by address, so a block freed after `arena_reset` is harmless;
+  `0xDD` over a reset without `NDEBUG`); a container's own (`[[allocator(a)]]`, what it holds copied
+  into it) and a module's (`#import "x" [[allocator(a)]]`); the stale-container stop; `__on_oom`;
+  `debug_allocator`; `tlsf_allocator` (zloc); `C2_set_allocator`.  Still to do:
+  - reads of a stale container (`xs[0]`, `count()`) aren't checked, only what adds or grows.
+  - a module's allocator around its global initializers (they run before the binding) and through
+    `throw` out of the module (its depth count is left one up).
+  - per thread: the stack and the counters are one copy today (C² programs run one thread).
+  - the built-in allocators placing the word in the 8 bytes before the block, not in a 16-byte pad
+    (8 bytes a block); the C library's usable size (`malloc_usable_size`, `_msize`, `malloc_size`).
 - **Fuzzing, the rest** (S): CI runs Csmith weekly (.github/workflows/ci.yml); YARPGen there too, and
   C-Reduce on what it finds.
 - **Eval, the rest** (S-M): a call's arguments as expressions (`heal(hero, level * 2)`: today a global, a
   part of one or a literal), locals of a paused frame (the debugger's `C2_local`), `?:`, and `+=`.
 - **Crash containment, the rest**: a cheaper `C2_set_debug` (one store per call, the line from the
   return address: ~1.8x today on numeric loops); the Windows path of `C2_guard` run on Windows.
-- **Arena, the rest**: a host's own allocator (`C2_set_allocator(c2, alloc, realloc, free, ud)`), and
-  `aligned_alloc`.  Fits *Allocators* above.
 - **Safe mode** (L): bounds-checked pointers and arrays, null checks, overflow and shift traps,
   inserted by the compiler (2-3x slower).  Start with the cheap ones (null, division, array indexes with
   a known length, `array(T)` indexes against their count).
@@ -114,7 +113,9 @@ change or a design question first).
   declarator only when the brackets hold an attribute's name (`[clamp(...)]`, `[skip]`: a known
   attribute, or `name(` / a name that isn't a constant in scope); `int a[N]` stays an array, and
   `[[...]]` always works.  To decide: whether an unknown name in `[x]` after a declarator is an error or
-  an array size.
+  an array size.  Doubtful *(MR)*: attributes also go after a declarator, before the `;`, so
+  `int a[2][hp];` reads as an attribute, or as a second dimension once a `constexpr int hp` is
+  declared some lines above, and the meaning changes with no error.  Probably not worth it as it is.
 - **Shaders: C² to SPIR-V** (L) *(MR)*: structs, functions and `main()`s of a `.c` (or `.c2`) file as GPU
   code.  Not from MIR: SPIR-V wants structured control flow (`if`, loops; MIR has jumps), typed values
   and pointers (MIR keeps memory as bytes and 64-bit integers), no recursion and no function pointers.
@@ -134,13 +135,9 @@ change or a design question first).
   - The same file runs on the CPU too (the JIT): a shader debugged with `printf`, tested by the suite.
 
 ### 3. Postponed
-- **macOS on Apple silicon, the rest** (needs a Mac; CI shows them): structs through `...` (c2m's
-  `va-struct-args`, `hfa-vararg-host`: skipped there, `NAME.skip-macos`), and structs of floats
-  between the host and scripts (c2-abi: `s_make(F4)`, `s_mix(ID)`... wrong, then a crash; skipped
-  there, `tests/c2-abi/abi.skip-macos`).
-- **The long type spellings** (S, postponed Dec/2026): `int8` ... `uint64`, `flt32`, `flt64` repeat `i8`
-  ... `f64`, and each is one more name a C file moved to `.c2` can clash with.  Drop them, or move them
-  to a header of their own.
+- **ARM64, the rest**: Windows on ARM64's struct ABI is still the x64 one in c2.h (HFAs not done);
+  on Apple, a C host calling a script with more than 8 integer (or float) arguments: Apple packs
+  the ones on the stack by their size (an int in 4 bytes), MIR gives each 8.
 - **Calls over many values, the declared forms** (S-M) *(MR)*.  Done: `f(a, b, c ... x)` at the call
   site.  Designed, not built:
   - **`free(a, b, c)`** by the compiler: one free per argument by its type (`[[destructor]]` →
@@ -188,6 +185,8 @@ change or a design question first).
   `index`, `time`...): drop the obscure ones from the `.c2` prelude, and let a file-scope definition
   shadow a prelude declaration the file never uses; a test for `struct stat` and `stat()`.
 ### 5. Decided against, or on hold
+- **Dropping the long type spellings** (`int8` ... `uint64`, `flt32`, `flt64`), Dec/2026 *(MR)*: they
+  stay beside `i8` ... `f64`; `int32` reads better than `i32` to many programmers.
 - **`[[packed]] struct x {};`** (S), on hold: unaligned atomics and some vector instructions fault on
   ARM64, and packed structs by value must match clang on each ABI.  Test on macOS/ARM64 first.
 - **`a["b"]` as `a.b`** (M) for constant strings; with a run-time string it is reflection.

@@ -12,6 +12,7 @@
 #import "debug"
 #import "doc"
 #import "serial"
+#import "heap"
 
 // let x = 1; is auto x = 1; (let *p = &v; for (let x : items))
 #define let auto

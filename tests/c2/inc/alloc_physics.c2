@@ -1,0 +1,10 @@
+// tests/c2/allocators_more.c2's module: written with no allocator in mind
+[[export]] typedef struct { float a, b; } Contact;
+[[export]] array(Contact) physics_step(int n) {
+    array(Contact) hits;                                // the module's allocator: its importer's choice
+    char *tmp = malloc(64);
+    for (int i = 0; i < n; i++) hits.push((Contact){i, i * 2});
+    free(tmp);
+    return hits;
+}
+[[export]] char *physics_name(void) { return strdup("physics engine"); }

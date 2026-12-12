@@ -45,12 +45,18 @@
     if (i >= count) { fprintf(stderr, "array_%s: index %zu out of range (count %zu)\n", what, i, count); abort(); }
 }
 
+// runtime/heap.c2's: an array's operations run with its block's allocator on top; [[allocator(a)]] on a
+// global gives it its block when it first grows
+#import "heap"
+#define array_in_(a_, nm_) int pu_ = __c2_cpush_(*a_ ? (void *)array_hdr_(*a_) : (*a_ = __c2_cbound_(a_, 16)) ? (void *)array_hdr_(*a_) : NULL, nm_, __FILE__LINE__)
+#define array_out_() if (pu_) allocator_pop()
+
 #define array(T) T * [[__c2_array]]           /* a T * the compiler knows as an array(T) (reflection) */
 #define array_count(a) ((a) ? array_hdr_(a)->count : (size_t)0)
 #define array_cap(a) ((a) ? array_hdr_(a)->cap : (size_t)0)
-#define array_reserve(a, n) ((void)((a) = array_grow_((a), (n), sizeof *(a))))
-#define array_push(a, ...) ({ typeof(a) *a_ = &(a); typeof(**a_) v_ = (__VA_ARGS__); size_t n_ = array_count(*a_); \
-    *a_ = array_grow_(*a_, n_ + 1, sizeof **a_); memcpy(*a_ + n_, &v_, sizeof v_); memset(&v_, 0, sizeof v_); array_hdr_(*a_)->count = n_ + 1; })
+#define array_reserve(a, n) ({ typeof(a) *a_ = &(a); size_t rn_ = (n); array_in_(a_, #a); *a_ = array_grow_(*a_, rn_, sizeof **a_); array_out_(); (void)0; })
+#define array_push(a, ...) ({ typeof(a) *a_ = &(a); array_in_(a_, #a); typeof(**a_) v_ = (__VA_ARGS__); size_t n_ = array_count(*a_); \
+    *a_ = array_grow_(*a_, n_ + 1, sizeof **a_); array_out_(); memcpy(*a_ + n_, &v_, sizeof v_); memset(&v_, 0, sizeof v_); array_hdr_(*a_)->count = n_ + 1; })
 #define array_pop(a) ({ typeof(a) a_ = (a); array_check_(0, array_count(a_), "pop"); a_[--array_hdr_(a_)->count]; })
 #define array_last(a) (*({ typeof(a) a_ = (a); array_check_(0, array_count(a_), "last"); &a_[array_count(a_) - 1]; }))
 // elements whose type has a destructor (string...) are destroyed when they leave: free, clear, erase, resize
@@ -58,11 +64,11 @@
     if (d_) for (size_t k_ = (from); k_ < (to); k_++) d_(&(a)[k_]); })
 #define array_resize(a, n) ({ typeof(a) *a_ = &(a); size_t n_ = (n), c_ = array_count(*a_); \
     if (n_ < c_) array_drop_(*a_, n_, c_); \
-    if (n_ || *a_) { *a_ = array_grow_(*a_, n_, sizeof **a_); \
+    if (n_ || *a_) { array_in_(a_, #a); *a_ = array_grow_(*a_, n_, sizeof **a_); array_out_(); \
         if (n_ > c_) memset(*a_ + c_, 0, (n_ - c_) * sizeof **a_); array_hdr_(*a_)->count = n_; } })
-#define array_insert(a, i, ...) ({ typeof(a) *a_ = &(a); size_t i_ = (i), c_ = array_count(*a_); \
+#define array_insert(a, i, ...) ({ typeof(a) *a_ = &(a); size_t i_ = (i); array_in_(a_, #a); size_t c_ = array_count(*a_); \
     typeof(**a_) v_ = (__VA_ARGS__); array_check_(i_, c_ + 1, "insert"); \
-    *a_ = array_grow_(*a_, c_ + 1, sizeof **a_); \
+    *a_ = array_grow_(*a_, c_ + 1, sizeof **a_); array_out_(); \
     memmove(*a_ + i_ + 1, *a_ + i_, (c_ - i_) * sizeof **a_); memcpy(*a_ + i_, &v_, sizeof v_); memset(&v_, 0, sizeof v_); array_hdr_(*a_)->count++; })
 #define array_erase(a, i) ({ typeof(a) a_ = (a); size_t i_ = (i), c_ = array_count(a_); \
     array_check_(i_, c_, "erase"); array_drop_(a_, i_, i_ + 1); memmove(a_ + i_, a_ + i_ + 1, (c_ - i_ - 1) * sizeof *a_); array_hdr_(a_)->count--; })

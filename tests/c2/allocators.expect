@@ -1,0 +1,11 @@
+plain: heap 1, size 0
+in the arena: frame 1, in its buffer 1, size 13
+xs: 100 items, last 99, in the buffer 1
+frame uses 541 bytes
+after the frees: 0 bytes, { name: "frame", used: 0, peak: 813, blocks: 0, calls: 12 }
+zeroed 0, dirty ab, aligned 0, called 1
+realloc: mine 1, kept 0
+{ name: "bump", used: 0, peak: 138, blocks: 0, calls: 8 }
+heap 64-aligned 1, heap's 1
+calloc 0 1
+deleted: 1

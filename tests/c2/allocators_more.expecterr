@@ -1,0 +1,2 @@
+leaks (debug_allocator, at exit):
+  heap: 1 block, 12 bytes

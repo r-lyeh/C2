@@ -868,14 +868,17 @@ static int repl(C2 *cc) {
     return 0;
 }
 
-static char *stats_text;
-static void print_stats(void) {                        /* the compile's report, then the program's counters */
+static char *stats_text, *stats_lists;               /* --stats; --stats-code, --stats-data */
+static void print_stats(void) {                        /* the compile's report, the program's counters, the listings */
     fflush(stdout);
-    Buf b = {0};
-    run_stats(&b);
-    fputs(stats_text, stderr);
-    if (b.p) fputs(b.p, stderr);
-    cc_free(b.p);
+    if (stats_text) {
+        Buf b = {0};
+        run_stats(&b);
+        fputs(stats_text, stderr);
+        if (b.p) fputs(b.p, stderr);
+        cc_free(b.p);
+    }
+    if (stats_lists) fputs(stats_lists, stderr);
 }
 
 int main(int argc, char **argv) {
@@ -914,7 +917,9 @@ int main(int argc, char **argv) {
         else if (strcmp(a, "-eager") == 0) C2_set_lazy(cc, 0);   /* every function compiled before main runs */
         else if (strcmp(a, "-sandbox") == 0) C2_sandbox(cc, 1);
         else if (strcmp(a, "-g") == 0) { C2_set_debug(cc, 1); C2_crash_handler(1); }
-        else if (!strcmp(a, "--stats") || !strcmp(a, "-stats")) want_stats = 1;
+        else if (!strcmp(a, "--stats") || !strcmp(a, "-stats")) want_stats |= 1;
+        else if (!strcmp(a, "--stats-code")) want_stats |= 2;
+        else if (!strcmp(a, "--stats-data")) want_stats |= 4;
         else if (!strcmp(a, "--each") || !strcmp(a, "-each")) want_each = 1;
         else if (!strcmp(a, "-x") && argi + 1 < argc) {   /* -x c2 / -x c: a literate file's ```c blocks' language */
             const char *l = argv[++argi];
@@ -968,6 +973,7 @@ int main(int argc, char **argv) {
                         "  -v, --verbose: errors show their line, the #include chain, and where a missing header was looked for\n"
                         "  --stats: when the program ends, a report of the compile (time, lines, functions, data, symbols)\n"
                         "           and of the run: memory, files, console, sockets, main() calls, time, exit code\n"
+                        "  --stats-code, --stats-data: its functions, its globals: file:line, declaration, MIR size or bytes\n"
                         "  more.c, more.c2: the program's other files, each as its own translation unit (static names its own)\n"
                         "  file.md, file.txt: a literate program, its ```c and ```c2 blocks (```c2 skip: not that one)\n"
                         "  --each file.md  each block with a ```text block after it run, and checked against it\n"
@@ -1000,7 +1006,7 @@ int main(int argc, char **argv) {
 #endif
     if (!input) return repl(cc);
     if (want_each) return run_each(cc, input, lit_lang);
-    if (want_stats && (mode == 0 || mode == 'T')) C2_set_stats(cc, 1);   /* (before compiling: what it links counts) */
+    if ((want_stats & 1) && (mode == 0 || mode == 'T')) C2_set_stats(cc, 1);   /* (before compiling: what it links counts) */
     int both = mode == 'C';                            /* c2 -C: Windows', macOS' and Linux's translations, each */
     if (target) {                                      /* under its #if, so the C builds on any of them */
         if (!strcmp(target, "windows")) set_target(OS_WINDOWS), both = 0;
@@ -1055,8 +1061,15 @@ int main(int argc, char **argv) {
         }
         fclose(part[0]); fclose(part[1]); fclose(part[2]);
     } else if (compile_unit(cc, NULL, input, mode) != 0) return 1;
-    if (want_stats && cc->stats) {                     /* --stats: printed when the program ends (exit() too) */
-        stats_text = str_dup(cc->stats);
+    if (want_stats && cc->stats) {                     /* --stats...: printed when the program ends (exit() too) */
+        if (want_stats & 1) stats_text = str_dup(cc->stats);
+        if (want_stats & 6) {
+            Buf l = {0};
+            if (want_stats & 2) buf_emit(&l, "%s", C2_stats_code(cc));
+            if (want_stats & 4) buf_emit(&l, "%s", C2_stats_data(cc));
+            stats_lists = str_dup(l.p ? l.p : "");
+            cc_free(l.p);
+        }
         atexit(print_stats);
     }
     diag_echo = 0;                                     /* (a program that compiles scripts itself: it shows their messages) */

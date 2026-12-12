@@ -1,6 +1,6 @@
 // flags: -g
 // stacktrace(n) names the n calls that led here, innermost first: for logs and asserts.  It reads the
-// call stack that -g keeps: run it as c2 -g tour/demo_50_stacktrace.c2 (without -g it is empty).
+// call stack that -g keeps: run it as c2 -g tour/demo_53_stacktrace.c2 (without -g it is empty).
 
 void load_level(int n) {
     string where = stacktrace(3);

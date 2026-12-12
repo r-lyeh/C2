@@ -1,0 +1,40 @@
+// Allocators of your own: a function that only mallocs (p NULL) and frees (size 0), made one with
+// allocator_new; C² does the zeroing, aligning, reallocs and counting.  Any allocator can be wrapped:
+// debug_allocator records each block and reports those never freed when the program ends.  Out of memory
+// calls __on_oom, yours if you write one.  And tlsf_allocator: a fast general-purpose one, in a pool.
+#import "runtime/tlsf"
+
+static char pool[4096], big_pool[1 << 20];
+static size_t top;
+
+void *bump(void *state, void *p, size_t size, size_t opts) {   // hands out pool in order
+    if (!size) return NULL;                              // free: nothing (top = 0 frees it all)
+    size_t align = opts & 0xFFFF;
+    size_t at = (((uintptr_t)pool + top + align - 1) & ~(align - 1)) - (uintptr_t)pool;
+    if (at + size > sizeof pool) return NULL;            // full: out of memory
+    top = at + size;
+    return pool + at;
+}
+
+void __on_oom(allocator a, size_t size) {                // replaces the default (a message)
+    printf("%s is full (%zu bytes asked): emptied\n", (const char *)a(NULL, ALLOC_NAME), size);
+    top = 0;                                             // and the allocation is tried once more
+}
+
+int main() {
+    allocator mine = allocator_new(bump, NULL, "bump");
+    int *a = mine(NULL, 8 * sizeof(int), 0);             // opts 0: zeroed, 16-aligned
+    double *d = mine(NULL, sizeof(double), 64);          // 64-byte aligned (and zeroed)
+    a = realloc(a, 64 * sizeof(int));                    // grows in `mine`: C² copies
+    printf("%d %d %d\n", a[7], (int)((uintptr_t)d % 64), allocator_of(a) == mine);
+    for (int i : 0..20) mine(NULL, 300);                 // more than the pool: __on_oom, once
+
+    allocator checked = debug_allocator(mine);           // the same, each block recorded
+    char *lost = checked(NULL, 32);                      // never freed: reported at exit (with -g, where)
+    free(checked(NULL, 16));
+
+    allocator fast = tlsf_allocator(big_pool, sizeof big_pool, "tlsf");
+    array(int) xs [[allocator(fast)]];
+    for (int i : 0..10000) xs.push(i);                   // grows and frees as it goes: reused, O(1)
+    printf("%d items; %s\n", (int)xs.count(), (const char *)fast(NULL, ALLOC_THREAD_STATS));
+}

@@ -1,0 +1,67 @@
+// allocators (runtime/heap.c2): one function each; the program's malloc & co. use the one on top of the
+// stack; any block finds its way back to the allocator that made it
+static char frame_buf[1 << 16];
+static int my_calls;
+static char my_pool[4096];
+static size_t my_top;
+
+// your own: asked for malloc (p NULL) and free (size 0) only; this one hands out dirty memory
+void *bump(void *ud, void *p, size_t size, size_t opts) {
+    my_calls++;
+    if (!size) return NULL;
+    size_t al = opts & 0xFFFF ? opts & 0xFFFF : 16;
+    my_top = (((uintptr_t)my_pool + my_top + al - 1) & ~(al - 1)) - (uintptr_t)my_pool;
+    if (my_top + size > sizeof my_pool) return NULL;
+    void *r = my_pool + my_top;
+    memset(r, 0xAB, size);
+    my_top += size;
+    return r;
+}
+
+int main() {
+    char *s = strdup("plain");                          // nothing pushed: heap, the C library's
+    printf("%s: heap %d, size %d\n", s, allocator_of(s) == heap, (int)(uintptr_t)heap(s, ALLOC_SIZE));
+    free(s);
+
+    allocator f = arena_allocator(frame_buf, sizeof frame_buf, "frame");
+    allocator_push(f);
+    char *t = strdup("in the arena");
+    array(int) xs;
+    for (int i = 0; i < 100; i++) xs.push(i);           // the array grows in the arena (realloc: copies)
+    allocator_pop();
+    printf("%s: frame %d, in its buffer %d, size %d\n", t, allocator_of(t) == f,
+           t >= frame_buf && t < frame_buf + sizeof frame_buf, (int)(uintptr_t)f(t, ALLOC_SIZE));
+    printf("xs: %d items, last %d, in the buffer %d\n", (int)xs.count(), xs[99],
+           (char *)&xs[0] >= frame_buf && (char *)&xs[0] < frame_buf + sizeof frame_buf);
+    printf("%s uses %d bytes\n", (const char *)f(NULL, ALLOC_NAME), (int)(uintptr_t)f(NULL, ALLOC_USED));
+    free(t);                                            // heap is on top again: free still finds the arena
+    array_free(xs);
+    printf("after the frees: %d bytes, %s\n", (int)(uintptr_t)f(NULL, ALLOC_USED), (const char *)f(NULL, ALLOC_THREAD_STATS));
+
+    allocator_push(f);
+    string long_one = "a string too long for the small-string buffer, in the arena";
+    allocator_pop();
+    arena_reset(f);                                     // its destructor runs later: harmless
+
+    allocator mine = allocator_new(bump, NULL, "bump");
+    int *z = mine(NULL, 8 * sizeof(int), 0);            // opts 0: zeroed
+    int *d = mine(NULL, 8 * sizeof(int));               // ALLOC_FLAG_DEFAULT: as it comes (0xAB...)
+    int *a = mine(NULL, 10, 256 | ALLOC_FLAG_UNCLEAR);  // 256-aligned
+    printf("zeroed %d, dirty %x, aligned %d, called %d\n", z[7], d[7] & 0xFF, (int)((uintptr_t)a % 256), my_calls >= 3);
+    // (3 calls, or more: a block that would start a page is asked for again, further from it)
+    z = realloc(z, 16 * sizeof(int));                   // stays in `mine`: copied, the rest left as it comes
+    printf("realloc: mine %d, kept %d\n", allocator_of(z) == mine, z[0]);
+    free(z), free(d), free(a);
+    puts((const char *)mine(NULL, ALLOC_THREAD_STATS));
+
+    void *big = heap(NULL, 100, 64);                    // heap, past 16-byte alignment
+    printf("heap 64-aligned %d, heap's %d\n", (int)((uintptr_t)big % 64 == 0), allocator_of(big) == heap);
+    free(big);
+
+    char *c = calloc(4, 4);
+    printf("calloc %d %d\n", c[15], allocator_of(c) == heap);
+    free(c);
+
+    allocator_delete(mine);
+    printf("deleted: %d\n", allocator_of(z) == heap);  // (z: freed; any block of a deleted one: left alone)
+}

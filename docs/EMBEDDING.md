@@ -58,6 +58,13 @@ C2_delete(c2);
   const char *crash = C2_guard(c2, tick, &dt);
   if (*crash) { editor_show_error(crash); }                    /* fix the script, save: it compiles again */
   ```
+- The host's own allocator: `C2_set_allocator(c2, a)`, with `a` one function in the runtime's shape
+  (`a(NULL, n, opts)` malloc, `opts` the alignment with its top bit set when zeroing isn't needed;
+  `a(p, 0, 0)` free; nothing else is asked).  From the next compile it sits at the bottom of the
+  programs' allocator stack (runtime/heap.c2) in place of the C library's: their `malloc`, `strdup`,
+  strings, arrays and maps come from it.  Its blocks carry C²'s 16 bytes in front, so a block a program
+  hands the host goes back through the program's `free` (`C2_get(c2, "free")`), not straight to `a`.
+  `NULL`: the C library's again.
 - An arena per instance: `C2_set_arena(c2, 1, max_bytes)` makes the next compiles' `malloc`, `calloc`,
   `realloc`, `free`, `strdup` and `strndup` (and so the runtime's strings, arrays and maps) take memory
   from chunks this `C2` owns.  A script's wild writes then can't reach the host's heap, and a crash
@@ -78,9 +85,11 @@ C2_delete(c2);
   time (preprocessing, parsing, linking), lines read (local: the program's own `.c` files; library:
   `"x.h"` headers; system: `<x.h>` and the runtime; and the total), macros,
   functions (local, library and system, as the lines, and how many module functions were left out unused),
-  MIR instructions, data sizes, each function (file:line, prototype, instructions) and global (file:line,
-  declaration, size), what it imports and its own functions and globals.  `c2 --stats
+  MIR instructions, data sizes, what it imports and its own functions and globals.  `c2 --stats
   file.c` prints it when the program ends.
+- `C2_stats_code(c2)`, `C2_stats_data(c2)`: the same compile's functions and globals, one a line,
+  local first, then library and system: file:line, the declaration (`static int twice(int x)`), and
+  MIR instructions or size.  `c2 --stats-code`, `c2 --stats-data`.
 - `C2_set_stats(c2, 1)`, before compiling: `C2_stats` then also reports the program's run so far:
   memory (allocations, frees, reallocations, peak bytes and blocks, what is still unfreed), files
   (opened, left open, bytes read and written), the console, sockets (opened, left open, bytes received
@@ -106,7 +115,7 @@ C2_delete(c2);
   function, file, line and variable count, `C2_local(level, i, &local)` a variable's name, kind, size and
   address (read or write it), `C2_local_text` its value as text (`"hp = 75"`), `C2_local_set(level, i,
   "120")` a new value for a number, char or bool.  The cost: a load and a branch per statement while no
-  hook is set.  `tour/demo_59_embedding.c` shows it all, run by `c2` itself.
+  hook is set.  `tour/demo_62_embedding.c` shows it all, run by `c2` itself.
 - Lockstep and replays: `C2_set_deterministic(c2, 1)` (`c2 -det`) makes the next compiles give the same
   results on x86 and ARM, Windows, Linux and macOS: a division by 0 crashes everywhere, `INT_MIN / -1`
   wraps, a float to int conversion out of range is the same (NaN 0, else the nearest end).  Integers wrap

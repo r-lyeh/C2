@@ -106,7 +106,7 @@ void map_rehash_(map_header *hd, size_t nslots) {
     map_header *hd = m ? map_hdr_(m) : NULL;
     size_t count = hd ? hd->count : 0;
     if (!hd || count == hd->cap) {                      // room for one more entry
-        size_t cap = hd ? hd->cap * 2 : 8;
+        size_t cap = hd && hd->cap ? hd->cap * 2 : 8;   // (an empty block of its own: [[allocator]])
         if (cap > (SIZE_MAX - sizeof(map_header)) / esize || cap > 0x7fffffff) { fprintf(stderr, "map: too large\n"); abort(); }
         map_header *g = realloc(hd, sizeof(map_header) + cap * esize);
         if (!g) { fprintf(stderr, "map: out of memory (%zu entries)\n", cap); abort(); }
@@ -212,6 +212,12 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
     free(map_hdr_(m));
 }
 
+// runtime/heap.c2's: a map's operations run with its block's allocator on top (its keys, index and values
+// go there); [[allocator(a)]] on a global gives it its block when it first grows
+#import "heap"
+#define map_in_(m_, nm_) int pu_ = __c2_cpush_(*m_ ? (void *)map_hdr_(*m_) : (*m_ = __c2_cbound_(m_, 32)) ? (void *)map_hdr_(*m_) : NULL, nm_, __FILE__LINE__)
+#define map_out_() if (pu_) allocator_pop()
+
 #define map(K, V) struct { K key; V value; } * [[__c2_map]]
 #define map_count(m) ((m) ? map_hdr_(m)->count : (size_t)0)
 #define map_ops_(k) ((void *const *)__c2_keyops(k))
@@ -219,12 +225,12 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
     long f_ = map_find_(m_, &k_, sizeof *m_, sizeof k_, map_kind_(m_), map_ops_(k_)); f_; })
 #define map_has(m, ...) (map_find(m, __VA_ARGS__) >= 0)
 #define map_get(m, ...) ({ typeof(m) mg_ = (m); long i_ = map_find(mg_, __VA_ARGS__); i_ < 0 ? NULL : &(mg_ + i_)->value; })
-#define map_at(m, ...) (*({ typeof(m) *m_ = &(m); typeof((*m_)->key) k_ = (__VA_ARGS__); size_t at_; int add_; \
-    *m_ = map_put_(*m_, &k_, sizeof **m_, sizeof k_, map_kind_(*m_), &at_, &add_, map_ops_(k_)); \
+#define map_at(m, ...) (*({ typeof(m) *m_ = &(m); map_in_(m_, #m); typeof((*m_)->key) k_ = (__VA_ARGS__); size_t at_; int add_; \
+    *m_ = map_put_(*m_, &k_, sizeof **m_, sizeof k_, map_kind_(*m_), &at_, &add_, map_ops_(k_)); map_out_(); \
     &(*m_ + at_)->value; }))
-#define map_set(m, k, ...) ({ typeof(m) *m_ = &(m); typeof((*m_)->key) k_ = (k); \
+#define map_set(m, k, ...) ({ typeof(m) *m_ = &(m); map_in_(m_, #m); typeof((*m_)->key) k_ = (k); \
     typeof((*m_)->value) v_ = (__VA_ARGS__); size_t at_; int add_; \
-    *m_ = map_put_(*m_, &k_, sizeof **m_, sizeof k_, map_kind_(*m_), &at_, &add_, map_ops_(k_)); \
+    *m_ = map_put_(*m_, &k_, sizeof **m_, sizeof k_, map_kind_(*m_), &at_, &add_, map_ops_(k_)); map_out_(); \
     memcpy(&(*m_ + at_)->value, &v_, sizeof v_); memset(&v_, 0, sizeof v_); add_; })
 #define map_del(m, ...) ({ typeof(m) m_ = (m); typeof(m_->key) k_ = (__VA_ARGS__); \
     int d_ = map_del_(m_, &k_, sizeof *m_, sizeof k_, map_kind_(m_), map_ops_(k_), map_vfree_(m_), map_voff_(m_)); \
@@ -233,7 +239,7 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
 #define map_vfree_(m) ((void (*)(void *))__c2_dtor((m)->value))
 #define map_voff_(m) offsetof(typeof(*(m)), value)
 #define map_clear(m) map_clear_((m), sizeof *(m), map_kind_(m), map_ops_((m)->key), map_vfree_(m), map_voff_(m))
-#define map_reserve(m, n) ((void)((m) = map_reserve_((m), (n), sizeof *(m))))
+#define map_reserve(m, n) ({ typeof(m) *m_ = &(m); size_t rn_ = (n); map_in_(m_, #m); *m_ = map_reserve_(*m_, rn_, sizeof **m_); map_out_(); (void)0; })
 #define map_free(m) ((void)(map_free_((m), sizeof *(m), map_kind_(m), map_ops_((m)->key), map_vfree_(m), map_voff_(m)), (m) = NULL))
 // a new map with a copy of each key and value (through their [[copy]], when they have one)
 #define map_copy(m) ({ typeof_unqual(m) ms_ = (m), md_ = NULL; \
@@ -246,13 +252,13 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
 #define set_del(s, ...) ({ typeof(s) s_ = (s); typeof(s_->key) k_ = (__VA_ARGS__); \
     int d_ = map_del_(s_, &k_, sizeof *s_, sizeof k_, map_kind_(s_), map_ops_(k_)); d_; })
 #define set_clear(s) map_clear_((s), sizeof *(s), map_kind_(s), map_ops_((s)->key))
-#define set_reserve(s, n) ((void)((s) = map_reserve_((s), (n), sizeof *(s))))
+#define set_reserve map_reserve
 #define set_free(s) ((void)(map_free_((s), sizeof *(s), map_kind_(s), map_ops_((s)->key)), (s) = NULL))
 #define set_foreach map_foreach
 #define set_copy(s) ({ typeof_unqual(s) ss_ = (s), sd_ = NULL; \
     for (size_t si_ = 0; si_ < map_count(ss_); si_++) set_add(sd_, (ss_ + si_)->key); sd_; })
-#define set_add(s, ...) ({ typeof(s) *s_ = &(s); typeof((*s_)->key) k_ = (__VA_ARGS__); size_t at_; int add_; \
-    *s_ = map_put_(*s_, &k_, sizeof **s_, sizeof k_, map_kind_(*s_), &at_, &add_, map_ops_(k_)); add_; })
+#define set_add(s, ...) ({ typeof(s) *m_ = &(s); map_in_(m_, #s); typeof((*m_)->key) k_ = (__VA_ARGS__); size_t at_; int add_; \
+    *m_ = map_put_(*m_, &k_, sizeof **m_, sizeof k_, map_kind_(*m_), &at_, &add_, map_ops_(k_)); map_out_(); add_; })
 
 // set algebra.  A + B (or A | B): both's; A - B: A's not in B; A ^ B: in one only; A & B: in both.  Each is a
 // new set, made by walking the smaller one; fa/fb: that side is a temporary (a + b - c), whose table is used

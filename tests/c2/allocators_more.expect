@@ -1,0 +1,9 @@
+h outside 1; map 1, its name 1, its inventory 1
+bo's name 1, 2 heroes
+sparks 1, 100 of them
+early 0, hits 1 (5), name 1, main's 0
+after the reset: map 1, 1 hero
+local again in level 1
+1 1 out of memory in tiny (100 bytes): reset
+1 1 
+never freed

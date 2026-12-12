@@ -1872,6 +1872,148 @@ s.glyphs())`: chapter 11.
 type's fields (chapter 15), and a type of your own walks with a method `bool T_next(T *it, X *out)`,
 called until it returns false.
 
+### Allocators
+
+Strings, arrays, maps and everything else a program allocates take their memory from `malloc`, and
+`malloc` asks the *allocator* on top of a stack: `allocator_push(a)` until `allocator_pop()`. At the
+bottom is `heap`, the C library's `malloc` as it is, so a block from it can still go to C code that
+frees it. An allocator is one plain C function, `void *a(void *p, size_t size, size_t opts)`, that
+mallocs (`a(NULL, n)`), reallocs (`a(p, n)`) and frees (`a(p, 0)`); `opts` holds the alignment (0: 16)
+and flags, and leaving it out passes `ALLOC_FLAG_DEFAULT` (not zeroed; `a(NULL, n, 0)` is zeroed, as
+`calloc`). Sizes from the top are questions: `a(NULL, ALLOC_NAME)`, `a(NULL, ALLOC_USED)` (bytes handed
+out), `a(p, ALLOC_SIZE)` (a block's), `a(NULL, ALLOC_THREAD_STATS)` (a JSON5 line). Every block an
+allocator other than `heap` makes knows where it came from, so `free` and `realloc` give it back to
+that allocator whatever is on top by then:
+
+```c
+#import "runtime"
+static char frame_buf[1 << 16];
+
+int main() {
+    allocator frame = arena_allocator(frame_buf, sizeof frame_buf, "frame");
+    allocator_push(frame);
+    string title = string("a title long enough to need memory of its own");
+    array(int) hits;
+    for (int i : 0..50) hits.push(i * i);
+    char *note = strdup("temporary");
+    allocator_pop();
+
+    printf("%s: %zu bytes in use\n", (const char *)frame(NULL, ALLOC_NAME), (size_t)frame(NULL, ALLOC_USED));
+    printf("%d hits, the last %d; note from the frame: %d\n", (int)hits.count(), hits[49], allocator_of(note) == frame);
+    free(note);                                     // back to the frame, though heap is on top again
+    arena_reset(frame);                             // the rest, all at once
+    puts(frame(NULL, ALLOC_THREAD_STATS));
+}
+```
+
+Output:
+
+```text
+frame: 328 bytes in use
+50 hits, the last 2401; note from the frame: 1
+{ name: "frame", used: 0, peak: 462, blocks: 0, calls: 12 }
+```
+
+An *arena* hands memory out in order from a buffer and gets it back all at once with `arena_reset`;
+freeing one block gives nothing back, so it suits what lives for a frame, a request or a level.
+Without `NDEBUG`, a reset overwrites what it had with `0xDD`, so a pointer still into it shows at once.
+Containers made in it that outlive the reset (`title` and `hits` above, freed when `main` returns) may
+still be freed: an arena knows its blocks by their address. An allocator of your own is a function
+that only mallocs and frees; `allocator_new(fn, state, "name")` makes it one, with C² doing the
+zeroing, the alignment, the reallocs and the counting:
+
+```c
+#import "runtime"
+static char pool[4096];
+static size_t top, calls;
+
+void *bump(void *state, void *p, size_t size, size_t opts) {   // malloc (p NULL) and free (size 0)
+    calls++;
+    if (!size) return NULL;                         // free: nothing, as an arena
+    size_t align = opts & 0xFFFF;
+    top = (((uintptr_t)pool + top + align - 1) & ~(align - 1)) - (uintptr_t)pool;
+    if (top + size > sizeof pool) return NULL;
+    top += size;
+    return pool + top - size;
+}
+
+int main() {
+    allocator mine = allocator_new(bump, NULL, "bump");
+    int *a = mine(NULL, 8 * sizeof(int), 0);        // zeroed
+    double *d = mine(NULL, sizeof(double), 64);     // 64-byte aligned
+    a = mine(a, 64 * sizeof(int));                  // realloc: in `mine` still
+    printf("%d %d %d\n", a[7], (int)((uintptr_t)d % 64), allocator_of(a) == mine);
+    free(a), free(d);
+    printf("%s\n%zu calls\n", (const char *)mine(NULL, ALLOC_THREAD_STATS), calls);
+}
+```
+
+Output:
+
+```text
+0 0 1
+{ name: "bump", used: 0, peak: 296, blocks: 0, calls: 6 }
+6 calls
+```
+
+Up to 63 allocators live at once (`allocator_delete(a)` frees one's place). Each block of theirs
+carries a word in front of it, a random number of this run with the allocator's place and generation,
+so a block from anywhere else (the C library's) is never taken for one of theirs.
+
+A container, or a string, can have an allocator of its own, whatever is on top: `[[allocator(a)]]`
+after its name.
+Its memory comes from `a`, and so does what it holds: storing a value copies it, and the copy's
+strings and arrays are made in the container's allocator too, so one `arena_reset` frees a whole level.
+A whole module can have one where it is imported, and every allocation it makes (its containers too)
+comes from it while the program is inside the module:
+
+```c
+// file: inc/engine.c2
+[[export]] array(int) engine_step(int n) {      // knows nothing about allocators
+    array(int) hits;
+    for (int i : 0..n) hits.push(i);
+    return hits;
+}
+```
+
+```c
+#import "runtime"
+#import "inc/engine" [[allocator(engine_mem)]]
+static char level_buf[1 << 16], engine_buf[1 << 14];
+allocator engine_mem;
+typedef struct { string name; array(int) items; } Hero;
+
+int main() {
+    allocator level = arena_allocator(level_buf, sizeof level_buf, "level");
+    engine_mem = arena_allocator(engine_buf, sizeof engine_buf, "engine");
+    map(string, Hero) heroes [[allocator(level)]];
+    Hero ada = {"Ada Lovelace, Countess of Lovelace"};
+    ada.items.push(7);
+    heroes["ada"] = ada;                            // the copy: name and items in the level too
+    array(int) hits = engine_step(4);               // made inside the module: the engine's
+    printf("level %zu bytes, engine %zu bytes\n", (size_t)level(NULL, ALLOC_USED), (size_t)engine_mem(NULL, ALLOC_USED));
+    array_free(hits);
+}
+```
+
+Output:
+
+```text
+level 691 bytes, engine 48 bytes
+```
+
+A global container's or a module's allocator is read when it is first needed, so it can be set after
+the declaration (`engine_mem` above). Without `NDEBUG`, a container used after its arena was reset stops
+the program with where and which (`game.c2:68: heroes used after its arena (level) was reset`); set it
+to `NULL` after the reset, and it starts again in the arena. Two more allocators help: running out of
+memory calls `__on_oom(a, size)`, a `[[weak]]` default (a message) the program can replace, say to
+reset an arena, after which the allocation is tried once more; and `debug_allocator(a)` wraps any
+allocator to record each block, with its call stack under `-g`, and report those never freed when the
+program ends: `allocator_push(debug_allocator(heap))` at the start of `main` checks the whole program.
+And `#import "runtime/tlsf"` adds `tlsf_allocator(pool, size, name)`, a general-purpose allocator in a
+fixed pool (zloc's Two-Level Segregated Fit: malloc and free in constant time, any alignment), with
+`tlsf_add_pool(a, memory, size)` for more; it isn't part of the runtime every program reads.
+
 ## 13. Coroutines
 
 A coroutine is a function with a stack of its own that can pause in the middle and continue later.
@@ -2648,7 +2790,7 @@ A C² program can call any C library. There are two ways to reach one from a scr
 
 **By hand,** with `dlopen` and `dlsym` (`<dlfcn.h>`, which C² provides on Windows too, on top of
 `LoadLibrary`). You declare function pointers and fill them yourself. This needs no headers and lets
-you decide when, and whether, to load the library: see `tour/demo_58_dlsym_sdl3.c2`.
+you decide when, and whether, to load the library: see `tour/demo_61_dlsym_sdl3.c2`.
 
 **Through a header,** as LuaJIT's `ffi.cdef` and `ffi.load` do: `#include` the declarations, then
 name the library with `#pragma comment(lib, "name")` (MSVC's spelling). Calls are plain C calls,
@@ -2676,11 +2818,11 @@ A name without a dot gets the platform's prefix and extension; a name with one (
 that exact file. Either is looked for by the system first, then in the current folder. A program that
 embeds C² can do the same for every script with `C2_load(c2, "sdl3.h", "SDL3")`, and the `c2` command
 with `-load sdl3.h,SDL3`. A plain `.c` file can do it too, with `#pragma comment(lib, "SDL3")`:
-`tour/demo_57_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
-`tour/demo_56_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
+`tour/demo_60_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
+`tour/demo_59_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
 
 The header can be the library's own: `#include <SDL3/SDL.h>` reads SDL's headers from where they are
-installed (or from `-I`, chapter 3), and `tour/demo_56_ffi_sdl3.c2` opens the same window with them.
+installed (or from `-I`, chapter 3), and `tour/demo_59_ffi_sdl3.c2` opens the same window with them.
 
 ## 18. Attributes
 

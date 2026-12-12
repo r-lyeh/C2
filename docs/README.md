@@ -15,7 +15,7 @@ so the two mix freely.
 
 ## C² first look
 
-```c
+```c skip
 struct vec2 { float x, y; };
 struct Hero { string name; int hp; vec2 pos; };              // struct names are types
 
@@ -33,6 +33,17 @@ int main() {
 // $ ./c2 hero.c2
 // Ada has 75 hp
 // Hero { name = "Ada", hp = 75, pos = vec2 { x = 0, y = 0 } }
+```
+
+C libraries need no bindings, and no `#if`s per platform. With SDL3 installed:
+
+```c skip
+#include <SDL3/SDL.h>  // C² reads C headers as a C compiler would...
+#import "SDL3"         // ...and loads the library: SDL3.dll, libSDL3.dylib or libSDL3.so
+
+int main() {
+    SDL_ShowSimpleMessageBox(0, "C²", "Hello from a C library, no bindings", NULL);
+}
 ```
 
 The whole C² language is specified in **[LANGUAGE.md](LANGUAGE.md)**,
@@ -72,6 +83,7 @@ One front end, several ways to run: the JIT, MIR's interpreter (`c2 -i`), or C f
 ## What C² adds
 
 The guiding principle: syntax that improves the ergonomics of C, not a second paradigm competing with it.
+
 Most of C² removes repetition rather than adding concepts:
 
 - The common headers always there (no `#include <stdio.h>`).
@@ -97,6 +109,12 @@ Most of C² removes repetition rather than adding concepts:
 
 ## More C²
 
+<details><summary><b>Quick reference</b></summary>
+
+[![C² on one page: QUICKREF.md, every example tested](QUICKREF.png)](QUICKREF.md)
+
+</details>
+
 <details><summary><b>Platforms</b></summary>
 
 | Target (MIR backend) | OS | Status |
@@ -115,6 +133,8 @@ Not MIR targets: WebAssembly, ARM64 on Windows, 32-bit CPUs (C² assumes 64-bit 
 </details>
 
 <details><summary><b>Embedding</b></summary>
+<br/>
+Build MIR's `3rd/mir.c` and `3rd/mir-gen.c` with the program below. Read **[EMBEDDING.md](EMBEDDING.md)** guide for full details.
 
 ```c skip
 #include <stdio.h>
@@ -139,8 +159,6 @@ int main() {
   C2_delete(c2);
 }
 ```
-
-Build MIR's `3rd/mir.c` and `3rd/mir-gen.c` with the program. Details in **[EMBEDDING.md](EMBEDDING.md)** guide.
 
 </details>
 
@@ -196,8 +214,9 @@ c2 -eager file.c          generate every function's code before main (the defaul
 c2 -noruntime file.c2     a .c2 program without the runtime (which it otherwise gets without #import)
 c2 -g file.c              keep a script call stack: a crash prints where each function was
 c2 -v file.c              errors in detail: their line, the #include chain, where a missing header was looked for
-c2 --stats file.c         when the program ends, a report of the compile: time, lines (local, library, system), macros, each function and global (file:line, prototype, size), symbols;
+c2 --stats file.c         when the program ends, a report of the compile: time, lines (local, library, system), macros, functions, data, symbols;
                           and of the run: memory (unfreed, peaks), files, console, sockets, main() calls, time, exit code
+c2 --stats-code file.c    each function compiled: file:line, prototype (static or not), MIR instructions; --stats-data: each global, its size
 c2 -sandbox file.c        no deleting, renaming or writing files, starting programs or loading libraries
 c2 -det file.c            deterministic: the same results on every machine (math functions, division by 0, float to int)
 c2 -T / -A file.c         debug: run through the MIR text path / print what the C API built
@@ -301,16 +320,16 @@ in order; a test whose `.expecterr` has an error is meant not to compile.  Our o
 
 | Suite | Tests | Windows | Linux | Notes |
 |---|---|---|---|---|
-| `c2-tour` | 61 | 100% | 100% | the [tour/ demos](../tour/): each must compile and exit with 0 (the 3 SDL3 ones are skipped) |
-| `c2-book` | 89 | 100% | 100% | the [book's examples](LANGUAGE.md) and the [quick reference's](QUICKREF.md): each must print what it shows; and both documents through `c2 --each` |
-| `tests/c2` | 172 | 100% | 100% | C² features and runtime (`NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal) |
+| `c2-tour` | 64 | 100% | 100% | the [tour/ demos](../tour/): each must compile and exit with 0 (the 3 SDL3 ones are skipped) |
+| `c2-book` | 92 | 100% | 100% | the [book's examples](LANGUAGE.md) and the [quick reference's](QUICKREF.md): each must print what it shows; and both documents through `c2 --each` |
+| `tests/c2` | 177 | 100% | 100% | C² features and runtime (`NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal) |
 | `tests/c2-errors` | 107 | 100% | 100% | C² compile errors and warnings |
 | `tests/c2-abi` | 548 checks (460 on Windows) | 100% | 100% | host ⇄ script calls, typed host symbols, `C2_load`, a script compiled ahead of time |
-| `tests/c2-reload` | 299 checks | 100% | 100% | hot reload and crash containment, in JIT, interpreter and lazy modes |
+| `tests/c2-reload` | 317 checks | 100% | 100% | hot reload and crash containment, in JIT, interpreter and lazy modes |
 | `tests/c2-debug` | 5 | 100% | 100% | `-g` crash reports: the call stack printed must be the expected one |
 | `tests/andrewchambers_c` | 67 | 100% | 100% | |
 | `tests/lacc` | 215 | 100% | 100% | |
-| `tests/c2m` | 105 of 124 | 100% | 100% | 19 skipped, each with a `NAME.skip` saying why: c2m-only builtins (`__builtin_prop_*`, `__builtin_jcall`), setjmp across JIT frames, two-file tests, `%Lf` |
+| `tests/c2m` | 106 of 124 | 100% | 100% | 18 skipped, each with a `NAME.skip` saying why: c2m-only builtins (`__builtin_prop_*`, `__builtin_jcall`), setjmp across JIT frames, `%Lf`; a test's other files: `NAME.files` |
 
 `make fuzz` runs [Csmith](https://github.com/csmith-project/csmith) and
 [YARPGen](https://github.com/intel/yarpgen) programs through the JIT, the interpreter and `c2 -C`, each
@@ -447,9 +466,28 @@ C² compiles most of C89, C95, C99, C11, and a few C23/C2Y features; listed as f
 
 </details>
 
+<details><summary><b>Editors</b></summary>
+<br/>
+A `.c2` file is C with C²'s additions, so any editor's C mode colours it.  Telling an editor so:
+
+- GitHub: Add `*.c2 linguist-language=C` into your `.gitattributes` file, so C² displays as C.
+- VS Code: `"files.associations": { "*.c2": "c", "*.h2": "c" }` in the settings (the workspace's
+  `.vscode/settings.json`, or your own).
+- Vim: `au BufRead,BufNewFile *.c2,*.h2 setf c` in your `.vimrc`, or `// vim: ft=c` as a file's first line.
+- Emacs: `(add-to-list 'auto-mode-alist '("\\.[ch]2\\'" . c-mode))`, or `// -*- mode: c -*-` as its first line.
+- Sublime Text, Notepad++, CLion and the rest: map the `.c2` and `.h2` extensions to C in their settings
+  (Sublime: View > Syntax > Open all with current extension as... > C).
+- A C or C++ language server (clangd, Microsoft's C/C++) will underline what C² adds (`f"..."`,
+`for (x : 0..10)`, methods, `#import`): turn its diagnostics off for `.c2` files, or keep only the colours.
+
+</details>
+
 ## Links
 
-What's done is in [CHANGELOG.md](CHANGELOG.md), what's planned in [IDEAS.md](IDEAS.md); the whole language is in **[LANGUAGE.md](LANGUAGE.md)**, on one page in **[QUICKREF.md](QUICKREF.md)**, one feature per file in [tour/](../tour/).
+- [Embedding C²](EMBEDDING.md).
+- What's done is in [CHANGELOG.md](CHANGELOG.md).
+- What's next is in [IDEAS.md](IDEAS.md).
+- Whole book language is in **[LANGUAGE.md](LANGUAGE.md)**, on one page in **[QUICKREF.md](QUICKREF.md)**, one feature per file in [tour/](../tour/).
 
 ## License
 

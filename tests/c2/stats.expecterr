@@ -1,12 +1,14 @@
 c2 stats: stats.c
 functions  2 local, 0 library, 0 system
 code       
-local functions:
-stats.c:8                int twice(int x)  (
-stats.c:9                int main(void)  (
-local data:
-stats.c:5                int counter  (4 B, initialized)
-stats.c:6                int hidden  (4 B, zeroed)
-stats.c:7                double table[100]  (800 B, zeroed)
 printf
 symbols    5 of its own: twice(), main(), counter, hidden, table
+c2 code: stats.c, 
+  local functions:
+    stats.c:8                static int twice(int x)  (
+    stats.c:9                int main(void)  (
+c2 data: stats.c, 
+  local data:
+    stats.c:5                int counter  (4 B, initialized)
+    stats.c:6                static int hidden  (4 B, zeroed)
+    stats.c:7                double table[100]  (800 B, zeroed)

@@ -1,0 +1,65 @@
+// allocators: a container's own ([[allocator(a)]], the containers inside it inheriting it), a module's
+// (#import ... [[allocator(a)]]), __on_oom, debug_allocator
+#import "inc/alloc_physics" [[allocator(phys_mem)]]
+static char level_buf[1 << 16], frame_buf[1 << 14], phys_buf[1 << 14], tiny_buf[256];
+allocator level_mem, phys_mem, tiny;
+typedef struct { string name; int hp; array(int) inventory; } Hero;
+map(string, Hero) heroes [[allocator(level_mem)]];      // a global's: its block made when it first grows
+bool in(void *p, char *b, size_t n) { return (char *)p >= b && (char *)p < b + n; }
+#define IN(p, b) in(p, b, sizeof b)
+
+void __on_oom(allocator a, size_t size) {                // replaces the default: reset, and try again
+    printf("out of memory in %s (%zu bytes): reset\n", (const char *)a(NULL, ALLOC_NAME), size);
+    arena_reset(tiny);
+}
+
+int main() {
+    char *early = physics_name();                       // phys_mem not set yet: the top of the stack
+    level_mem = arena_allocator(level_buf, sizeof level_buf, "level");
+    phys_mem = arena_allocator(phys_buf, sizeof phys_buf, "physics");
+    allocator frame = arena_allocator(frame_buf, sizeof frame_buf, "frame");
+
+    Hero h = {"Ada Lovelace, Countess of Lovelace", 100};
+    h.inventory.push(3);
+    heroes["ada"] = h;                                  // the copy (name, inventory): in level_mem
+    Hero *a = &heroes["ada"];
+    printf("h outside %d; map %d, its name %d, its inventory %d\n", !IN(h.name.data(), level_buf),
+           IN(heroes, level_buf), IN(a.name.data(), level_buf), IN(a.inventory, level_buf));
+    map_set(heroes, "bo", (Hero){"Bo, second of that name, and long", 7});
+    printf("bo's name %d, %d heroes\n", IN(heroes["bo"].name.data(), level_buf), (int)heroes.count());
+
+    array(int) sparks [[allocator(frame)]];             // a local's: a block of its own at once
+    for (int i = 0; i < 100; i++) sparks.push(i);
+    printf("sparks %d, %d of them\n", IN(sparks, frame_buf), (int)sparks.count());
+
+    array(Contact) hits = physics_step(5);              // the module's: phys_mem
+    char *name = physics_name();
+    char *mine = strdup("main's own");
+    printf("early %d, hits %d (%d), name %d, main's %d\n", IN(early, phys_buf), IN(hits, phys_buf),
+           (int)hits.count(), IN(name, phys_buf), IN(mine, phys_buf));
+    free(early), free(name), free(mine);
+    array_free(hits);
+
+    arena_reset(level_mem);
+    heroes = NULL;                                      // (its memory went with the arena)
+    heroes["cy"] = (Hero){"Cy", 1};
+    printf("after the reset: map %d, %d hero\n", IN(heroes, level_buf), (int)heroes.count());
+
+    array(int) local [[allocator(level_mem)]];          // a local's, emptied: its allocator's block again
+    local.push(1);
+    arena_reset(level_mem);
+    local = NULL;
+    local.push(2);
+    printf("local again in level %d\n", IN(local, level_buf));
+
+    tiny = arena_allocator(tiny_buf, sizeof tiny_buf, "tiny");
+    for (int i = 0; i < 4; i++) printf("%d ", tiny(NULL, 100) != NULL);
+    puts("");
+
+    allocator_push(debug_allocator(heap));
+    char *kept = strdup("never freed");
+    char *gone = strdup("freed");
+    free(gone);
+    allocator_pop();
+    printf("%s\n", kept);
+}

@@ -1,0 +1,31 @@
+// Allocators: where memory comes from.  malloc (and so every string, array and map) asks the allocator on
+// top of a stack: heap, the C library's, at the bottom.  An arena hands out memory in order from a buffer
+// and takes it all back at once.  An allocator is one plain function, and it answers questions too.
+
+static char frame_buf[1 << 16];
+
+int main() {
+    allocator frame = arena_allocator(frame_buf, sizeof frame_buf, "frame");
+
+    char *kept = strdup("from the heap");              // nothing pushed: heap
+    allocator_push(frame);                               // from here, malloc is the frame's
+    char *note = strdup("temporary");
+    string line = f"{kept}, then a line long enough to need memory of its own";
+    array(int) xs;
+    for (int i : 0..100) xs.push(i);
+    allocator_pop();                                     // heap on top again...
+
+    printf("note: %s's, kept: %s's\n", (const char *)allocator_of(note)(NULL, ALLOC_NAME),
+           (const char *)allocator_of(kept)(NULL, ALLOC_NAME));
+    free(note);                                          // ...yet each block goes back where it came from
+    free(kept);
+
+    // the same function answers: its name, what it holds, a block's size, its stats (JSON5)
+    void *p = frame(NULL, 100);                          // malloc, from the frame directly
+    printf("%s holds %zu bytes; a block of %zu\n", (const char *)frame(NULL, ALLOC_NAME),
+           (size_t)frame(NULL, ALLOC_USED), (size_t)frame(p, ALLOC_SIZE));
+    puts(frame(NULL, ALLOC_THREAD_STATS));
+
+    arena_reset(frame);                                  // all of the frame's, at once
+    printf("after the reset: %zu bytes\n", (size_t)frame(NULL, ALLOC_USED));
+}                                                        // (line and xs: freed at the end, harmlessly)
