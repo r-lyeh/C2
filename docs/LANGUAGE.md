@@ -344,7 +344,9 @@ installed; a library's `static inline` helpers are compiled only if the program 
 A `.c2` program has the runtime (`#import "runtime"`: strings, arrays, maps and sets, coroutines,
 `try`/`throw`, reflection, saving and loading, documents, the call stack) without importing it:
 `string`, `array`, `map` and `set` are always there. Writing `#import "runtime"` too is harmless.
-`-noruntime` (`C2_runtime(c2, 0)` for a host) leaves it out.
+`-noruntime` (`C2_runtime(c2, 0)` for a host) leaves it out.  The `c2` tool reads the parts a program
+doesn't use (maps, reflection, hashing, interning, documents, saving and loading) only when it uses them:
+names something of theirs, or prints a struct in an f-string; the program compiles the same, sooner.
 
 ### Several `main()`s
 
@@ -2770,7 +2772,7 @@ From a program that embeds C²:
 - `C2_set_debug(c2, 1)` makes the next compiles keep the call stack.
 - `C2_backtrace()` returns it as text, innermost first (`  update() at game.c2:42`, one line per frame),
   say from a host function that a script called and that found something wrong.
-- `C2_crash_handler(1)` prints it to stderr when the program crashes (a bad memory access, a division
+- `C2_crash_handler(1)` (the `c2` tool always has it) prints it to stderr when the program crashes (a bad memory access, a division
   by zero, an illegal instruction, a stack overflow on Windows, `abort()`), then lets the crash happen as
   before, so a debugger or the system's crash reporter still sees it. On Windows it uses a vectored
   exception handler, since a crash in JIT-compiled code never reaches the C runtime's `SIGSEGV`; that
@@ -2832,6 +2834,14 @@ Output:
 -> twice
 42
 ```
+
+A crash says where, with or without `-g`: `script crashed (SIGSEGV, a bad memory access) in sum (defined
+at game.c2:12)`; with `-g` the line and the whole call stack. A crash while c2 itself was compiling says
+so instead (`c2 crashed ... while compiling game.c2, near util.h:40: a bug in c2`). A program that
+defines `void __on_crash(const char *func, const char *file, int line)` gets the call instead of the
+report: log it, save what can be saved, then the crash goes on (the process ends as it would have).
+Without `-g`, `file:line` is where the function is defined, and a small function inlined into its
+caller is reported as the caller.
 
 ### The call stack, as text
 

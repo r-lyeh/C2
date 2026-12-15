@@ -127,7 +127,9 @@ C2_delete(c2);
   call-heavy code; see LANGUAGE.md); crash reports show each frame's parameters and variables.  `C2_backtrace()` returns it, innermost
   first (`  update() at game.c2:42`), say from a host function a script called; `C2_crash_handler(1)`
   prints it when the program crashes (a bad pointer, a division by zero, `abort()`...), then lets it crash
-  as before.  `c2 -g` does both.  Coroutines keep their own stacks.  For breakpoints and stepping, `c2 -C`
+  as before.  Without `-g` it still names the function (that of the last compile), or says the crash was
+  c2's own while compiling; a script's `__on_crash(func, file, line)` replaces the report.  `c2` always
+  installs it; `c2 -g` adds the call stack.  Coroutines keep their own stacks.  For breakpoints and stepping, `c2 -C`
   writes `#line` directives: gdb, lldb or Visual Studio then show the `.c2` lines of the generated C.
 - Script functions use the platform C calling convention, structs by value included, so both sides call each other through plain function
 pointers.
@@ -143,7 +145,10 @@ pointers.
   `#pragma comment(lib, "SDL3")` (MSVC's spelling, in .c files too): the same search as `C2_load`, plus
   the script's folder and c2's, or an exact file name (`"libSDL3.so.0"`).  `c2 -C` output links it as
   any C program would.
-- Compiler is currently not thread-safe, so do not share compiler contexts between threads.
+- Threads: each thread compiles its own instances, several at once; a program compiled on one thread may
+  run on another (an instance: one thread at a time).  What the compiler keeps between compiles is the
+  thread's (~35 MB once it has compiled scripts with the runtime): `C2_thread_end()` gives it back when a
+  thread is done with C².
 - Hot reload: compiling again replaces the program.  A failed compile changes nothing.  A successful
   one invalidates every address the old program gave out (functions, globals, string literals, static
   data): `C2_get` again what you keep; memory the script `malloc`ed stays valid.  Don't recompile from
@@ -158,3 +163,11 @@ pointers.
   the host, which compiles).  Without
   the runtime, a changed type starts again.  Details in `c2.h`.
 - `C2_runtime(c2, 0)` compiles `.c2` scripts without the automatic `#import "runtime"`.
+  `C2_runtime(c2, 2)` reads its maps, reflection, hashing, interning, documents and saving/loading only
+  when the script uses them (the `c2` tool's way; a hello world compiles ~2.3x faster).  An error compiles
+  it again with all of them, so scripts compile as before; but what the host asks after the compile
+  (`C2_reflected`, `__c2_globals`, `C2_eval`) is there only if the script uses reflection or eval itself,
+  and the runtime's `[[weak]]` defaults (`malloc`, `free`, `strdup`...) only if the script uses them
+  (`C2_get(c2, "free")` may be NULL).
+- Compiles after the first in a process start from the runtime's snapshot (the preprocessed and
+  pre-scanned runtime, kept by the first: same folders, flags, -D, -I, declarations): ~27% faster each.

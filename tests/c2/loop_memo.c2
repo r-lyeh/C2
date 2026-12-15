@@ -1,0 +1,61 @@
+// a for's (or a while's) condition reads a container (i < a.count()): the bottom copy reuses the top's read only when the
+// body can't have changed it (no call, no store but to its elements, the variable not written, no label
+// to jump in by, no && || ?: before it).  Each case below changes the count, or comes in another way, and
+// must see it (the array a parameter, so it stays in a register: where the reuse applies)
+#import "runtime"
+// shape: sum calls __c2_cread_ at most 1 time
+// shape: fill calls __c2_cread_ at most 1 time
+// shape: jumped calls __c2_cread_ at least 2 times      (a goto comes in: the bottom reads it again)
+// shape: duff calls __c2_cread_ at least 2 times
+// shape: either calls __c2_cread_ at least 2 times
+// shape: sum_while calls __c2_cread_ at most 1 time
+// shape: pops calls __c2_cread_ at least 2 times
+array(int) make(int n) { array(int) a = {}; for (int i = 0; i < n; i++) a.push(0); return a; }
+int sum(array(int) a) { int s = 0; for (int i = 0; i < a.count(); i++) s += a[i]; return s; }
+void fill(array(int) a) { for (int i = 0; i < a.count(); i++) a[i] = 7; }   // its own elements: fine
+int shrinks(array(int) a) { int n = 0; for (int i = 0; i < a.count(); i++) { if (i == 0) a.pop(); n++; } return n; }   // a store
+static array(int) *seen;
+void shrink_it(void) { array_pop(*seen); }
+int by_call(array(int) a) { int n = 0; for (int i = 0; i < a.count(); i++) { if (i == 0) shrink_it(); n++; } return n; }   // a call
+int swapped(array(int) a, array(int) b) { int n = 0; for (int i = 0; i < a.count(); i++) { if (i == 0) a = b; n++; } return n; }   // written
+int jumped(array(int) a, int k) {                       // a goto into the body: the top never ran
+    int n = 0, i = 0;
+    if (k) goto in;
+    for (i = 0; i < a.count(); i++) {
+    in:
+        n++;
+    }
+    return n;
+}
+int duff(array(int) a, int k) {                         // a case of a switch around it: the same
+    int n = 0, i = 0;
+    switch (k) {
+    case 0:
+        for (i = 0; i < a.count(); i++) {
+    case 1:
+            n++;
+        }
+    }
+    return n;
+}
+int either(array(int) a, int quick) { int n = 0; for (int i = 0; quick || i < a.count(); i++) { quick = 0; n++; if (n > 10) break; } return n; }
+int nested(array(int) a) { int n = 0; for (int i = 0; i < a.count(); i++) for (int j = 0; j < 1; j++) { if (i == 0) a.pop(); n++; } return n; }
+int sum_while(array(int) a) { int s = 0, i = 0; while (i < a.count()) s += a[i++]; return s; }
+int pops(array(int) a) { int n = 0; while (0 < a.count()) { a.pop(); n++; } return n; }   // a while: a store
+int main() {
+    array(int) a = make(4), b = make(2), c = make(6);
+    fill(a);
+    printf("sum %d (28)\n", sum(a));
+    printf("shrinks %d (3)\n", shrinks(a));             // (a: 3 from here)
+    seen = &a;
+    printf("by_call %d (2)\n", by_call(a));             // (a: 2)
+    printf("swapped %d (2)\n", swapped(c, b));
+    printf("jumped %d %d (2 2)\n", jumped(a, 0), jumped(a, 1));
+    printf("duff %d %d (2 2)\n", duff(a, 0), duff(a, 1));
+    printf("either %d (2)\n", either(a, 1));
+    printf("nested %d (1)\n", nested(a));               // (a: 1)
+    fill(c);
+    printf("sum_while %d (42)\n", sum_while(c));
+    printf("pops %d (6)\n", pops(c));
+    a.free(), b.free(), c.free();
+}

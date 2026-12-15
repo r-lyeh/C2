@@ -1364,7 +1364,7 @@ static char *each_expected(const char *t) {           /* the block's text, the c
 static C2 *each_c2(C2 *cc) {
     C2 *n = C2_new();
     n->interp = cc->interp, n->debug = cc->debug, n->deterministic = cc->deterministic, n->verbose = cc->verbose;
-    n->opt_level = cc->opt_level, n->lazy = cc->lazy, n->sandbox = cc->sandbox, n->no_runtime = cc->no_runtime;
+    n->opt_level = cc->opt_level, n->lazy = cc->lazy, n->sandbox = cc->sandbox, n->no_runtime = cc->no_runtime, n->rt_lean = cc->rt_lean;
     for (int i = 0; i < cc->ndefs; i++) C2_define(n, cc->defs[i][0], cc->defs[i][1]);
     for (int i = 0; i < cc->nincs; i++) C2_include_dir(n, cc->incs[i]);
     for (int i = 0; i < cc->nlibs; i++) if (!cc->libs[i].unloaded && cc->libs[i].header) C2_load(n, cc->libs[i].header, cc->libs[i].path);
@@ -1570,13 +1570,12 @@ static int c2_main(int argc, char **argv) {
         if (pd && *pd) snprintf(pkg.root, sizeof pkg.root, "%s", pd);
         else exe_dir(pkg.root, sizeof pkg.root, argv[0]);
     }
-    if (argc >= 2 && !strcmp(argv[1], "--self-test")) {   /* (it runs before any first compile anyway: this shows it) */
+    if (argc >= 2 && !strcmp(argv[1], "--self-test")) {   /* (MIR's build is checked when it's built: this runs it anyway) */
         const char *report;
         const char *err = C2_self_test(&report);
         printf("%s\n", report);
         return *err ? 1 : 0;
     }
-    if (*C2_self_test(NULL)) return 1;                 /* a badly built c2 (it said so): nothing, not even -h or the REPL */
     if (argc >= 2 && !strcmp(argv[1], "pkg")) {
         int k = 2;
         if (k < argc && !strcmp(argv[k], "--offline")) pkg.offline = 1, k++;
@@ -1586,8 +1585,10 @@ static int c2_main(int argc, char **argv) {
     int mode = 0;   /* 0: run (API), 'S': print text, 'T': run via text, 'A': print via API, 'E': preprocess */
     const char *input = NULL;
     C2 *cc = C2_new();
+    C2_crash_handler(1);                               /* a crash says where (the function; with -g the line and the stack) */
     C2_set_lazy(cc, 1);                                /* the c2 tool: each function compiled at its first call */
-    int help = 0, want_stats = 0, want_each = 0;
+    C2_runtime(cc, 2);                                 /* and the runtime's modules as the program uses them (not the REPL's) */
+    int help = 0, want_stats = 0, want_each = 0, twice = 0;   /* twice: --twice (tests: the runtime's snapshot) */
     const char *target = NULL;                         /* --target windows|macos|linux|all (c2 -C) */
     int want_rt = 0;                                   /* -b */
     int argi = 1;                                      /* (half the time to start a program; -eager: all first) */
@@ -1614,7 +1615,7 @@ static int c2_main(int argc, char **argv) {
         else if (strcmp(a, "-lazy") == 0) C2_set_lazy(cc, 1);
         else if (strcmp(a, "-eager") == 0) C2_set_lazy(cc, 0);   /* every function compiled before main runs */
         else if (strcmp(a, "-sandbox") == 0) C2_sandbox(cc, 1);
-        else if (strcmp(a, "-g") == 0) { C2_set_debug(cc, 1); C2_crash_handler(1); }
+        else if (strcmp(a, "-g") == 0) C2_set_debug(cc, 1);
         else if (!strcmp(a, "--stats") || !strcmp(a, "-stats")) want_stats |= 1;
         else if (!strcmp(a, "--stats-code")) want_stats |= 2;
         else if (!strcmp(a, "--stats-data")) want_stats |= 4;
@@ -1627,6 +1628,7 @@ static int c2_main(int argc, char **argv) {
         else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) C2_set_verbose(cc, 1);
         else if (strcmp(a, "-det") == 0 || strcmp(a, "-deterministic") == 0) C2_set_deterministic(cc, 1);
         else if (strcmp(a, "-noruntime") == 0) C2_runtime(cc, 0);
+        else if (strcmp(a, "--twice") == 0) twice = 1;
         else if (!strcmp(a, "--no-prelude") || !strcmp(a, "-noprelude")) repl_no_prelude = 1;   /* the REPL without ~/.prelude.c2 */   /* .c2 without the automatic #import "runtime" */
         else if (strcmp(a, "-load") == 0 && argi + 1 < argc) {   /* -load header.h,library */
             char spec[1100];
@@ -1707,7 +1709,7 @@ static int c2_main(int argc, char **argv) {
         c_embed = 1;
     }
 #endif
-    if (!input) return repl(cc);
+    if (!input) { if (!cc->no_runtime) C2_runtime(cc, 1); return repl(cc); }
     if (want_each) return run_each(cc, input, lit_lang);
     if ((want_stats & 1) && (mode == 0 || mode == 'T')) C2_set_stats(cc, 1);   /* (before compiling: what it links counts) */
     int both = mode == 'C';                            /* c2 -C: Windows', macOS' and Linux's translations, each */
@@ -1763,7 +1765,18 @@ static int c2_main(int argc, char **argv) {
             printf("#endif\n");
         }
         fclose(part[0]); fclose(part[1]); fclose(part[2]);
-    } else if (compile_unit(cc, NULL, input, mode) != 0) return 1;
+    } else {
+        if (twice && (mode == 0 || mode == 'T')) {   /* (tests: another instance first, as a host's; then this one, */
+            if (!cc->no_runtime) C2_runtime(cc, 1);    /* from the runtime's snapshot it left) */
+            C2 *w = each_c2(cc);
+            int echo = diag_echo;
+            diag_echo = 0;
+            compile_unit(w, "int main(void) { return 0; }\n", input, mode);   /* (another program: same folder, flags) */
+            diag_echo = echo;
+            C2_delete(w);
+        }
+        if (compile_unit(cc, NULL, input, mode) != 0) return 1;
+    }
     if (want_stats && cc->stats) {                     /* --stats...: printed when the program ends (exit() too) */
         if (want_stats & 1) stats_text = str_dup(cc->stats);
         if (want_stats & 6) {

@@ -1,0 +1,16 @@
+// every allocator slot (63): each one's blocks are its own (slots 8 and up once called the wrong slot)
+static char bufs[63][256];
+static char names[63][8];
+int main() {
+    allocator a[63];
+    for (int i = 0; i < 63; i++) { snprintf(names[i], 8, "a%d", i); a[i] = arena_allocator(bufs[i], 256, names[i]); }
+    int ok = 0;
+    for (int i = 0; i < 63; i++) {
+        void *p = a[i] ? a[i](NULL, 16) : NULL;
+        if (p && !strcmp(a[i].name(), names[i]) && !strcmp(allocator_of(p).name(), names[i])) ok++;
+        else printf("slot %d: %s\n", i, a[i] ? allocator_of(p).name() : "none");
+    }
+    printf("%d of 63 allocators right; one more: %s\n", ok, arena_allocator(bufs[0], 256) ? "made" : "NULL");
+    for (int i = 0; i < 63; i++) allocator_delete(a[i]);
+    printf("after delete: %s\n", arena_allocator(bufs[0], 256, "again") ? "made" : "NULL");
+}

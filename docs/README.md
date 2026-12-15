@@ -58,36 +58,6 @@ c2 hero.c2                # compile, JIT and run main()
 c2 -C -b hero.c2 > hero.c # or translate to C, one file for any C compiler: cc hero.c -lm
 ```
 
-## Embedding C²
-
-Build MIR's `3rd/mir.c` and `3rd/mir-gen.c` with the program below. 
-
-Read the [complete example](../example.c) or the [**EMBEDDING.md**](EMBEDDING.md) guide for full details.
-
-```c skip
-#include <stdio.h>
-#define C2_IMPLEMENTATION                            /* in one file of the program: the compiler too */
-#include "c2.h"
-typedef struct { float x, y, z; } Vec3;
-Vec3 vec3_add(Vec3 a, Vec3 b) { return (Vec3){a.x + b.x, a.y + b.y, a.z + b.z}; }   /* a host function */
-int score;                                           /* a host variable */
-
-int main() {
-  float dt = 1 / 60.f;
-  C2 *c2 = C2_new();
-  C2_declare(c2, "typedef struct { float x, y, z; } Vec3;");          /* types every script sees */
-  C2_add_function(c2, "Vec3 vec3_add(Vec3 a, Vec3 b);", (void *)vec3_add);   /* scripts just call it */
-  C2_add_variable(c2, "int score;", &score);                              /* ...and use score */
-  const char *err = C2_compile_file(c2, "game.c");  /* "" on success, else the errors */
-  if (*err) puts(err);
-  Vec3 (*update)(float) = (Vec3 (*)(float))C2_get(c2, "update");
-  update(dt);
-  C2_compile_file(c2, "game.c");                      /* hot reload; on error the old code stays */
-  C2_load(c2, "sdl.h", "SDL2");                       /* bind a C library: header + SDL2.dll/.so/.dylib */
-  C2_delete(c2);
-}
-```
-
 ## How C² works
 
 Design began with an old need: a stb-style C library that compiles C scripts on the
@@ -128,7 +98,7 @@ Most of C² removes repetition rather than adding concepts:
 - Generic functions: `bool heavier(T *a, S *b)`, a version per set of argument types, plain C underneath.
 - Tuples, `(int, string) parse(const char *s)`, and taking a struct apart: `let (n, msg) = parse("42");`.
 - For-each over everything (`for (x : things)`), with half-open ranges (`for (int i : 0..10..2)`).
-- Each function compiled only when a program uses it: a hello world starts in about 40 ms (Linux).
+- Each function compiled only when a program uses it, and the runtime's parts too: a hello world starts in about 16 ms (Linux).
 - The same results everywhere: the printf family is stb_sprintf's, so output is identical on every platform,
   and `char` is signed on every target.
 - POSIX and Windows spellings of the OS functions work on both systems; `long` is 64-bit on Windows too.
@@ -139,92 +109,43 @@ Most of C² removes repetition rather than adding concepts:
 - Call stacks for scripts (`c2 -g`), and literate programs (`c2 tutorial.md`).
 - A runtime written in C² itself: `string`, f-strings, `array(T)`, `map(K, V)`, `set(K)`, reflection,
   JSON5/XML serialization, coroutines, `try`/`throw`, `eval()`, test suites, units (`10km`, `64KiB`),
-  and allocators: arenas and your own, per container, string or module (`[[allocator(level)]]`).
+  and allocators: arenas and your own, per string, container or module (`[[allocator(myalloc)]]`).
+
+## Embedding C²
+
+Build MIR's `3rd/mir.c` and `3rd/mir-gen.c` with the program below. 
+
+Read the [complete example](../example.c) or the [**EMBEDDING.md**](EMBEDDING.md) guide for full details.
+
+```c skip
+#include <stdio.h>
+#define C2_IMPLEMENTATION                            /* in one file of the program: the compiler too */
+#include "c2.h"
+typedef struct { float x, y, z; } Vec3;
+Vec3 vec3_add(Vec3 a, Vec3 b) { return (Vec3){a.x + b.x, a.y + b.y, a.z + b.z}; }   /* a host function */
+int score;                                           /* a host variable */
+
+int main() {
+  float dt = 1 / 60.f;
+  C2 *c2 = C2_new();
+  C2_declare(c2, "typedef struct { float x, y, z; } Vec3;");          /* types every script sees */
+  C2_add_function(c2, "Vec3 vec3_add(Vec3 a, Vec3 b);", (void *)vec3_add);   /* scripts just call it */
+  C2_add_variable(c2, "int score;", &score);                              /* ...and use score */
+  const char *err = C2_compile_file(c2, "game.c");  /* "" on success, else the errors */
+  if (*err) puts(err);
+  Vec3 (*update)(float) = (Vec3 (*)(float))C2_get(c2, "update");
+  update(dt);
+  C2_compile_file(c2, "game.c");                      /* hot reload; on error the old code stays */
+  C2_load(c2, "sdl.h", "SDL2");                       /* bind a C library: header + SDL2.dll/.so/.dylib */
+  C2_delete(c2);
+}
+```
 
 ## More C²
 
 <details><summary><b>Quick reference</b></summary><br/>
 
 [![C² on one page: QUICKREF.md, every example tested](QUICKREF.png)](QUICKREF.md)
-
-</details>
-
-<details><summary><b>Platforms</b></summary><br/>
-
-| Target (MIR backend) | OS | Status |
-|---|---|---|
-| x86-64 | Windows | tested |
-| x86-64 | Linux | tested |
-| x86-64 | macOS | should work (same SysV ABI as Linux), untested |
-| ARM64 | macOS (Apple Silicon) | tested |
-| ARM64 | Linux | its `va_list` layout and `__aarch64__` are in, untested |
-| ppc64le | Linux | needs its `va_list` layout and predefined macros |
-| s390x | Linux | needs its `va_list` layout, predefined macros and big-endian `__BYTE_ORDER__` |
-| riscv64 | Linux | needs its `va_list` layout and predefined macros |
-
-Not MIR targets: WebAssembly, ARM64 on Windows, 32-bit CPUs (C² assumes 64-bit pointers).
-
-</details>
-
-<details><summary><b>Build</b></summary><br/>
-
-Build C² by typing `make` on a terminal (Windows/Linux/macOS):
-
-```
-make                  # build C² for development: unoptimized + debug symbols
-make release          # build C² for release: optimized without debug symbols
-                      # (to develop, plain make: much faster to build, and the tests barely notice)
-make clang            # build C² with clang / clang-cl: make clang release, or make release clang
-make test [SUITE...]  # all test-suites, or only those: make test c2 c2-abi  (-v: why; -k NAME: matching tests)
-make bench [NAME]     # the benchmarks, or the ones matching NAME: make bench fib
-make fuzz ARGS="--csmith PATH -n 100"   # random programs (Csmith or YARPGen): c2's output against cc's
-                      # (Linux/macOS: make test ARGS="c2 -v", make bench ARGS=fib)
-make example          # build and run the embedding example (example.c)
-make tour             # run every demo in tour/, one feature each
-make tidy
-```
-
-Manually, with any of these options:
-
-```
-cl /O2 /DNDEBUG /MT c2.c 3rd\mir.c 3rd\mir-gen.c                                     # Windows (cl or clang-cl)
-cc -O2 -DNDEBUG -fno-tree-sra c2.c 3rd/mir.c 3rd/mir-gen.c -lm -ldl -lpthread -o c2  # Linux, macOS
-cmake -S docs -B .build-cmake && cmake --build .build-cmake --config Release         # CMake (generic)
-```
-
-`-DNO_MIR=ON` would build `c2` alone, without the JIT (only `-S` and `-E` work)
-
-</details>
-
-<details><summary><b>Usage</b></summary><br/>
-
-```
-c2                        a REPL, as python's or lua's: declarations stay, statements run, an expression shows its value
-                          (bash's keys and history; ~/.config/c2/prelude.c2 imported at the start; --no-prelude: not)
-c2 file.c [args...]       compile, JIT and run main(argc, argv); its result is the exit code
-c2 main.c2 util.c [--] [args...]   a program in several files, each its own translation unit (static names its own)
-c2 tutorial.md            a literate program: the file's ```c / ```c2 blocks, in order (```c2 skip: not that one)
-c2 --each tutorial.md     each block with a ```text block after it run, and checked against it (-x c2: ```c is C²)
-c2 -S file.c              print MIR text instead of running
-c2 -E file.c              print the preprocessed source
-c2 -i file.c [args...]    the same with MIR's interpreter (no machine-code generator)
-c2 -C -b file.c > out.c   translate to C (no JIT at all), the runtime in it: cc out.c -lm
-c2 -C file.c > out.c      the same, without the runtime: compile it with c2_rt.c (c2 -b, or --bootstrap)
-c2 -C --target linux f.c  the same, for one OS only (windows, macos, linux; the default writes all three)
-c2 -C -prefix ui_ ui.c2   the same, with what it defines named ui_... (ui_init, ui_main): scripts link together
-c2 -O0..-O3 file.c        MIR optimization level (default -O2; lower compiles faster)
-c2 -eager file.c          generate every function's code before main (the default: each at its first call)
-c2 -noruntime file.c2     a .c2 program without the runtime (which it otherwise gets without #import)
-c2 -g file.c              keep a script call stack: a crash prints where each function was
-c2 -v file.c              errors in detail: their line, the #include chain, where a missing header was looked for
-c2 --stats file.c         when the program ends, a report of the compile: time, lines (local, library, system), macros, functions, data, symbols;
-                          and of the run: memory (unfreed, peaks), files, console, sockets, main() calls, time, exit code
-c2 --stats-code file.c    each function compiled: file:line, prototype (static or not), MIR instructions; --stats-data: each global, its size
-c2 -sandbox file.c        no deleting, renaming or writing files, starting programs or loading libraries
-c2 -det file.c            deterministic: the same results on every machine (math functions, division by 0, float to int)
-c2 -T / -A file.c         debug: run through the MIR text path / print what the C API built
-options: -Idir, -Dname[=value]
-```
 
 </details>
 
@@ -316,58 +237,6 @@ A number is the standard that brought it (98: C++98, 11: C11 or C++11, 23: C23, 
 
 </details>
 
-<details><summary><b>Tests</b></summary><br/>
-
-`make test [suite ...]` runs them.  Next to a test, `NAME.expect` holds its expected output,
-`NAME.expectrc` its exit code, and `NAME.expecterr` lines that must appear in the compiler's messages,
-in order; a test whose `.expecterr` has an error is meant not to compile.  Our own suites are named
-`c2-*`; the others come from other C compilers' test-suites.
-
-| Suite | Tests | Windows | Linux | Notes |
-|---|---|---|---|---|
-| `c2-tour` | 67 | 100% | 100% | the [tour/ demos](../tour/): each must compile and exit with 0 (the 3 SDL3 ones are skipped) |
-| `c2-book` | 97 | 100% | 100% | the [book's examples](LANGUAGE.md) and the [quick reference's](QUICKREF.md): each must print what it shows; and both documents through `c2 --each` |
-| `tests/c2` | 227 | 100% | 100% | C² features and runtime (`NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal; `pkg_local.py`: `c2 pkg` on a GitHub of files; `c2 --self-test`) |
-| `tests/c2-errors` | 118 | 100% | 100% | C² compile errors and warnings |
-| `tests/c2-abi` | 548 checks (460 on Windows) | 100% | 100% | host ⇄ script calls, typed host symbols, `C2_load`, a script compiled ahead of time |
-| `tests/c2-reload` | 317 checks | 100% | 100% | hot reload and crash containment, in JIT, interpreter and lazy modes |
-| `tests/c2-debug` | 5 | 100% | 100% | `-g` crash reports: the call stack printed must be the expected one |
-| `tests/andrewchambers_c` | 67 | 100% | 100% | |
-| `tests/lacc` | 215 | 100% | 100% | |
-| `tests/c2m` | 106 of 124 | 100% | 100% | 18 skipped, each with a `NAME.skip` saying why: c2m-only builtins (`__builtin_prop_*`, `__builtin_jcall`), setjmp across JIT frames, `%Lf`; a test's other files: `NAME.files` |
-
-`make fuzz` runs [Csmith](https://github.com/csmith-project/csmith) and
-[YARPGen](https://github.com/intel/yarpgen) programs through the JIT, the interpreter and `c2 -C`, each
-compared with the C compiler's output.
-
-</details>
-
-<details><summary><b>Benchmarks</b></summary><br/>
-
-`make bench [name]`; C² is timed compiling and running, gcc only running.  Above 1.00x C² is faster.
-
-| Benchmark (Linux x86-64, Dec/2026) | C² | gcc -O2 | gcc / C² |
-|---|---|---|---|
-| array | 3.53s | **2.10s** | 0.60x |
-| binary-trees | **1.98s** | 2.34s | 1.18x |
-| fib | 1.72s | **0.55s** | 0.32x |
-| funnkuch-reduce | 2.29s | **2.28s** | 1.00x |
-| hash | 4.70s | **4.48s** | 0.95x |
-| hash2 | 4.79s | **3.83s** | 0.80x |
-| heapsort | **6.06s** | 6.58s | 1.09x |
-| lists | 3.72s | **3.02s** | 0.81x |
-| mandelbrot | 2.96s | **2.57s** | 0.87x |
-| matrix | 4.51s | **2.53s** | 0.56x |
-| method-call | 4.05s | **2.99s** | 0.74x |
-| nbody | 4.41s | **2.38s** | 0.54x |
-| particles (struct locals) | 2.99s | **1.79s** | 0.60x |
-| sieve | 3.69s | **1.77s** | 0.48x |
-| spectral-norm | 4.88s | **4.25s** | 0.87x |
-| strcat | 5.53s | **4.85s** | 0.88x |
-| **16 benchmarks, total** | 61.82s | **48.32s** | 0.78x |
-
-</details>
-
 <details><summary><b>Coverage</b></summary><br/>
 
 C² compiles most of C89, C95, C99, C11, and a few C23/C2Y features; listed as follows.
@@ -451,11 +320,144 @@ C² compiles most of C89, C95, C99, C11, and a few C23/C2Y features; listed as f
 - Hooks: when a script defines `void __on_enter(const char *func, const char *file, int line)` and/or
   `__on_leave(...)` (or the host provides them with `C2_add_symbol`), every other function calls them on
   entry and before each return: profilers, script call stacks, tracing.  Without them nothing is emitted.
+- `void __on_crash(const char *func, const char *file, int line)`, when a program defines it, is called on a
+  crash instead of c2's report (which names the function, or the line and the call stack with `-g`).
 - Extra: `<dlfcn.h>` on Windows too (LoadLibrary/GetProcAddress); `strdup` in `<string.h>`.
 - On Windows, by-value structs of 3, 5, 6 or 7 bytes to/from external functions are not supported
   (MIR passes them in a register, MSVC by reference).
 - One translation unit per compile: no object files, no linking of several `.c` files, no debug info, no
   inline assembly.  Native executables only through `c2 -C` and another C compiler.
+
+</details>
+
+<details><summary><b>Build</b></summary><br/>
+
+Build C² by typing `make` on a terminal (Windows/Linux/macOS):
+
+```
+make                  # build C² for development: unoptimized + debug symbols
+make release          # build C² for release: optimized without debug symbols
+                      # (to develop, plain make: much faster to build, and the tests barely notice)
+make clang            # build C² with clang / clang-cl: make clang release, or make release clang
+make test [SUITE...]  # all test-suites, or only those: make test c2 c2-abi  (-v: why; -k NAME: matching tests)
+make bench [NAME]     # the benchmarks, or the ones matching NAME: make bench fib
+make fuzz ARGS="--csmith PATH -n 100"   # random programs (Csmith or YARPGen): c2's output against cc's
+                      # (Linux/macOS: make test ARGS="c2 -v", make bench ARGS=fib)
+make example          # build and run the embedding example (example.c)
+make tour             # run every demo in tour/, one feature each
+make tidy
+```
+
+Manually, with any of these options:
+
+```
+cl /O2 /DNDEBUG /MT c2.c 3rd\mir.c 3rd\mir-gen.c                                     # Windows (cl or clang-cl)
+cc -O2 -DNDEBUG -fno-tree-sra c2.c 3rd/mir.c 3rd/mir-gen.c -lm -ldl -lpthread -o c2  # Linux, macOS
+cmake -S docs -B .build-cmake && cmake --build .build-cmake --config Release         # CMake (generic)
+```
+
+`-DNO_MIR=ON` would build `c2` alone, without the JIT (only `-S` and `-E` work)
+
+</details>
+
+<details><summary><b>Usage</b></summary><br/>
+
+```
+c2                        a REPL, as python's or lua's: declarations stay, statements run, an expression shows its value
+                          (bash's keys and history; ~/.config/c2/prelude.c2 imported at the start; --no-prelude: not)
+c2 file.c [args...]       compile, JIT and run main(argc, argv); its result is the exit code
+c2 main.c2 util.c [--] [args...]   a program in several files, each its own translation unit (static names its own)
+c2 tutorial.md            a literate program: the file's ```c / ```c2 blocks, in order (```c2 skip: not that one)
+c2 --each tutorial.md     each block with a ```text block after it run, and checked against it (-x c2: ```c is C²)
+c2 -S file.c              print MIR text instead of running
+c2 -E file.c              print the preprocessed source
+c2 -i file.c [args...]    the same with MIR's interpreter (no machine-code generator)
+c2 -C -b file.c > out.c   translate to C (no JIT at all), the runtime in it: cc out.c -lm
+c2 -C file.c > out.c      the same, without the runtime: compile it with c2_rt.c (c2 -b, or --bootstrap)
+c2 -C --target linux f.c  the same, for one OS only (windows, macos, linux; the default writes all three)
+c2 -C -prefix ui_ ui.c2   the same, with what it defines named ui_... (ui_init, ui_main): scripts link together
+c2 -O0..-O3 file.c        MIR optimization level (default -O2; lower compiles faster)
+c2 -eager file.c          generate every function's code before main (the default: each at its first call)
+c2 -noruntime file.c2     a .c2 program without the runtime (which it otherwise gets without #import)
+c2 -g file.c              keep a script call stack: a crash prints where each function was
+c2 -v file.c              errors in detail: their line, the #include chain, where a missing header was looked for
+c2 --stats file.c         when the program ends, a report of the compile: time, lines (local, library, system), macros, functions, data, symbols;
+                          and of the run: memory (unfreed, peaks), files, console, sockets, main() calls, time, exit code
+c2 --stats-code file.c    each function compiled: file:line, prototype (static or not), MIR instructions; --stats-data: each global, its size
+c2 -sandbox file.c        no deleting, renaming or writing files, starting programs or loading libraries
+c2 -det file.c            deterministic: the same results on every machine (math functions, division by 0, float to int)
+c2 -T / -A file.c         debug: run through the MIR text path / print what the C API built
+options: -Idir, -Dname[=value]
+```
+
+</details>
+
+<details><summary><b>Platforms</b></summary><br/>
+
+| Target (MIR backend) | OS | Status |
+|---|---|---|
+| x86-64 | Windows | tested |
+| x86-64 | Linux | tested |
+| x86-64 | macOS | should work (same SysV ABI as Linux), untested |
+| ARM64 | macOS (Apple Silicon) | tested |
+| ARM64 | Linux | its `va_list` layout and `__aarch64__` are in, untested |
+| ppc64le | Linux | needs its `va_list` layout and predefined macros |
+| s390x | Linux | needs its `va_list` layout, predefined macros and big-endian `__BYTE_ORDER__` |
+| riscv64 | Linux | needs its `va_list` layout and predefined macros |
+
+Not MIR targets: WebAssembly, ARM64 on Windows, 32-bit CPUs (C² assumes 64-bit pointers).
+
+</details>
+
+<details><summary><b>Tests</b></summary><br/>
+
+`make test [suite ...]` runs them.  Next to a test, `NAME.expect` holds its expected output,
+`NAME.expectrc` its exit code, and `NAME.expecterr` lines that must appear in the compiler's messages,
+in order; a test whose `.expecterr` has an error is meant not to compile.  Our own suites are named
+`c2-*`; the others come from other C compilers' test-suites.
+
+| Suite | Tests | Windows | Linux | Notes |
+|---|---|---|---|---|
+| `c2-tour` | 67 | 100% | 100% | the [tour/ demos](../tour/): each must compile and exit with 0 (the 3 SDL3 ones are skipped) |
+| `c2-book` | 97 | 100% | 100% | the [book's examples](LANGUAGE.md) and the [quick reference's](QUICKREF.md): each must print what it shows; and both documents through `c2 --each` |
+| `tests/c2` | 234 | 100% | 100% | C² features and runtime (`// shape:` lines: the code's size, its checks, its loops; `NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal; `pkg_local.py`: `c2 pkg` on a GitHub of files; `c2 --self-test`) |
+| `tests/c2-errors` | 119 | 100% | 100% | C² compile errors and warnings |
+| `tests/c2-abi` | 548 checks (460 on Windows) | 100% | 100% | host ⇄ script calls, typed host symbols, `C2_load`, a script compiled ahead of time |
+| `tests/c2-reload` | 385 checks | 100% | 100% | hot reload and crash containment, in JIT, interpreter and lazy modes; threads |
+| `tests/c2-debug` | 5 | 100% | 100% | `-g` crash reports: the call stack printed must be the expected one |
+| `tests/andrewchambers_c` | 67 | 100% | 100% | |
+| `tests/lacc` | 215 | 100% | 100% | |
+| `tests/c2m` | 106 of 124 | 100% | 100% | 18 skipped, each with a `NAME.skip` saying why: c2m-only builtins (`__builtin_prop_*`, `__builtin_jcall`), setjmp across JIT frames, `%Lf`; a test's other files: `NAME.files` |
+
+`make fuzz` runs [Csmith](https://github.com/csmith-project/csmith) and
+[YARPGen](https://github.com/intel/yarpgen) programs through the JIT, the interpreter and `c2 -C`, each
+compared with the C compiler's output.
+
+</details>
+
+<details><summary><b>Benchmarks</b></summary><br/>
+
+`make bench [name]`; C² is timed compiling and running, gcc only running.  Above 1.00x C² is faster.
+
+| Benchmark (Linux x86-64, Dec/2026) | C² | gcc -O2 | gcc / C² |
+|---|---|---|---|
+| array | 3.53s | **2.10s** | 0.60x |
+| binary-trees | **1.98s** | 2.34s | 1.18x |
+| fib | 1.72s | **0.55s** | 0.32x |
+| funnkuch-reduce | 2.29s | **2.28s** | 1.00x |
+| hash | 4.70s | **4.48s** | 0.95x |
+| hash2 | 4.79s | **3.83s** | 0.80x |
+| heapsort | **6.06s** | 6.58s | 1.09x |
+| lists | 3.72s | **3.02s** | 0.81x |
+| mandelbrot | 2.96s | **2.57s** | 0.87x |
+| matrix | 4.51s | **2.53s** | 0.56x |
+| method-call | 4.05s | **2.99s** | 0.74x |
+| nbody | 4.41s | **2.38s** | 0.54x |
+| particles (struct locals) | 2.99s | **1.79s** | 0.60x |
+| sieve | 3.69s | **1.77s** | 0.48x |
+| spectral-norm | 4.88s | **4.25s** | 0.87x |
+| strcat | 5.53s | **4.85s** | 0.88x |
+| **16 benchmarks, total** | 61.82s | **48.32s** | 0.78x |
 
 </details>
 
@@ -512,8 +514,8 @@ A `.c2` file is C with C²'s additions, so any editor's C mode colours it.  Tell
   `.vscode/settings.json`, or your own).
 - Vim: `au BufRead,BufNewFile *.c2,*.h2 setf c` in your `.vimrc`, or `// vim: ft=c` as a file's first line.
 - Emacs: `(add-to-list 'auto-mode-alist '("\\.[ch]2\\'" . c-mode))`, or `// -*- mode: c -*-` as its first line.
-- Sublime Text, Notepad++, CLion and the rest: map the `.c2` and `.h2` extensions to C in their settings
-  (Sublime: View > Syntax > Open all with current extension as... > C).
+- Sublime Text: View > Syntax > Open all with current extension as... > C.
+- Notepad++, CLion and the rest: map the `.c2` and `.h2` extensions to C in their settings.
 - A C or C++ language server (clangd, Microsoft's C/C++) will underline what C² adds (`f"..."`,
 `for (x : 0..10)`, methods, `#import`): turn its diagnostics off for `.c2` files, or keep only the colours.
 
@@ -541,7 +543,29 @@ A `.c2` file is C with C²'s additions, so any editor's C mode colours it.  Tell
 
 <details open><summary><b>License</b></summary><br/>
     
--  Everything is put into the public domain, see [LICENSE.μ](../LICENSE.μ).
--  [tests/](`tests/`) subfolders come from different places and keep their own licenses.
+- Everything is put into the public domain, see [LICENSE.μ](../LICENSE.μ).
+- [tests/](`tests/`) subfolders come from different places and keep their own licenses.
 
 </details>
+<!--
+
+> [!NOTE]
+> Background information people should see, even when skimming.
+
+> [!TIP]
+> An optional shortcut or a better way to do something.
+
+> [!IMPORTANT]
+> Something people must know or do to succeed.
+
+> [!WARNING]
+> Something that needs attention right now to avoid problems.
+
+> [!CAUTION]
+> A risky action, like one that deletes data or can't be undone.
+
+> [!WARNING]
+> **It is recommended to use the release tags.**<br/>
+> Unexpected API breaking changes may occur until the language specification is frozen.
+
+-->

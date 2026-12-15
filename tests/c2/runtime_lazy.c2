@@ -1,0 +1,12 @@
+// c2 reads runtime.c2's map, reflect, hash, intern, doc and serial only when the program uses them: named in
+// its files (here: in a header read after the runtime), or needed by the compiler (a struct in an f-string)
+#include "inc/runtime_lazy.h"
+typedef struct { int x, y; } P;
+enum dir { NORTH, EAST };
+[[deprecated("use counted")]] static int old_count(void) { return 0; }
+int main() {
+    P p = {1, 2};
+    enum dir d = EAST;
+    printf("%d %s\n", counted(), f"{p} {d}".data());
+    return old_count();                            // its warning: once, though compiled twice
+}

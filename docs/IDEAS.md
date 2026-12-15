@@ -5,26 +5,68 @@ change or a design question first).
 
 ### 1. Next
 Planned for 1.0.3 *(MR)*: the rebuild.  The language and the API stay as they are (every test passes at each
-step); the machinery underneath changes.  In this order:
-- **One `Compiler` struct** (L): the compiler's state in one place instead of file-level statics; one arena
-  per compile and a separate struct for what lives for the process (the token cache, the self-test).  Gone:
-  the reset list in `compile_unit`, `(malloc)` for caches, "stale array from the last compile" bugs (`-C`'s
-  generics).  Opens compiling on several threads.
-- **A syntax tree** (L): parse to a tree, then lower it.  Tuples, destructuring and generics become nodes
-  instead of text rewrites (`(`→`{`, `ds__N`, bodies kept as text and lexed again); gone: `save_lex`/
-  `restore_lex` for rewrites, `emit_mark`/`emit_rollback`, `tuple_ahead`/`tuple_cast_ahead`, `gen_context`
-  (errors point at the real line).  Expected cost ~10-20% of the front end, small next to MIR's codegen.
+step); the machinery underneath changes.  In this order (done Dec/2026: step 1, the compile's state in structs cleared per
+compile, its memory in reused chunks; step 2, a tuple's list read directly, the full syntax tree postponed;
+step 4: the runtime on demand, its snapshot's first half, deferred bodies skipped in the text; names' cost;
+threads; the self-test at build time; tests of the code's shape; now: our own IR):
 - **Our own small IR between the tree and MIR** (L): destroying locals and running defers on the ways out
   as one pass (today spread through statement emission: the shared and chained unwind pieces); dropping
   repeated stale-container checks (`__c2_cread_`); copy propagation; inlining small functions and loop work
-  MIR doesn't do (bench: fib 0.32x, sieve 0.48x, nbody 0.49x of cc -O2).
+  MIR doesn't do (bench: fib 0.32x, sieve 0.48x, nbody 0.49x of cc -O2).  Dec/2026, measured: MIR
+  already inlines direct calls of up to 50 instructions (a small `add` in a loop: no cost); its
+  `inline` call (up to 200) made a call-heavy loop slower (1.53 to 1.90 s), and gcc ran it in 0.21 s.
+  The machine code of sieve and fib is close to the MIR given (fib's one call goes through a thunk);
+  what's missing is what MIR doesn't do: loop-invariant code motion (matrix: `m1[i]` and the
+  `ext32` of `i` and `j` again each time round the inner loop), keeping a global's address out of a
+  loop (hoisting it to the function's entry: sieve 4% faster, nbody 13% slower, so only a loop's
+  preheader will do), real inlining.  Those want the IR: its loops, not single-pass text.
+  Begun Dec/2026: (1) the IR: a function's code is kept (IrIns: code and operands, labels, text mode's
+  locals) and goes out to MIR at its end (`ir_flush`), the same either way (`-S` unchanged, compile ~1%
+  more instructions); (2) its first pass, `ir_licm`: loops found from c2's rotated shape (a label, the
+  last branch back to it, nothing outside jumping in), what's invariant and worth a register (loads,
+  multiplies, conversions, floating point, and what they need) moved before it once (matrix 0.57x to
+  0.72x, heapsort 0.94x to 1.04x; total 0.79x to 0.82x); (3) copy propagation, `ir_copyprop`
+  (shorter MIR, the same speed: MIR's allocator had joined most copies).  Looked at and not worth it
+  now: a pass for repeated stale checks (`__c2_cread_`: indexing has none, a for's condition and a
+  for-each have one each already; they're left at method calls), common subexpressions in a block
+  (MIR's CSE does them: matrix's two `ext32 k` are one `movslq`).  What's left of the gap is MIR's
+  back end: fib's call through a thunk, sieve's byte loop (gcc unrolls and widens it), nbody's
+  floating point.  Next here, if worth it: (d) a loop's induction variables (`k` widened each time
+  round: a 64-bit copy kept); (e) unrolling small loops by default (c2 has `[[unroll]]`); (f) moving
+  the unwind pieces here (no speed: one pass instead of code spread through statement emission).  A temporary written twice (?:'s result) or a
+  named variable never moves now: the pass has no dataflow yet, only "written once in the function".
 - **The runtime compiled once** (M): runtime/*.c2 are compiled again on every run (runtime_2611's largest
   functions are serial.c2's `call_text`, `ev_primary`, `load`).  Cache it per runtime version, or generate a
-  function only when first called by default.
+  function only when first called by default.  Dec/2026: heap.c2's allocator slots' functions compiled
+  only for programs that make allocators (hello world 250M to 220M instructions); then the runtime on
+  demand (`C2_runtime(c2, 2)`, the c2 tool's: map, reflect, hash, intern, doc, serial read only when used;
+  220M to 96M, 46 ms to 16 ms); then the snapshot's first half: the runtime's preprocessing and pre-scan
+  kept, later compiles in the process start from a copy (a host's later compiles ~27% fewer
+  instructions).  Next: (a) the self-test at build time (below); (b) per thread, once the state is
+  `C2_TLS`: a snapshot each thread, or one shared read-only (it is: compiles copy what they change);
+  (c) the second half, the parse.  Dec/2026, measured: of a host's later compile (~150M), the
+  runtime's declarations are ~15M (after the bodies' skip in the text: ~12M a compile less), the
+  runtime's functions the program reaches (define_wanted) ~37M, MIR_link ~13M.  Keeping the
+  declarations: ~10%, and they make MIR items (prototypes, globals' data) in each compile's own MIR
+  context, to be made again from what's kept, and depend on the program for weak functions, hooks
+  and overloads: (L) for 10%, not now.  The functions: each compile generates the same ~55 again (a
+  hello world's, for a host: the heap, maps, reflect_global), but their code depends on the program
+  (throws, overloads, counters' names): MIR's side, last.
 - **Names interned** (M): each identifier once, lookups by pointer; no linear scans (Dec/2026: `tfn_find`
-  was one, 4.4M `strcmp` in one compile).
-- **Tests of the shape of the code** (S-M): "this function under N MIR instructions", "no stale check in
-  this loop", so a 59,594-instruction `main` fails a test instead of timing out later.
+  was one, 4.4M `strcmp` in one compile).  Dec/2026, measured first: the lexer's keywords and attribute
+  words, and `snprintf("%s")` name copies, were most of it: fixed without interning (-9% a host's
+  compile, -12% hello world).  Left: compares ~3% (find_var, module_decl_name, name_is_item,
+  prescan_addr_taken), formats ~3%: pointer interning (Token, Var, Func names) would save about half
+  of that, touching most of the front end; not now.  The lexer itself is the bigger cost (12%, and
+  each token read again by peeks and look-aheads).
+- **Tests of the shape of the code**: done Dec/2026 (`// shape:` lines, tests/test.py's check_shape).  More
+  forms when needed: a loop's instructions alone, "no stale check inside this loop".
+- **Compiling on several threads**: done Dec/2026 (see the changelog).  The rest: a crash's report
+  finds the functions of the thread's last compile (a program compiled on one thread that crashes on
+  another names no function: a process-wide table of every live program's code, under a lock); the
+  coroutines' stack size is the thread's last compile's (an interpreter-compiled program's coroutines
+  run on another thread with 1 MB, not 8); MIR's interpreter and generator write the same constants
+  into their tables at each context's start (ThreadSanitizer sees it; harmless).
 - **Iteration, the rest**: Unicode's rule GB9c (Indic conjuncts, Unicode 15.1: its `InCB` property isn't
   in the tables yet).
 - **Hot reload, the rest** (M): `[[persist]]` without the runtime's reflection (the compiler could emit
@@ -38,6 +80,10 @@ step); the machinery underneath changes.  In this order:
   (a lookup costs about what reading the token again does).  Dec/2026: each file's tokens kept for the
   process (~10% off every compile after the first).  Most of the rest: parsing the runtime, and the
   prescan's pass; the way past it is the snapshot under Postponed.
+- **The self-test at build time**: done Dec/2026 (MIR's files check their own build; see the changelog).
+  Rejected on the way: c2.h including MIR (one file to build): mir.c and mir-gen.c can't share a
+  translation unit (the same VARR types, target tables, and macros over each other's fields) without
+  a patch kept over MIR's own sources.
 - **Fuzzing, the rest** (S): CI runs Csmith weekly (.github/workflows/ci.yml); YARPGen there too, and
   C-Reduce on what it finds.
 - **Crash containment, the rest**: a cheaper `C2_set_debug` (one store per call, the line from the
@@ -122,6 +168,16 @@ step); the machinery underneath changes.  In this order:
   - The same file runs on the CPU too (the JIT): a shader debugged with `printf`, tested by the suite.
 
 ### 3. Postponed
+- **A syntax tree** (L), on hold Dec/2026 *(MR)*: parse to a tree, then lower it.  Tuples, destructuring and generics become nodes
+  instead of text rewrites (`ds__N`, bodies kept as text and lexed again; Dec/2026: a tuple's `(`→`{` in the
+  source itself, gone: its list is read directly); gone: `save_lex`/
+  `restore_lex` for rewrites, `emit_mark`/`emit_rollback`, `tuple_ahead`/`tuple_cast_ahead`, `gen_context`
+  (errors point at the real line).  Expected cost ~10-20% of the front end, small next to MIR's codegen.
+  Kept instead: destructuring and for-each write the C they stand for and read it (as a macro would);
+  generics keep their bodies as text, read again per version (as templates are).
+- **Native executables with debug info** (L), Dec/2026 *(MR)*: object files (ELF, Mach-O, COFF) with DWARF /
+  CodeView, so a C² program is debugged as itself (today: `c2 -C`, then a C compiler).  github.com/bbodi/tinygen
+  does that (x86-64 and arm64; no JIT, so beside MIR, not instead of it); young yet (Dec/2026: no releases).
 - **Eval, the rest** (S-M): a call's arguments as expressions (`heal(hero, level * 2)`: today a global, a
   part of one or a literal), locals of a paused frame (the debugger's `C2_local`), `?:`, and `+=`.
 - **`c2 pkg`, the rest** (M) *(MR)*: done: `c2 pkg add main.c2` installs what
@@ -159,7 +215,7 @@ step); the machinery underneath changes.  In this order:
   tools take it for C (a Makefile's `%.c` rule, an IDE's build, `cc *.c`) and fail on it.  Today's
   way: tell the editor (VS Code `"files.associations": {"*.c2": "c"}`, vim `// vim: ft=c`) and GitHub
   (`.gitattributes`: `*.c2 linguist-language=C`).
-- **The runtime compiled once per process: a snapshot** (L) *(MR: what we want, not now)*.  A trivial
+- **The runtime compiled once per process: a snapshot** (L) *(MR: begun Dec/2026, see Next: its first half, the preprocessing and pre-scan, done)*.  A trivial
   .c2 program takes ~45 ms (c2 -O2; ~70 ms a debug build), its own code ~2 ms: the rest is the runtime
   (4,500 lines) read, parsed and compiled again by every compile and every C2 instance (a host with 11
   scripts: 11 times at start-up, and again on each hot reload).  The idea: compile the runtime once,

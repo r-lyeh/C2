@@ -1,5 +1,7 @@
 // C² 202611 runtime: string constructors, split/join, try() with 0, 1 and 2 arguments, [[weak]] defaults,
 // array(string).free() freeing its strings, eval() of a C function the program uses, match/find/count/lines
+// shape: main under 3300 instructions       (its unwinding once 59,594: see tests/test.py, check_shape)
+// shape: main calls __c2_cread_ at most 40 times
 [[weak]] void greet(const char *who) { printf("hello, %s\n", who); }
 void greet(const char *who) { printf("before\n"); greet.weak(who); printf("after\n"); }   // replaces it; greet.weak(): the default
 [[weak]] int only_default(int x) { return x * 10; }

@@ -41,7 +41,7 @@ jobs:
 
       - name: test, every mode
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: python tests/test.py --modes api,text,debug,interp,lazy,c,det
+        run: python tests/test.py --modes api,text,debug,interp,lazy,c,det,snap
 
       - name: fuzz (Csmith, Linux)
         if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')

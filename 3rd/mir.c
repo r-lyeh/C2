@@ -2,6 +2,19 @@
    Copyright (C) 2018-2024 Vladimir Makarov <vmakarov.gcc@gmail.com>.
 */
 
+/* c2: what MIR needs, whatever the build line says (it was -DNDEBUG -fsigned-char, and gcc's -fno-tree-sra;
+   c2's run-time self-test caught a build without them) */
+#ifndef NDEBUG
+#define NDEBUG                                         /* its internal checks: one fails on valid code */
+#endif
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("no-tree-sra")                     /* gcc miscompiles it with that (MIR's own build turns it off) */
+#endif
+#include <limits.h>
+#if CHAR_MIN == 0
+#error "MIR needs char signed: build 3rd/mir.c and 3rd/mir-gen.c with -fsigned-char (ARM Linux's char is unsigned)"
+#endif
+
 #include "mir.h"
 #include "mir-code-alloc.h"
 
