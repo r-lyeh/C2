@@ -1,0 +1,27 @@
+// common subexpressions with globals (our own IR): a global's address is computed once in a block, and
+// a store into one global array keeps what was loaded from another (distinct objects, whatever the
+// index), but not what was loaded from the same one, nor through a pointer that may point into it
+// shape: dots has at most 4 mov      (mass[j] loaded once: was 3 loads and 3 address moves)
+#include <stdio.h>
+double mass[4] = {1, 2, 3, 4}, vx[4], vy[4], vz[4];
+int a[8], b[8];
+void dots(int i, int j, double dx, double dy, double dz) {
+    vx[i] -= dx * mass[j];
+    vy[i] -= dy * mass[j];
+    vz[i] -= dz * mass[j];
+}
+int same(int i, int j) { int x = a[i]; a[j] = 7; return x + a[i]; }   // a[j] may be a[i]: read again
+int through(int *p, int i) { int x = b[i]; *p = 9; return x + b[i]; } // p may point into b
+int other(int i) { int x = b[i]; a[i] = 5; return x + b[i]; }           // a never overlaps b
+int main() {
+    dots(1, 2, 1, 2, 3);
+    printf("%g %g %g\n", vx[1], vy[1], vz[1]);
+    a[3] = 1;
+    int s1 = same(3, 3), s2 = same(3, 4);
+    printf("%d %d\n", s1, s2);
+    b[2] = 4;
+    int t1 = through(&b[2], 2), t2 = through(&a[0], 2);
+    printf("%d %d\n", t1, t2);
+    printf("%d\n", other(2));
+    return 0;
+}

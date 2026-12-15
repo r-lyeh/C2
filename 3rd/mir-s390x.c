@@ -1,5 +1,5 @@
 /* This file is a part of MIR project.
-   Copyright (C) 2018-2024 Vladimir Makarov <vmakarov.gcc@gmail.com>.
+   Copyright (C) 2018-2026 Vladimir Makarov <vmakarov.gcc@gmail.com>.
 */
 
 #include "mir-s390x.h"
@@ -251,8 +251,14 @@ void *va_arg_builtin (void *p, uint64_t t) {
   return a;
 }
 
-void va_block_arg_builtin (void *res, void *p, size_t s, uint64_t ncase MIR_UNUSED) {
-  void *a = *(void **) va_arg_builtin (p, MIR_T_I64);
+void va_block_arg_builtin (void *res, void *p, size_t s, uint64_t ncase) {
+  char *a = va_arg_builtin (p, MIR_T_I64);
+  /* ncase 1 marks a small reg-aggregate passed by value in a gp slot, all other blocks are
+     passed by address.  */
+  if (ncase == 1)
+    a += 8 - s;
+  else
+    a = *(char **) a;
   if (res != NULL) memcpy (res, a, s);
 }
 

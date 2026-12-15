@@ -1,6 +1,19 @@
 /* This file is a part of MIR project.
-   Copyright (C) 2018-2024 Vladimir Makarov <vmakarov.gcc@gmail.com>.
+   Copyright (C) 2018-2026 Vladimir Makarov <vmakarov.gcc@gmail.com>.
 */
+
+/* c2: what MIR needs, whatever the build line says (it was -DNDEBUG -fsigned-char, and gcc's -fno-tree-sra;
+   c2's run-time self-test caught a build without them) */
+#ifndef NDEBUG
+#define NDEBUG                                         /* its internal checks: one fails on valid code */
+#endif
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("no-tree-sra")                     /* gcc miscompiles it with that (MIR's own build turns it off) */
+#endif
+#include <limits.h>
+#if CHAR_MIN == 0
+#error "MIR needs char signed: build 3rd/mir.c and 3rd/mir-gen.c with -fsigned-char (ARM Linux's char is unsigned)"
+#endif
 
 /* Optimization pipeline:
                                                           ---------------     ------------
@@ -43,8 +56,9 @@
    Dead code elimination: Removing insns with unused outputs (for -O2 and above).
    Loop invariant motion (LICM): Moving invarinat insns out of loop (for -O2 and above).
    Pressure relief: Moving insns to decrease register pressure (for -O2 and above).
-   SSA combine: Combining addresses and cmp and branch pairs (for -O2 and above).
-   Out of SSA: Making conventional SSA and removing phi nodes and SSA edges (for -O2 and above).
+   SSA combine: Making conventional SSA, then combining addresses and cmp and branch pairs
+                (for -O2 and above).
+   Out of SSA: Removing phi nodes and SSA edges (for -O2 and above).
    Jump optimizations: Different optimizations on jumps and branches (for -O2 and above).
    Machinize: Machine-dependent code (e.g. in mir-gen-x86_64.c)
               transforming MIR for calls ABI, 2-op insns, etc.  Always.
@@ -53,7 +67,7 @@
                              It is used for register coalescing
    Coalesce: Aggressive register coalescing
    Register Allocator (RA): Priority-based linear scan RA (always) with live range splitting
-                            (for -O2 and above).
+                            (for -O2 and above; functions with JMPI use simplified RA).
    Combine: Code selection by merging data-depended insns into one (for -O1 and above).
    Dead code elimination (DCE): Removing insns with unused outputs (for -O1 and above).
    Generate machine insns: Machine-dependent code (e.g. in mir-gen-x86_64.c) creating
@@ -206,7 +220,8 @@ DEF_VARR (MIR_insn_t);
 
 struct gen_ctx {
   MIR_context_t ctx;
-  unsigned optimize_level; /* 0:fast gen; 1:RA+combiner; 2: +GVN/CCP (default); >=3: everything  */
+  unsigned optimize_level; /* 0: fast gen; 1: RA+combiner; >=2: full pipeline (default, levels >2
+                              are the same) */
   MIR_item_t curr_func_item;
 #if !MIR_NO_GEN_DEBUG
   FILE *debug_file;
@@ -2850,13 +2865,18 @@ static void finish_ssa (gen_ctx_t gen_ctx) {
    (skipping moves) are memory address.  Collect insns which bb_insn uses are memory in
    bb_mem_insns. */
 static int collect_addr_uses (gen_ctx_t gen_ctx, bb_insn_t bb_insn,
-                              VARR (bb_insn_t) * bb_mem_insns) {
+                              VARR (bb_insn_t) * bb_mem_insns, size_t var_size) {
   int res = TRUE;
 
   gen_assert (MIR_addr_code_p (bb_insn->insn->code) || move_p (bb_insn->insn));
   for (ssa_edge_t se = bb_insn->insn->ops[0].data; se != NULL; se = se->next_use) {
     if (se->use->insn->ops[se->use_op_num].mode == MIR_OP_VAR_MEM) {
       gen_assert (move_code_p (se->use->insn->code) && se->use_op_num <= 1);
+      /* A store of less than the whole pseudo changes only part of it, but
+         transform_addrs would make it an assignment of the whole pseudo: */
+      if (se->use_op_num == 0
+          && _MIR_type_size (gen_ctx->ctx, se->use->insn->ops[0].u.var_mem.type) < var_size)
+        res = FALSE;
       if (bb_mem_insns != NULL) VARR_PUSH (bb_insn_t, bb_mem_insns, se->use);
       continue;
     }
@@ -2874,14 +2894,25 @@ static int collect_addr_uses (gen_ctx_t gen_ctx, bb_insn_t bb_insn,
 static int addr_eliminable_p (gen_ctx_t gen_ctx, bb_insn_t bb_insn,
                               VARR (bb_insn_t) * bb_mem_insns) {
   int res = TRUE;
+  MIR_insn_t insn = bb_insn->insn;
+  /* The size of what the addr insn addresses: a part of the pseudo for addr8,
+     addr16 and addr32. */
+  size_t var_size
+    = (insn->code == MIR_ADDR8    ? 1
+       : insn->code == MIR_ADDR16 ? 2
+       : insn->code == MIR_ADDR32 ? 4
+                                  : _MIR_type_size (gen_ctx->ctx,
+                                                    MIR_reg_type (gen_ctx->ctx,
+                                                                  insn->ops[1].u.var - MAX_HARD_REG,
+                                                                  curr_func_item->u.func)));
 
   bitmap_clear (temp_bitmap2);
   VARR_TRUNC (bb_insn_t, temp_bb_insns2, 0);
   if (bb_mem_insns != NULL) VARR_TRUNC (bb_insn_t, bb_mem_insns, 0);
-  if (!collect_addr_uses (gen_ctx, bb_insn, bb_mem_insns)) res = FALSE;
+  if (!collect_addr_uses (gen_ctx, bb_insn, bb_mem_insns, var_size)) res = FALSE;
   while (VARR_LENGTH (bb_insn_t, temp_bb_insns2) != 0) {
     bb_insn_t copy_bb_insn = VARR_POP (bb_insn_t, temp_bb_insns2);
-    if (!collect_addr_uses (gen_ctx, copy_bb_insn, bb_mem_insns)) res = FALSE;
+    if (!collect_addr_uses (gen_ctx, copy_bb_insn, bb_mem_insns, var_size)) res = FALSE;
   }
   return res;
 }
@@ -3332,8 +3363,11 @@ static void copy_prop (gen_ctx_t gen_ctx) {
       }
       if (!sign_p && (def_insn->code == MIR_AND || def_insn->code == MIR_ANDS)) {
         if ((se2 = def_insn->ops[1].data) != NULL && (mov_insn = se2->def->insn)->code == MIR_MOV
-            && (mov_insn->ops[1].mode == MIR_OP_INT || mov_insn->ops[1].mode == MIR_OP_UINT))
+            && (mov_insn->ops[1].mode == MIR_OP_INT || mov_insn->ops[1].mode == MIR_OP_UINT)) {
           SWAP (def_insn->ops[1], def_insn->ops[2], temp_op);
+          if ((se2 = def_insn->ops[1].data) != NULL) ((ssa_edge_t) se2)->use_op_num = 1;
+          if ((se2 = def_insn->ops[2].data) != NULL) ((ssa_edge_t) se2)->use_op_num = 2;
+        }
         if ((se2 = def_insn->ops[2].data) == NULL || (mov_insn = se2->def->insn)->code != MIR_MOV
             || (mov_insn->ops[1].mode != MIR_OP_INT && mov_insn->ops[1].mode != MIR_OP_UINT))
           continue;
@@ -3492,7 +3526,10 @@ static int mem_av_trans_func (gen_ctx_t gen_ctx, bb_t bb) {
       alias_p = FALSE;
       insn = VARR_GET (mem_expr_t, mem_exprs, nel)->insn;
       mem_ref = insn->ops[0].mode == MIR_OP_VAR_MEM ? &insn->ops[0] : &insn->ops[1];
-      FOREACH_BITMAP_BIT (bi2, bb->gen, nel2) { /* consider only stores */
+      /* Check every store of the BB, not only the ones still available at its end:
+         a store made unavailable by a later store which may alias it still changed
+         memory, and may-alias is not transitive (alias 0 aliases anything). */
+      FOREACH_BITMAP_BIT (bi2, bb->kill, nel2) { /* consider only stores */
         mem_insn = VARR_GET (mem_expr_t, mem_exprs, nel2)->insn;
         if (mem_insn->ops[0].mode == MIR_OP_VAR_MEM
             && may_mem_alias_p (mem_ref, &mem_insn->ops[0])) {
@@ -3526,9 +3563,10 @@ static void update_mem_availability (gen_ctx_t gen_ctx, bitmap_t mem_av, bb_insn
   bitmap_set_bit_p (mem_av, mem_bb_insn->mem_index);
 }
 
-/* Insns that may change memory not visible in their operands: calls, and the
-   va_* insns, which update the va_list until the target lowers them (after
-   GVN) into calls. */
+/* Insns that may change memory not visible in their operands: calls and the
+   va_* insns, which target machinization (after GVN) expands: VA_ARG and
+   VA_BLOCK_ARG become calls, VA_START is expanded to stores, and VA_END is
+   deleted. */
 static int mem_clobber_insn_p (MIR_insn_t insn) {
   return (MIR_call_code_p (insn->code) || insn->code == MIR_VA_START || insn->code == MIR_VA_ARG
           || insn->code == MIR_VA_BLOCK_ARG || insn->code == MIR_VA_END);
@@ -3542,6 +3580,7 @@ static void calculate_memory_availability (gen_ctx_t gen_ctx) {
   for (bb_t bb = DLIST_HEAD (bb_t, curr_cfg->bbs); bb != NULL; bb = DLIST_NEXT (bb_t, bb)) {
     DEBUG (2, { fprintf (debug_file, "  BB%lu:\n", (unsigned long) bb->index); });
     bitmap_clear (bb->gen);
+    bitmap_clear (bb->kill); /* all stores of the BB, for mem_av_trans_func */
     for (bb_insn_t bb_insn = DLIST_HEAD (bb_insn_t, bb->bb_insns); bb_insn != NULL;
          bb_insn = DLIST_NEXT (bb_insn_t, bb_insn)) {
       MIR_insn_t insn = bb_insn->insn;
@@ -3566,6 +3605,7 @@ static void calculate_memory_availability (gen_ctx_t gen_ctx) {
       e->mem_num = (uint32_t) mem_num;
       e->next = NULL;
       VARR_PUSH (mem_expr_t, mem_exprs, e);
+      if (insn->ops[0].mode == MIR_OP_VAR_MEM) bitmap_set_bit_p (bb->kill, mem_num);
       if (insn->ops[0].mode == MIR_OP_VAR_MEM || insn->ops[1].mode == MIR_OP_VAR_MEM)
         update_mem_availability (gen_ctx, bb->gen, bb_insn);
     }
@@ -4706,8 +4746,8 @@ static void gvn_modify (gen_ctx_t gen_ctx) {
                 new_insn->ops[1].data = NULL; /* remove ssa edge taken from load/store op */
                 gen_add_insn_after (gen_ctx, mem_insn, new_insn);
                 new_bb_insn = new_insn->data;
-                if (temp_code == insn->code)                /* an extended value is a new value: */
-                  copy_gvn_info (new_bb_insn, mem_bb_insn); /* otherwise keep its fresh one */
+                if (temp_code == insn->code)                /* same value: copy store GVN info */
+                  copy_gvn_info (new_bb_insn, mem_bb_insn); /* extended value: fresh info */
                 se = op_ref == &mem_insn->ops[0] ? mem_insn->ops[1].data : mem_insn->ops[0].data;
                 add_ssa_edge (gen_ctx, se->def, se->def_op_num, new_bb_insn, 1);
                 DEBUG (2, {

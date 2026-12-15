@@ -1,5 +1,5 @@
 /* This file is a part of MIR project.
-   Copyright (C) 2020-2024 Vladimir Makarov <vmakarov.gcc@gmail.com>.
+   Copyright (C) 2020-2026 Vladimir Makarov <vmakarov.gcc@gmail.com>.
 */
 
 // ??? More patterns (ult, ugt, ule, uge w/o branches, multi-insn combining).
@@ -374,7 +374,9 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
     }
   }
   ld_n_iregs = n_iregs = n_fregs = 0;
-  blk_ld_value_disp = param_mem_size;
+  /* The args loop passed the LD result address at the start of the ld
+     value area, which follows the (func-wide) param area.  */
+  blk_ld_value_disp = param_save_area_size;
   for (size_t i = 0; i < proto->nres; i++) {
     ret_op = call_insn->ops[i + 2];
     gen_assert (ret_op.mode == MIR_OP_VAR);
@@ -715,7 +717,7 @@ static void target_machinize (gen_ctx_t gen_ctx) {
       } else {
         gen_mov (gen_ctx, anchor, MIR_MOV, _MIR_new_var_op (ctx, R1_HARD_REG),
                  _MIR_new_var_mem_op (ctx, MIR_T_I64, disp, prev_sp_reg, MIR_NON_VAR, 1));
-        gen_mov (gen_ctx, anchor, MIR_MOV, arg_var_op,
+        gen_mov (gen_ctx, anchor, MIR_LDMOV, arg_var_op,
                  _MIR_new_var_mem_op (ctx, MIR_T_LD, 0, R1_HARD_REG, MIR_NON_VAR, 1));
       }
       disp += 8;
@@ -804,18 +806,18 @@ static void target_machinize (gen_ctx_t gen_ctx) {
 
       disp = 0;
       assert (func->vararg_p && (va_op.mode == MIR_OP_VAR));
-      for (i = 0; i < func->nargs; i++)
+      for (i = 0; i < func->nres; i++)
         if (func->res_types[i] == MIR_T_LD) {
-          if (gpr_val > 5) disp += 8;
+          if (gpr_val >= 5) disp += 8;
           gpr_val++;
         }
       for (i = 0; i < func->nargs; i++) {
         var = VARR_GET (MIR_var_t, func->vars, i);
         if (var.type == MIR_T_F || var.type == MIR_T_D) {
-          if (fpr_val > 4) disp += 8;
+          if (fpr_val >= 4) disp += 8;
           fpr_val++;
         } else {
-          if (gpr_val > 5) disp += 8;
+          if (gpr_val >= 5) disp += 8;
           gpr_val++;
         }
       }
@@ -1377,6 +1379,8 @@ static const struct pattern patterns[] = {
   {MIR_NEGS, "r r", "13* r0 R1"},  /* lcr r0,r1 */
   {MIR_FNEG, "r r", "b303 r0 R1"}, /* lcebr r0,r1 */
   {MIR_DNEG, "r r", "b313 r0 R1"}, /* lcdbr r0,r1 */
+  {MIR_FSQRT, "r r", "b314 r0 R1"}, /* C²: sqebr r0,r1 */
+  {MIR_DSQRT, "r r", "b315 r0 R1"}, /* C²: sqdbr r0,r1 */
                                    // ldneg is a builtin
 
   {MIR_LSH, "r r r", "eb:0d r0 R1 s2"}, /* sllg r0,r2,b3 */
@@ -2050,7 +2054,7 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
       case 'Q': {
         int64_t size = S390X_STACK_HEADER_SIZE + param_save_area_size + blk_ld_value_save_area_size;
         gen_assert (d < 0 && dh < 0 && int20_p (size));
-        d = (size) &0xfff;
+        d = (size) & 0xfff;
         dh = ((size) >> 12) & 0xff;
         if (dh == 0) dh = -1;
         break;

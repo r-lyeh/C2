@@ -1,0 +1,8 @@
+﻿// this file starts with a UTF-8 BOM (EF BB BF), as editors on Windows write: not the code's, skipped; the
+// header it includes has one too.  Only at a file's start: one anywhere else is still an error
+#include <stdio.h>
+#include "inc/bom.h"
+int main() {
+    printf("bom %d (42), line %d (6)\n", bom_twice(21), __LINE__);
+    return 0;
+}

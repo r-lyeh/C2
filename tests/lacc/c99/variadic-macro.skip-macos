@@ -1,0 +1,1 @@
+puts() returns a different count with each C library (glibc: the length + 1, macOS: another, MSVC: 0): the exit code (their sum) differs

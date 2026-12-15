@@ -210,8 +210,8 @@ Output:
 The preprocessor learned new tricks too: `#embed` pastes a file's bytes into an initializer,
 `__VA_OPT__(x)` produces `x` only when a variadic macro got arguments, and `#elifdef` / `#elifndef`
 shorten `#elif defined(...)`. A `.c2` (or `.h2`) file has `__C2__` defined, to the language's version
-(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`102`:
-1.0.2), so a header shared with other compilers can tell them apart:
+(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`103`:
+1.0.3), so a header shared with other compilers can tell them apart:
 
 ```c
 // file: embed_me.txt
@@ -344,7 +344,9 @@ installed; a library's `static inline` helpers are compiled only if the program 
 A `.c2` program has the runtime (`#import "runtime"`: strings, arrays, maps and sets, coroutines,
 `try`/`throw`, reflection, saving and loading, documents, the call stack) without importing it:
 `string`, `array`, `map` and `set` are always there. Writing `#import "runtime"` too is harmless.
-`-noruntime` (`C2_runtime(c2, 0)` for a host) leaves it out.
+`-noruntime` (`C2_runtime(c2, 0)` for a host) leaves it out.  The `c2` tool reads the parts a program
+doesn't use (maps, reflection, hashing, interning, documents, saving and loading) only when it uses them:
+names something of theirs, or prints a struct in an f-string; the program compiles the same, sooner.
 
 ### Several `main()`s
 
@@ -1087,7 +1089,8 @@ Output:
 7
 ```
 
-`c.add(5)` is exactly `Counter_add(&c, 5)`.
+`c.add(5)` is exactly `Counter_add(&c, 5)`. The other way round, when `T_f` takes a `T` and `x` is a
+pointer to one, `*x` is passed: `p.len()` is `Vec_len(*p)`.
 
 ### Methods that belong to a type
 
@@ -1141,6 +1144,45 @@ Output:
 ```text
 7 (4, 6) 8 (1, 2) (3, 4) 
 ```
+
+### Inheriting a struct: `super`
+
+A struct whose first member is a struct named `super` inherits it. What the struct doesn't have
+itself, it takes from its `super`: its fields (`s.balance` is `s.super.balance`) and its methods
+(`s.deposit(1)` is `Account_deposit(&s.super, 1)`). A `super` can have its own `super`, so a chain
+works too. `T(...)` and `{...}` fill `super`'s fields first, then the struct's own, or by name:
+
+```c
+struct Account { string owner; float balance; };
+void Account_deposit(Account *a, float n) { a.balance += n; }
+const char *Account_kind(Account *a) { return "account"; }
+
+struct Savings { Account super; float rate; };
+void Savings_accrue(Savings *s) { s.deposit(s.balance * s.rate); }
+const char *Savings_kind(Savings *s) { return "savings"; }
+
+void report(Account *a) { printf("%s: %g\n", a.owner, a.balance); }
+
+int main() {
+    Savings s = Savings("ana", 100, 0.05);   // owner, balance, then rate
+    s.accrue();                              // Savings_accrue(&s)
+    s.deposit(1);                            // Account_deposit(&s.super, 1)
+    printf("%s %s\n", s.kind(), s.super.kind());
+    report(&s);                              // a Savings * is an Account *
+}
+```
+
+Output:
+
+```text
+savings account
+ana: 106
+```
+
+The struct's own come first: its member or its `Savings_kind` hides the one in `super`, and
+`s.super.kind()` still reaches the one it hides. Because `super` is first, a `Savings *` points at its
+`Account` too, so it can be passed where an `Account *` is expected. Only a first member named `super`
+does this; in a .c file it is an ordinary member.
 
 ### Functions picked by the type they make
 
@@ -2770,7 +2812,7 @@ From a program that embeds C²:
 - `C2_set_debug(c2, 1)` makes the next compiles keep the call stack.
 - `C2_backtrace()` returns it as text, innermost first (`  update() at game.c2:42`, one line per frame),
   say from a host function that a script called and that found something wrong.
-- `C2_crash_handler(1)` prints it to stderr when the program crashes (a bad memory access, a division
+- `C2_crash_handler(1)` (the `c2` tool always has it) prints it to stderr when the program crashes (a bad memory access, a division
   by zero, an illegal instruction, a stack overflow on Windows, `abort()`), then lets the crash happen as
   before, so a debugger or the system's crash reporter still sees it. On Windows it uses a vectored
   exception handler, since a crash in JIT-compiled code never reaches the C runtime's `SIGSEGV`; that
@@ -2788,6 +2830,8 @@ shows the original `.c2` lines: breakpoints, stepping, the call stack and the lo
 `.c2` source. With `-b` (`--bootstrap`) the C runtime that the translation needs comes in the same file;
 `c2 -b` alone writes it as a file of its own (`c2_rt.c`), and C² itself provides it when the program
 also embeds C² (with `c2.h`'s `C2_IMPLEMENTATION`, as a game is): link with that instead.
+For a release build, `-O3` (gcc, clang) or `/O2` (MSVC): the translation's branches are `goto`s, and gcc's
+`-O2` leaves some of them slow (the benchmarks at `-O3`: about as fast as gcc on the original C).
 
 On Linux or macOS, with gdb (or lldb):
 
@@ -2832,6 +2876,14 @@ Output:
 -> twice
 42
 ```
+
+A crash says where, with or without `-g`: `script crashed (SIGSEGV, a bad memory access) in sum (defined
+at game.c2:12)`; with `-g` the line and the whole call stack. A crash while c2 itself was compiling says
+so instead (`c2 crashed ... while compiling game.c2, near util.h:40: a bug in c2`). A program that
+defines `void __on_crash(const char *func, const char *file, int line)` gets the call instead of the
+report: log it, save what can be saved, then the crash goes on (the process ends as it would have).
+Without `-g`, `file:line` is where the function is defined, and a small function inlined into its
+caller is reported as the caller.
 
 ### The call stack, as text
 
@@ -2933,7 +2985,7 @@ A C² program can call any C library. There are two ways to reach one from a scr
 
 **By hand,** with `dlopen` and `dlsym` (`<dlfcn.h>`, which C² provides on Windows too, on top of
 `LoadLibrary`). You declare function pointers and fill them yourself. This needs no headers and lets
-you decide when, and whether, to load the library: see `tour/demo_61_dlsym_sdl3.c2`.
+you decide when, and whether, to load the library: see `tour/62_dlsym_sdl3.c2`.
 
 **Through a header,** as LuaJIT's `ffi.cdef` and `ffi.load` do: `#include` the declarations, then
 name the library with `#pragma comment(lib, "name")` (MSVC's spelling). Calls are plain C calls,
@@ -2961,11 +3013,11 @@ A name without a dot gets the platform's prefix and extension; a name with one (
 that exact file. Either is looked for by the system first, then in the current folder. A program that
 embeds C² can do the same for every script with `C2_load(c2, "sdl3.h", "SDL3")`, and the `c2` command
 with `-load sdl3.h,SDL3`. A plain `.c` file can do it too, with `#pragma comment(lib, "SDL3")`:
-`tour/demo_60_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
-`tour/demo_59_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
+`tour/61_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
+`tour/60_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
 
 The header can be the library's own: `#include <SDL3/SDL.h>` reads SDL's headers from where they are
-installed (or from `-I`, chapter 3), and `tour/demo_59_ffi_sdl3.c2` opens the same window with them.
+installed (or from `-I`, chapter 3), and `tour/60_ffi_sdl3.c2` opens the same window with them.
 
 ## 18. Attributes
 

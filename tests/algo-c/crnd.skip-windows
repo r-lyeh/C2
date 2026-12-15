@@ -1,0 +1,1 @@
+long is 32-bit on Windows: the output (from gcc on Linux) differs

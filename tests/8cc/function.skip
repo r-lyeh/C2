@@ -1,0 +1,1 @@
+c2: a `const char *` (here __func__) passed as `char *` is an error; GCC warns

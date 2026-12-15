@@ -1,0 +1,95 @@
+// loop-invariant code motion (our own IR's first pass): what a loop computes the same way each time
+// round is computed once, before it.  A load moves only when the loop stores nothing and calls nothing,
+// the load is on the way each time round takes, and its address isn't a global's; division never
+// moves (it may trap).  Each case below would go wrong, or crash, if one of those were broken
+#include <stdio.h>
+#include <stdlib.h>
+// shape: mmult's inner loop under 37 instructions      (unrolled 4 times; m1[i] and its index's widening: before it; 48 if not)
+// shape: guarded's inner loop has at least 7 instructions   (p[i]: after the test, each time)
+// shape: global_read's inner loop has at least 5 instructions   (flag: read each time)
+// shape: jumped_in's inner loop has at least 5 instructions   (p[1]: a goto comes in past where it would go)
+int mmult(int n, int **m1, int **m2, int **m3) {
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < n; j++) {
+            int v = 0;
+            for (int k = 0; k < n; k++) v += m1[i][k] * m2[k][j];
+            m3[i][j] = v;
+        }
+    return m3[n - 1][n - 1];
+}
+int stored(int **a, int n) {                            // a store in the loop: a[i][0] read again each time
+    int s = 0;
+    for (int k = 0; k < n; k++) { s += a[1][0]; a[1][0] = k * 10; }
+    return s;
+}
+int guarded(int *p, int i, int n) {                     // p may be NULL: its load can't go before the test
+    int s = 0;
+    for (int k = 0; k < n; k++) { if (p) s += p[i]; s += k; }
+    return s;
+}
+int divided(int x, int d, int n) {                      // d may be 0: never divided before the test
+    int s = 0;
+    for (int k = 0; k < n; k++) { if (d) s += x / d; s++; }
+    return s;
+}
+static int *seen;
+static void bump(void) { seen[0]++; }
+int called(int *p, int n) {                             // a call may change what p points to
+    int s = 0;
+    for (int k = 0; k < n; k++) { s += p[0]; bump(); }
+    return s;
+}
+int div_each(int x, int d, int n) {                     // a division each time round (c2 checks d first)
+    int s = 0;
+    for (int k = 0; k < n; k++) s += x / d + k;
+    return s;
+}
+int flag;
+int global_read(int n) {                                // a global: read each time round
+    int s = 0;
+    for (int k = 0; k < n; k++) s += flag;
+    return s;
+}
+int jumped_in(int *p, int n, int k0) {                  // a goto into the loop: left as it is
+    int s = 0, k = 0;
+    if (k0) goto in;
+    for (k = 0; k < n; k++) {
+        s += 100;
+    in:
+        s += p[1];
+    }
+    return s;
+}
+int either(int x, int y, int n) {                       // a value made two ways (?:): not one value, stays
+    int s = 0;
+    for (int k = 0; k < n; k++) s += ((k & 1) ? x * y : x + y) * 3;
+    return s;
+}
+double floats(double *v, int i, int n) {                // floating point on invariants
+    double s = 0;
+    for (int k = 0; k < n; k++) s += v[i] * v[i + 1] + k;
+    return s;
+}
+int main(void) {
+    int n = 3, *rows[3], *cols[3], *out[3];
+    for (int i = 0; i < n; i++) {
+        rows[i] = malloc(n * sizeof(int)), cols[i] = malloc(n * sizeof(int)), out[i] = malloc(n * sizeof(int));
+        for (int j = 0; j < n; j++) rows[i][j] = i + j, cols[i][j] = i * j + 1;
+    }
+    printf("mmult %d (31)\n", mmult(n, rows, cols, out));
+    printf("stored %d (31)\n", stored(rows, 4));        // 1 + 0 + 10 + 20: a[1][0] is 1 first
+    int three[3] = {5, 6, 7};
+    printf("guarded %d %d (24 3)\n", guarded(three, 2, 3), guarded(NULL, 2, 3));
+    printf("divided %d %d (15 3)\n", divided(12, 3, 3), divided(12, 0, 3));
+    int c = 10;
+    seen = &c;
+    printf("called %d (33)\n", called(&c, 3));
+    printf("div_each %d (15)\n", div_each(12, 3, 3));
+    flag = 2;
+    printf("global_read %d (8)\n", global_read(4));
+    printf("jumped_in %d %d (318 218)\n", jumped_in(three, 3, 0), jumped_in(three, 3, 1));
+    double v[3] = {1.5, 2.0, 0};
+    printf("floats %g (12)\n", floats(v, 0, 3));
+    printf("either %d (102)\n", either(2, 5, 4));
+    return 0;
+}

@@ -13,11 +13,13 @@ the unsigned value instead; and infinities and NaNs print as C's printf does (`i
 
 MIR by Vladimir Makarov, MIT license (see LICENSE): https://github.com/vnmakarov/mir
 
-Vendored at commit dc2c763f1c8bc746102ce87933d866335f9e6c06 (Oct/2026): only the files C²
+Vendored at commit 61e3b7e1dfdf2126877f08585eb39cb7a295c931 (Dec/2026): only the files C²
 compiles (mir.c and mir-gen.c, plus the headers and per-target files they #include).  c2mir,
 the tools and the tests are left out.  To update, copy the same files from a newer checkout.
 
-Local changes, marked `C²:` in the code: mir-x86_64.c, the Windows lazy-generation stub (patch
-offsets and stack alignment; sent upstream as a pull request); mir-gen-aarch64.c, `va_start` on
-Apple (it pointed at the first argument passed on the stack, a named one when there were more than
-fit in registers, not at the first variadic one).  Keep them when updating unless upstream has the fix.  All of them, and what was sent upstream: PR.md.
+Local changes, marked `C²:` / `c2:` in the code: mir.c and mir-gen.c start with build guards (NDEBUG,
+gcc's no-tree-sra, a signed char); mir.c's scanner refuses only an overflowing constant, not a subnormal
+one (`9.9999461e-41f`; upstream since Dec/2026 refused it); and square roots, `fsqrt` / `dsqrt` (mir.h,
+mir.c, mir-interp.c, and every target's patterns; c2 emits them on x86-64 and aarch64, where they've run).
+Both as patches for upstream, with tests: mir-patches/ (see PR.md).  Keep them when updating unless upstream has
+the fix.  (The Windows lazy-generation stub and Apple's `va_start`, ours before, are upstream now.)  All of them, and what was sent upstream: PR.md.

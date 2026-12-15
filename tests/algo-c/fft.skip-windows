@@ -1,0 +1,1 @@
+MSVC's sin() and cos() differ in the last bits: a -0.000 where Linux prints 0.000

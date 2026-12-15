@@ -1,0 +1,4 @@
+position("AAAAAABAAAC", "AAA") = 0
+position("AAAAAABAAAC", "AAB") = 4
+position("AAAAAABAAAC", "AAC") = 8
+position("AAAAAABAAAC", "AAD") = -1

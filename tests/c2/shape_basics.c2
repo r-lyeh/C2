@@ -1,0 +1,22 @@
+// the code's shape: how big a few common functions come out, and the checks in their loops (c2 -S; see
+// tests/test.py, check_shape).  A change that makes them bigger fails here.
+#import "runtime"
+// shape: fib under 50 instructions      (its call to itself compiled into it 3 times; 20 without)
+// shape: sum under 50 instructions
+// shape: sum has at most 0 alloca     (a.count(): reads a, keeps it in a register)
+// shape: sum calls __c2_cread_ at most 1 time      (the loop's condition: read at the top only)
+// shape: sum_each under 55 instructions
+// shape: sum_each calls __c2_cread_ at most 1 time      (a for-each checks it once)
+// shape: words under 50 instructions
+// shape: guarded under 30 instructions
+// shape: main under 200 instructions
+int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+int sum(array(int) a) { int s = 0; for (int i = 0; i < a.count(); i++) s += a[i]; return s; }
+int sum_each(array(int) a) { int s = 0; for (int x : a) s += x; return s; }
+int words(const char *t) { int n = 0; for (int i = 0; i < 4; i++) { string s = f"{t}{i}"; n += (int)s.len(); } return n; }
+int guarded(int x) { int r = 0; defer r++; if (x < 0) return -1; if (x == 0) return 0; return x * 2; }
+int main() {
+    array(int) a = {1, 2, 3, 4};
+    printf("%d %d %d %d %d\n", fib(15), sum(a), sum_each(a), words("ab"), guarded(21));
+    a.free();
+}

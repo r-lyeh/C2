@@ -1,6 +1,20 @@
 /* This file is a part of MIR project.
-   Copyright (C) 2018-2024 Vladimir Makarov <vmakarov.gcc@gmail.com>.
+   Copyright (C) 2018-2026 Vladimir Makarov <vmakarov.gcc@gmail.com>.
 */
+
+/* c2: what MIR needs, whatever the build line says (it was -DNDEBUG -fsigned-char, and gcc's -fno-tree-sra;
+   c2's run-time self-test caught a build without them) */
+#ifndef NDEBUG
+#define NDEBUG                                         /* its internal checks: one fails on valid code */
+#endif
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("no-tree-sra")                     /* gcc miscompiles it with that (MIR's own build turns it off) */
+#endif
+#include <limits.h>
+#if CHAR_MIN == 0
+#error "MIR needs char signed: build 3rd/mir.c and 3rd/mir-gen.c with -fsigned-char (ARM Linux's char is unsigned)"
+#endif
+#include <math.h>                                      /* C²: HUGE_VAL* (the scanner's range check, below) */
 
 #include "mir.h"
 #include "mir-code-alloc.h"
@@ -122,9 +136,8 @@ int _MIR_reserved_ref_name_p (MIR_context_t ctx MIR_UNUSED, const char *name) {
 }
 
 /* Reserved names:
-   fp - frame pointer
    hr<number> - a hardware reg
-   lc<number> - a temp item */
+   .lc... - a temp item */
 int _MIR_reserved_name_p (MIR_context_t ctx, const char *name) {
   size_t i, start;
 
@@ -178,6 +191,8 @@ static const struct insn_desc insn_descs[] = {
   {MIR_FNEG, "fneg", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}},
   {MIR_DNEG, "dneg", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_BOUND}},
   {MIR_LDNEG, "ldneg", {MIR_OP_LDOUBLE | OUT_FLAG, MIR_OP_LDOUBLE, MIR_OP_BOUND}},
+  {MIR_FSQRT, "fsqrt", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}},     /* C²: square root */
+  {MIR_DSQRT, "dsqrt", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_BOUND}},
   {MIR_ADDR, "addr", {MIR_OP_INT | OUT_FLAG, MIR_OP_REG, MIR_OP_BOUND}},     /* MIR_OP_REG! */
   {MIR_ADDR8, "addr8", {MIR_OP_INT | OUT_FLAG, MIR_OP_REG, MIR_OP_BOUND}},   /* MIR_OP_REG! */
   {MIR_ADDR16, "addr16", {MIR_OP_INT | OUT_FLAG, MIR_OP_REG, MIR_OP_BOUND}}, /* MIR_OP_REG! */
@@ -878,7 +893,11 @@ static void remove_all_modules (MIR_context_t ctx) {
   remove_module (ctx, &environment_module, FALSE);
 }
 
-void MIR_finish (MIR_context_t ctx) {
+/* Free everything in CTX except the generated machine code, so the code can
+   still be executed after the MIR representation is gone.  See MIR.md for
+   what can be called afterwards.  */
+void MIR_other_finish (MIR_context_t ctx) {
+  if (ctx->string_ctx == NULL) return; /* already called */
   interp_finish (ctx);
   remove_all_modules (ctx);
   HTAB_DESTROY (MIR_item_t, module_item_tab);
@@ -903,7 +922,6 @@ void MIR_finish (MIR_context_t ctx) {
   string_finish (ctx->alloc, &aliases, &alias_tab);
   simplify_finish (ctx);
   VARR_DESTROY (size_t, insn_nops);
-  code_finish (ctx);
   hard_reg_name_finish (ctx);
   if (curr_func != NULL)
     MIR_get_error_func (ctx) (MIR_finish_error, "finish when function %s is not finished",
@@ -913,6 +931,19 @@ void MIR_finish (MIR_context_t ctx) {
                               curr_module->name);
   MIR_free (ctx->alloc, ctx->string_ctx);
   MIR_free (ctx->alloc, ctx->alias_ctx);
+  ctx->string_ctx = NULL;
+  ctx->alias_ctx = NULL;
+}
+
+/* Free the generated machine code of CTX.  */
+void MIR_code_finish (MIR_context_t ctx) {
+  if (ctx->machine_code_ctx != NULL) code_finish (ctx);
+}
+
+void MIR_finish (MIR_context_t ctx) {
+  /* Free the code first so an unfinished func/module error still releases it, as before.  */
+  MIR_code_finish (ctx);
+  MIR_other_finish (ctx);
   MIR_free (ctx->alloc, ctx);
   ctx = NULL;
 }
@@ -1294,7 +1325,7 @@ static MIR_proto_t create_proto (MIR_context_t ctx, const char *name, size_t nre
     MIR_get_error_func (ctx) (MIR_alloc_error, "Not enough memory for creation of proto %s", name);
   proto->name = get_ctx_str (ctx, name);
   proto->res_types = (MIR_type_t *) ((char *) proto + sizeof (struct MIR_proto));
-  /* canonicalized like the func's result and var types (new_func_arr): on a
+  /* canonicalized like the func's result types and register types (new_func_arr): on a
      host whose long double is double a raw MIR_T_LD here would meet the
      canonical D register of a call's result or argument operand */
   for (size_t i = 0; i < nres; i++) proto->res_types[i] = canon_type (res_types[i]);
@@ -5998,15 +6029,17 @@ static void scan_error (MIR_context_t ctx, const char *format, ...) {
   longjmp (error_jmp_buf, TRUE);
 }
 
+enum scan_number_code { NUMBER_OK, ABSENT_EXPONENT, NON_DECIMAL_FLOAT, WRONG_OCTAL_INT };
+
 /* Read number using GET_CHAR and UNGET_CHAR and already read
    character CH.  It should be guaranted that the input has a righ
    prefix (+|-)?[0-9].  Return base, float and double flag through
    BASE, FLOAT_P, DOUBLE_P.  Put number representation (0x or 0X
-   prefix is removed) into TEMP_STRING.  */
-static void scan_number (MIR_context_t ctx, int ch, int get_char (MIR_context_t),
-                         void unget_char (MIR_context_t, int), int *base, int *float_p,
-                         int *double_p, int *ldouble_p) {
-  enum scan_number_code { NUMBER_OK, ABSENT_EXPONENT, NON_DECIMAL_FLOAT, WRONG_OCTAL_INT };
+   prefix is removed) into TEMP_STRING.  Return NUMBER_OK if the
+   number is well-formed, otherwise the detected error code.  */
+static enum scan_number_code scan_number (MIR_context_t ctx, int ch, int get_char (MIR_context_t),
+                                          void unget_char (MIR_context_t, int), int *base,
+                                          int *float_p, int *double_p, int *ldouble_p) {
   enum scan_number_code err_code = NUMBER_OK;
   int dec_p, hex_p, hex_char_p;
 
@@ -6081,6 +6114,7 @@ static void scan_number (MIR_context_t ctx, int ch, int get_char (MIR_context_t)
     err_code = WRONG_OCTAL_INT;
   VARR_PUSH (char, temp_string, '\0');
   unget_char (ctx, ch);
+  return err_code;
 }
 
 static void scan_string (MIR_context_t ctx, token_t *t, int c, int get_char (MIR_context_t),
@@ -6207,13 +6241,20 @@ static void scan_token (MIR_context_t ctx, token_t *token, int (*get_char) (MIR_
         const char *repr;
         char *end;
         int next_ch, base, float_p, double_p, ldouble_p;
+        enum scan_number_code err_code;
 
         if (ch == '+' || ch == '-') {
           next_ch = get_char (ctx);
           if (!isdigit (next_ch)) scan_error (ctx, "no number after a sign %c", ch);
           unget_char (ctx, next_ch);
         }
-        scan_number (ctx, ch, get_char, unget_char, &base, &float_p, &double_p, &ldouble_p);
+        err_code
+          = scan_number (ctx, ch, get_char, unget_char, &base, &float_p, &double_p, &ldouble_p);
+        if (err_code != NUMBER_OK)
+          scan_error (ctx, err_code == ABSENT_EXPONENT
+                             ? "exponent without digits in floating constant"
+                           : err_code == NON_DECIMAL_FLOAT ? "non-decimal floating constant"
+                                                           : "invalid digit in octal constant");
         repr = VARR_ADDR (char, temp_string);
         errno = 0;
         if (float_p) {
@@ -6231,8 +6272,13 @@ static void scan_token (MIR_context_t ctx, token_t *token, int (*get_char) (MIR_
                                                           : strtoull (repr, &end, base));
         }
         mir_assert (*end == '\0');
-        if (errno != 0) {
-        }
+        /* C²: only an overflow is out of range: strtof/strtod also set ERANGE for a subnormal (or one that
+           underflows to 0), and 9.9999461e-41f is a valid float */
+        if (errno != 0
+            && !(float_p && token->u.f != HUGE_VALF && token->u.f != -HUGE_VALF)
+            && !(double_p && token->u.d != HUGE_VAL && token->u.d != -HUGE_VAL)
+            && !(ldouble_p && token->u.ld != HUGE_VALL && token->u.ld != -HUGE_VALL))
+          scan_error (ctx, "numeric constant out of range");
         return;
       } else {
         VARR_PUSH (char, temp_string, '\0');
@@ -6565,12 +6611,14 @@ void MIR_scan_string (MIR_context_t ctx, const char *str) {
           if (t.code == TC_LEFT_PAR) {
             scan_token (ctx, &t, get_string_char, unget_string_char);
             if (t.code == TC_NAME) {
+              if (func == NULL) scan_error (ctx, "register outside func");
               op.u.mem.base = MIR_reg (ctx, t.u.name, func->u.func);
               scan_token (ctx, &t, get_string_char, unget_string_char);
             }
             if (t.code == TC_COMMA) {
               scan_token (ctx, &t, get_string_char, unget_string_char);
               if (t.code != TC_NAME) scan_error (ctx, "wrong index");
+              if (func == NULL) scan_error (ctx, "register outside func");
               op.u.mem.index = MIR_reg (ctx, t.u.name, func->u.func);
               scan_token (ctx, &t, get_string_char, unget_string_char);
               if (t.code == TC_COMMA) {

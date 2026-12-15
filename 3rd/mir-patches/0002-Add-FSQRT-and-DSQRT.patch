@@ -1,0 +1,257 @@
+From 600e70f1358ae97df316867ba87415a885e0c262 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 19:35:17 +0100
+Subject: [PATCH] Add FSQRT and DSQRT
+
+C's sqrt and sqrtf are correctly rounded IEEE 754 operations that every
+MIR target does in one instruction, but MIR had none, so a front end
+called the C library, and every live floating point register was saved
+and restored around the call.  In an n-body simulation compiled by C2
+(a C front end on MIR) that call was a third of the run time: 4.19 s to
+2.73 s with these instructions.
+
+- mir.h, mir.c: FSQRT and DSQRT, one operand in, one out (MIR.md too);
+- mir-interp.c: the C library's sqrtf and sqrt;
+- x86_64: sqrtss / sqrtsd (as for cvtss2sd, a pxor first when the
+  source is another register, to break the dependency on the old value);
+- aarch64: fsqrt Sd,Sn / Dd,Dn;
+- ppc64: fsqrts / fsqrt;
+- riscv64: fsqrt.s / fsqrt.d (dynamic rounding);
+- s390x: sqebr / sqdbr;
+- mir2c: sqrtf (x) / sqrt (x), <math.h> included;
+- c-tests/mir/sqrt.mir: exact results, the same register in and out, a
+  NaN for a negative argument.
+
+Tested on x86_64 Linux (-ei, -eg at -O0 and -O3, -el, -eb, and mir2c's
+output); the aarch64, ppc64, riscv64 and s390x encodings were checked
+against llvm-mc's, not run.
+---
+ MIR.md               |  1 +
+ c-tests/mir/sqrt.mir | 34 ++++++++++++++++++++++++++++++++++
+ mir-gen-aarch64.c    |  2 ++
+ mir-gen-ppc64.c      |  2 ++
+ mir-gen-riscv64.c    |  2 ++
+ mir-gen-s390x.c      |  2 ++
+ mir-gen-x86_64.c     |  6 ++++++
+ mir-interp.c         | 14 ++++++++++++++
+ mir.c                |  2 ++
+ mir.h                |  1 +
+ mir2c/mir2c.c        |  9 ++++++++-
+ 11 files changed, 74 insertions(+), 1 deletion(-)
+ create mode 100644 c-tests/mir/sqrt.mir
+
+diff --git a/MIR.md b/MIR.md
+index 64a63240..190b3ec5 100644
+--- a/MIR.md
++++ b/MIR.md
+@@ -404,6 +404,7 @@
+     | `MIR_I2F`, `MIR_I2D`, `MIR_I2LD`     | 2    | transforming 64-bit integer into a floating point value         |
+     | `MIR_UI2F`, `MIR_UI2D`, `MIR_UI2LD`  | 2    | transforming unsigned 64-bit integer into a floating point value|
+     | `MIR_FNEG`, `MIR_DNEG`, `MIR_LDNEG`  | 2    | changing sign of floating point value                           |
++    | `MIR_FSQRT`, `MIR_DSQRT`             | 2    | **single** and **double** precision square root (IEEE: exact)   |
+     | `MIR_FADD`, `MIR_FSUB`               | 3    | **single** precision addition and subtraction                   |
+     | `MIR_DADD`, `MIR_DSUB`               | 3    | **double** precision addition and subtraction                   |
+     | `MIR_LDADD`, `MIR_LDSUB`             | 3    | **long double** addition and subtraction                        |
+diff --git a/c-tests/mir/sqrt.mir b/c-tests/mir/sqrt.mir
+new file mode 100644
+index 00000000..17f47b2b
+--- /dev/null
++++ b/c-tests/mir/sqrt.mir
+@@ -0,0 +1,34 @@
++M0:	module
++main:	func	i32
++	local	d:a, d:b, d:n, f:fa, f:fb, i64:r, i64:t
++	dmov	a, 16.0
++	dsqrt	b, a
++	dne	t, b, 4.0
++	mov	r, t
++	dsqrt	a, a
++	dne	t, a, 4.0
++	or	r, r, t
++	dmov	a, 2.0
++	dsqrt	b, a
++	dne	t, b, 1.4142135623730951
++	or	r, r, t
++	dmov	a, 1e-300
++	dsqrt	b, a
++	dne	t, b, 1e-150
++	or	r, r, t
++	dmov	a, -1.0
++	dsqrt	n, a
++	deq	t, n, n
++	or	r, r, t
++	fmov	fa, 2.25f
++	fsqrt	fb, fa
++	fne	t, fb, 1.5f
++	or	r, r, t
++	fmov	fa, 2.0f
++	fsqrt	fa, fa
++	fne	t, fa, 1.41421354f
++	or	r, r, t
++	ret	r
++	endfunc
++	export	main
++	endmodule
+diff --git a/mir-gen-aarch64.c b/mir-gen-aarch64.c
+index ec9d447d..5350b704 100644
+--- a/mir-gen-aarch64.c
++++ b/mir-gen-aarch64.c
+@@ -1781,6 +1781,8 @@ static const struct pattern patterns[] = {
+   {MIR_NEGS, "r r", "4b0003e0:ff2003e0 rd0 rm1"}, /* neg Wd,Wm */
+   {MIR_FNEG, "r r", "1e214000:fffffc00 vd0 vn1"}, /* fneg Sd,Sn */
+   {MIR_DNEG, "r r", "1e614000:fffffc00 vd0 vn1"}, /* fneg Dd,Dn */
++  {MIR_FSQRT, "r r", "1e21c000:fffffc00 vd0 vn1"}, /* fsqrt Sd,Sn */
++  {MIR_DSQRT, "r r", "1e61c000:fffffc00 vd0 vn1"}, /* fsqrt Dd,Dn */
+   // ldneg is a builtin
+ 
+   {MIR_LSH, "r r r", "9ac02000:ffe0fc00 rd0 rn1 rm2"},  /* lsl Rd,Rn,Rm */
+diff --git a/mir-gen-ppc64.c b/mir-gen-ppc64.c
+index c395e1a9..5219e7d1 100644
+--- a/mir-gen-ppc64.c
++++ b/mir-gen-ppc64.c
+@@ -1380,6 +1380,8 @@ static const struct pattern patterns[] = {
+   {MIR_NEGS, "r r", NEG},  /* neg Rt,Ra */
+   {MIR_FNEG, "r r", FNEG}, /* fneg rt,rb */
+   {MIR_DNEG, "r r", FNEG}, /* fneg rt,rb */
++  {MIR_FSQRT, "r r", "o59 P22 rt0 rb1"}, /* fsqrts rt,rb */
++  {MIR_DSQRT, "r r", "o63 P22 rt0 rb1"}, /* fsqrt rt,rb */
+ // ldneg is a builtin
+ 
+ #define SHR(s) "o31 O" #s " ra0 rs1 rb2"
+diff --git a/mir-gen-riscv64.c b/mir-gen-riscv64.c
+index 844fc6ee..05d70b9a 100644
+--- a/mir-gen-riscv64.c
++++ b/mir-gen-riscv64.c
+@@ -1675,6 +1675,8 @@ static const struct pattern patterns[] = {
+   {MIR_NEGS, "r r", "O3b F0 f20 rd0 hs0 rS1"}, /* subw rd,z,rs2 */
+   {MIR_FNEG, "r r", "O53 F1 f10 rd0 rs1 rS1"}, /* fsgnjn.s rd,rs1,rs2 */
+   {MIR_DNEG, "r r", "O53 F1 f11 rd0 rs1 rS1"}, /* fsgnjn.d rd,rs1,rs2 */
++  {MIR_FSQRT, "r r", "O53 F7 f2c hS0 rd0 rs1"}, /* fsqrt.s rd,rs1 */
++  {MIR_DSQRT, "r r", "O53 F7 f2d hS0 rd0 rs1"}, /* fsqrt.d rd,rs1 */
+   // ldneg is a builtin
+ 
+   {MIR_LSH, "r r r", "O33 F1 f0 rd0 rs1 rS2"},  /* sll rd,rs1,rs2 */
+diff --git a/mir-gen-s390x.c b/mir-gen-s390x.c
+index 8abfe53d..74518abe 100644
+--- a/mir-gen-s390x.c
++++ b/mir-gen-s390x.c
+@@ -1379,6 +1379,8 @@ static const struct pattern patterns[] = {
+   {MIR_NEGS, "r r", "13* r0 R1"},  /* lcr r0,r1 */
+   {MIR_FNEG, "r r", "b303 r0 R1"}, /* lcebr r0,r1 */
+   {MIR_DNEG, "r r", "b313 r0 R1"}, /* lcdbr r0,r1 */
++  {MIR_FSQRT, "r r", "b314 r0 R1"}, /* sqebr r0,r1 */
++  {MIR_DSQRT, "r r", "b315 r0 R1"}, /* sqdbr r0,r1 */
+                                    // ldneg is a builtin
+ 
+   {MIR_LSH, "r r r", "eb:0d r0 R1 s2"}, /* sllg r0,r2,b3 */
+diff --git a/mir-gen-x86_64.c b/mir-gen-x86_64.c
+index 7641faef..00fe29ab 100644
+--- a/mir-gen-x86_64.c
++++ b/mir-gen-x86_64.c
+@@ -1691,6 +1691,12 @@ static struct pattern patterns[] = {
+   {MIR_DNEG, "r 0", "66 Y 0F 57 r0 c8000000000000000", 0}, /* xorpd r0,0x8000000000000000 */
+   {MIR_LDNEG, "mld mld", "DB /5 m1; D9 E0; DB /7 m0", 0},  /* fld m1; fchs; fstp m0 */
+ 
++  /* pxor first breaks the dependency on r0's old value, as for cvtss2sd: */
++  {MIR_FSQRT, "r 0", "F3 Y 0F 51 r0 R1", 0},                   /* sqrtss r0,r0 */
++  {MIR_FSQRT, "r r", "66 Y 0F EF r0 R0; F3 Y 0F 51 r0 R1", 0}, /* pxor r0,r0; sqrtss r0,r1 */
++  {MIR_DSQRT, "r 0", "F2 Y 0F 51 r0 R1", 0},                   /* sqrtsd r0,r0 */
++  {MIR_DSQRT, "r r", "66 Y 0F EF r0 R0; F2 Y 0F 51 r0 R1", 0}, /* pxor r0,r0; sqrtsd r0,r1 */
++
+   IOP (MIR_ADD, "03", "01", "83 /0", "81 /0") /* x86_64 int additions */
+ 
+   {MIR_ADD, "r r r", "X 8D r0 ap", 0},   /* lea r0,(r1,r2)*/
+diff --git a/mir-interp.c b/mir-interp.c
+index 42736aec..1a1ebd53 100644
+--- a/mir-interp.c
++++ b/mir-interp.c
+@@ -6,6 +6,7 @@
+ 
+ #include "mir-alloc.h"
+ #include "mir.h"
++#include <math.h>
+ #ifdef MIR_NO_INTERP
+ static void interp_init (MIR_context_t ctx) {}
+ static void finish_func_interpretation (MIR_item_t func_item, MIR_alloc_t alloc) {}
+@@ -995,6 +996,7 @@ static void OPTIMIZE eval (MIR_context_t ctx, func_desc_t func_desc, MIR_val_t *
+     REP6 (LAB_EL, MIR_I2F, MIR_I2D, MIR_I2LD, MIR_UI2F, MIR_UI2D, MIR_UI2LD);
+     REP8 (LAB_EL, MIR_F2I, MIR_D2I, MIR_LD2I, MIR_F2D, MIR_F2LD, MIR_D2F, MIR_D2LD, MIR_LD2F);
+     REP6 (LAB_EL, MIR_LD2D, MIR_NEG, MIR_NEGS, MIR_FNEG, MIR_DNEG, MIR_LDNEG);
++    REP2 (LAB_EL, MIR_FSQRT, MIR_DSQRT);
+     REP6 (LAB_EL, MIR_ADDR, MIR_ADDR8, MIR_ADDR16, MIR_ADDR32, MIR_ADD, MIR_ADDS);
+     REP8 (LAB_EL, MIR_FADD, MIR_DADD, MIR_LDADD, MIR_SUB, MIR_SUBS, MIR_FSUB, MIR_DSUB, MIR_LDSUB);
+     REP8 (LAB_EL, MIR_MUL, MIR_MULS, MIR_FMUL, MIR_DMUL, MIR_LDMUL, MIR_DIV, MIR_DIVS, MIR_UDIV);
+@@ -1260,6 +1262,18 @@ static void OPTIMIZE eval (MIR_context_t ctx, func_desc_t func_desc, MIR_val_t *
+   SCASE (MIR_FNEG, 2, FOP2 (-));
+   SCASE (MIR_DNEG, 2, DOP2 (-));
+   SCASE (MIR_LDNEG, 2, LDOP2 (-));
++  SCASE (MIR_FSQRT, 2, {
++    float *r;
++    float p;
++    r = get_2fops (bp, ops, &p);
++    *r = sqrtf (p);
++  });
++  SCASE (MIR_DSQRT, 2, {
++    double *r;
++    double p;
++    r = get_2dops (bp, ops, &p);
++    *r = sqrt (p);
++  });
+ 
+   CASE (MIR_ADDR8, 2) {
+     offset = addr_offset8;
+diff --git a/mir.c b/mir.c
+index db003d2e..d16765a1 100644
+--- a/mir.c
++++ b/mir.c
+@@ -177,6 +177,8 @@ static const struct insn_desc insn_descs[] = {
+   {MIR_FNEG, "fneg", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}},
+   {MIR_DNEG, "dneg", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_BOUND}},
+   {MIR_LDNEG, "ldneg", {MIR_OP_LDOUBLE | OUT_FLAG, MIR_OP_LDOUBLE, MIR_OP_BOUND}},
++  {MIR_FSQRT, "fsqrt", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}},
++  {MIR_DSQRT, "dsqrt", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_BOUND}},
+   {MIR_ADDR, "addr", {MIR_OP_INT | OUT_FLAG, MIR_OP_REG, MIR_OP_BOUND}},     /* MIR_OP_REG! */
+   {MIR_ADDR8, "addr8", {MIR_OP_INT | OUT_FLAG, MIR_OP_REG, MIR_OP_BOUND}},   /* MIR_OP_REG! */
+   {MIR_ADDR16, "addr16", {MIR_OP_INT | OUT_FLAG, MIR_OP_REG, MIR_OP_BOUND}}, /* MIR_OP_REG! */
+diff --git a/mir.h b/mir.h
+index 2f9de7d5..05c393ac 100644
+--- a/mir.h
++++ b/mir.h
+@@ -100,6 +100,7 @@ typedef enum {
+   REP3 (INSN_EL, F2I, D2I, LD2I),    /* Float or (long) double to integer conversion */
+   REP6 (INSN_EL, F2D, F2LD, D2F, D2LD, LD2F, LD2D), /* Float, (long) double conversions */
+   REP5 (INSN_EL, NEG, NEGS, FNEG, DNEG, LDNEG),     /* Changing sign */
++  REP2 (INSN_EL, FSQRT, DSQRT),                     /* Square root */
+   REP4 (INSN_EL, ADDR, ADDR8, ADDR16, ADDR32), /* reg addr in natural mode or given integer mode */
+   /* 3 operand insn: */
+   REP5 (INSN_EL, ADD, ADDS, FADD, DADD, LDADD),              /* Addition */
+diff --git a/mir2c/mir2c.c b/mir2c/mir2c.c
+index 83620cbf..ce2d1d26 100644
+--- a/mir2c/mir2c.c
++++ b/mir2c/mir2c.c
+@@ -213,6 +213,13 @@ static void out_insn (MIR_context_t ctx, FILE *f, MIR_insn_t insn) {
+   case MIR_FNEG:
+   case MIR_DNEG:
+   case MIR_LDNEG: out_op2 (ctx, f, ops, "-"); break;
++  case MIR_FSQRT:
++  case MIR_DSQRT:
++    out_op (ctx, f, ops[0]);
++    fprintf (f, " = %s (", insn->code == MIR_FSQRT ? "sqrtf" : "sqrt");
++    out_op (ctx, f, ops[1]);
++    fprintf (f, ");\n");
++    break;
+   case MIR_ADD: out_op3 (ctx, f, ops, "+"); break;
+   case MIR_SUB: out_op3 (ctx, f, ops, "-"); break;
+   case MIR_MUL: out_op3 (ctx, f, ops, "*"); break;
+@@ -780,7 +787,7 @@ static void out_item (MIR_context_t ctx, FILE *f, MIR_item_t item) {
+ }
+ 
+ void MIR_module2c (MIR_context_t ctx, FILE *f, MIR_module_t m) {
+-  fprintf (f, "#include <stdint.h>\n#include <stdarg.h>\n");
++  fprintf (f, "#include <stdint.h>\n#include <stdarg.h>\n#include <math.h>\n");
+   for (MIR_item_t item = DLIST_HEAD (MIR_item_t, m->items); item != NULL;
+        item = DLIST_NEXT (MIR_item_t, item))
+     out_item (ctx, f, item);
+-- 
+2.43.0
+

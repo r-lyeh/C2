@@ -1,0 +1,1 @@
+a struct holding only a zero-length array has size 0 in GCC (an extension); c2 gives 1

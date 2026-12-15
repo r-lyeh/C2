@@ -7,5 +7,5 @@ showed, plus one new idea, and related ideas sit next to each other.  Read them 
 
 `make tour` runs them one after another, which is roughly equivalent to:
 
-    if exist ..\c2.exe for %i in (demo_*) do type %i && ..\c2 %i && pause        && rem Windows
-    for f in demo_*; do cat $f; ../c2 $f; read; done                             ## Linux, macOS
+    if exist ..\c2.exe for %i in (??_*) do type %i && ..\c2 %i && pause        && rem Windows
+    for f in [0-9][0-9]_*; do cat $f; ../c2 $f; read; done                             ## Linux, macOS

@@ -1,0 +1,21 @@
+// A struct whose first member is a struct named `super` inherits it: what the struct doesn't have
+// itself (fields, methods), its super lends.  Its own come first, and a super can have a super.
+
+struct Shape { const char *name; float x, y; };
+void Shape_move(Shape *s, float dx, float dy) { s.x += dx; s.y += dy; }
+float Shape_area(Shape *s) { return 0; }
+
+struct Rect { Shape super; float w, h; };
+float Rect_area(Rect *r) { return r.w * r.h; }       // its own: hides Shape's
+
+struct Square { Rect super; int tag; };               // Square < Rect < Shape
+
+void show(Shape *s) { printf("%s at %g,%g\n", s.name, s.x, s.y); }
+
+int main() {
+    Square q = Square("q", 0, 0, 2, 2, 7);    // super's fields first: name, x, y, w, h, then tag
+    q.move(3, 4);                             // Shape_move(&q.super.super, 3, 4)
+    printf("%g %g\n", q.x, q.area());         // 3 4: q.super.super.x, Rect_area(&q.super)
+    printf("%g\n", q.super.super.area());     // 0: Shape's, reached through super
+    show(&q);                                 // q at 3,4: a Square * is a Shape * (super comes first)
+}

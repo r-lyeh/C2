@@ -1,0 +1,1 @@
+#imports "../test/import.h": 8cc's own folder layout (its #import itself passes: import.h, twice)

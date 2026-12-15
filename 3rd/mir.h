@@ -1,5 +1,5 @@
 /* This file is a part of MIR project.
-   Copyright (C) 2018-2024 Vladimir Makarov <vmakarov.gcc@gmail.com>.
+   Copyright (C) 2018-2026 Vladimir Makarov <vmakarov.gcc@gmail.com>.
 */
 
 #ifndef MIR_H
@@ -100,6 +100,7 @@ typedef enum {
   REP3 (INSN_EL, F2I, D2I, LD2I),    /* Float or (long) double to integer conversion */
   REP6 (INSN_EL, F2D, F2LD, D2F, D2LD, LD2F, LD2D), /* Float, (long) double conversions */
   REP5 (INSN_EL, NEG, NEGS, FNEG, DNEG, LDNEG),     /* Changing sign */
+  REP2 (INSN_EL, FSQRT, DSQRT),                     /* C²: square root (one instruction on x86-64, aarch64) */
   REP4 (INSN_EL, ADDR, ADDR8, ADDR16, ADDR32), /* reg addr in natural mode or given integer mode */
   /* 3 operand insn: */
   REP5 (INSN_EL, ADD, ADDS, FADD, DADD, LDADD),              /* Addition */
@@ -108,7 +109,7 @@ typedef enum {
   REP7 (INSN_EL, DIV, DIVS, UDIV, UDIVS, FDIV, DDIV, LDDIV), /* Division */
   REP4 (INSN_EL, MOD, MODS, UMOD, UMODS),                    /* Modulo */
   REP6 (INSN_EL, AND, ANDS, OR, ORS, XOR, XORS),             /* Logical */
-  REP6 (INSN_EL, LSH, LSHS, RSH, RSHS, URSH, URSHS),         /* Right signed/unsigned shift */
+  REP6 (INSN_EL, LSH, LSHS, RSH, RSHS, URSH, URSHS),         /* Left and right shifts */
   REP5 (INSN_EL, EQ, EQS, FEQ, DEQ, LDEQ),                   /* Equality */
   REP5 (INSN_EL, NE, NES, FNE, DNE, LDNE),                   /* Inequality */
   REP7 (INSN_EL, LT, LTS, ULT, ULTS, FLT, DLT, LDLT),        /* Less then */
@@ -127,8 +128,8 @@ typedef enum {
   REP7 (INSN_EL, BLE, BLES, UBLE, UBLES, FBLE, DBLE, LDBLE),
   REP7 (INSN_EL, BGT, BGTS, UBGT, UBGTS, FBGT, DBGT, LDBGT),
   REP7 (INSN_EL, BGE, BGES, UBGE, UBGES, FBGE, DBGE, LDBGE),
-  REP2 (INSN_EL, BO, UBO),   /* branch on overflow: prev insn should be overflow add/sub */
-  REP2 (INSN_EL, BNO, UBNO), /* branch on not overflow: prev insn should be overflow add/sub */
+  REP2 (INSN_EL, BO, UBO),   /* branch on overflow: prev insn should be an overflow insn */
+  REP2 (INSN_EL, BNO, UBNO), /* branch on not overflow: prev insn should be an overflow insn */
   INSN_EL (LADDR),           /* put label address (2nd op) into the 1st op */
   INSN_EL (JMPI),            /* indirect jump to the label whose address stored in the 1st op */
   /* 1st operand is a prototype, 2nd one is ref or op containing func
@@ -141,7 +142,7 @@ typedef enum {
   INSN_EL (SWITCH),
   INSN_EL (RET),
   INSN_EL (JRET), /* return by jumping to address of the operand */
-  /* 1 operand insn: */
+  /* 1 operand insns (2 for ALLOCA): */
   INSN_EL (ALLOCA),             /* 2 operands: result address and size  */
   REP2 (INSN_EL, BSTART, BEND), /* block start: result addr; block end: addr from block start */
   /* Special insns: */
@@ -394,7 +395,7 @@ struct MIR_item {
   /* address of loaded data/bss items, function to call the function
      item, imported definition or proto object */
   void *addr;
-  char export_p; /* true for export items (only func items) */
+  char export_p; /* true for an exported definition item */
   /* defined for data-bss after loading. True if it is a start of allocated section */
   char section_head_p;
   union {
@@ -490,6 +491,8 @@ static inline MIR_context_t MIR_init (void) {
   return MIR_init2 (NULL, NULL);
 }
 
+extern void MIR_other_finish (MIR_context_t ctx);
+extern void MIR_code_finish (MIR_context_t ctx);
 extern void MIR_finish (MIR_context_t ctx);
 
 extern MIR_module_t MIR_new_module (MIR_context_t ctx, const char *name);

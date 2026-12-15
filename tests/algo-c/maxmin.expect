@@ -1,0 +1,8 @@
+MAX2(1, 7) = 7
+MIN2(1, 7) = 1
+a[] = { 1, 7, 4 };
+findmax(3, a) = 7
+findmin(3, a) = 1
+findmaxmin(3, a, &max, &min);
+max = 7, min = 1
+maxn(3, 1, 7, 4) = 7

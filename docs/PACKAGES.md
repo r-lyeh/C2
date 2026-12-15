@@ -6,11 +6,11 @@ anyone can do that.
 
 | Topic | Installed into | Meaning |
 |---|---|---|
-| `c2-stable` | `stable/` | works, and its author means to keep it working |
-| `c2-dev` | `dev/` | new, changing, or a try |
+| `c2-package` | `pkg/` | works, and its author means to keep it working |
+| `c2-package-dev` | `pkg/dev/` | new, changing, or a try |
 
-Both folders are next to `c2` (where `runtime/` is), or under `$C2_PKG_DIR` when that's set, so every
-program on the machine can `#import` what's installed.
+`pkg/` is next to `c2` (where `runtime/` is), or under `$C2_PKG_DIR` when that's set, so every program on
+the machine can `#import` what's installed.  `dev` can't be a package's name: `pkg/dev/` is the folder.
 
 ## Using packages
 
@@ -37,8 +37,8 @@ a new machine in one command.
 A program then imports an installed package by its folder:
 
 ```c
-#import "stable/vec2"   // stable/vec2/vec2.c2 (or stable/vec2/index.c2)
-#import "dev/noise"
+#import "pkg/vec2"       // pkg/vec2/vec2.c2 (or pkg/vec2/index.c2)
+#import "pkg/dev/noise"
 ```
 
 ### Importing by URL
@@ -66,7 +66,7 @@ whatever it points to when it's installed.
 names: the one command a fresh clone or a CI job needs.  It follows the program's own modules
 (`#import "util"`: `util.c2` next to it) and each package's main file, so a package's dependencies (its
 own `#import`s by URL) come too.  A ref named twice differently (a program and a package pinning two
-commits of one package): the last one read is installed, as `stable/vec2` holds one.
+commits of one package): the last one read is installed, as `pkg/vec2` holds one.
 
 ### Details
 
@@ -75,11 +75,11 @@ commits of one package): the last one read is installed, as `stable/vec2` holds 
 - GitHub allows 60 requests an hour without signing in.  With `$GITHUB_TOKEN` set (a personal access
   token, no scopes needed), `c2 pkg` sends it and gets more.
 - Each installed package has a `.c2pkg` file: its `owner/repo`, topic, commit and ref.  `c2 pkg` only
-  updates or deletes folders that have one, so a folder you put in `stable/` yourself is left alone.
-- Two packages with the same repository name can't both be installed (`stable/vec2` is one folder);
+  updates or deletes folders that have one, so a folder you put in `pkg/` yourself is left alone.
+- Two packages with the same repository name can't both be installed (`pkg/vec2` is one folder);
   `c2 pkg add` says whose it is.
 - A repository with neither topic can still be installed by name (`c2 pkg add user/repo`, or
-  `c2 pkg add main.c2` for an `#import` by URL).  It goes into `dev/`, with a warning.
+  `c2 pkg add main.c2` for an `#import` by URL).  It goes into `pkg/dev/`, with a warning.
 - Code you install runs on your machine when you compile and run it, as any code you download does.
   Install packages you trust, and pin them (`@commit`).
 
@@ -100,7 +100,7 @@ vec3/
 ```
 
 A package is a module ([`#import`](LANGUAGE.md#import) in the book): what it offers is `[[export]]`ed, the rest is its
-own.  Its main file is `<name>.c2` or `index.c2` at the repository's root, so that `#import "stable/<name>"`
+own.  Its main file is `<name>.c2` or `index.c2` at the repository's root, so that `#import "pkg/<name>"`
 finds it.  It can have more files (`#import "util"` next to it), C files, and libraries
 (`#import "SDL3"`).
 
@@ -116,7 +116,7 @@ what you tested.
 There's no registry to sign up for, and no server to run:
 
 1. Push the folder as a GitHub repository (public).  The repository's name is the package's.
-2. In the repository's *About* settings, add the topic `c2-dev` (or `c2-stable` once
+2. In the repository's *About* settings, add the topic `c2-package-dev` (or `c2-package` once
    it is), and a one-line description: `c2 pkg dir` shows it.
 3. Tag releases (`git tag v1.0 && git push --tags`) for people to pin: `user/repo@v1.0`.
 

@@ -1,0 +1,27 @@
+// a loop's int counter kept 64-bit (our own IR): in an innermost loop, a counter only stepped by a constant,
+// widened to index, and compared is replaced there by a 64-bit one (no widening each time round).  Each
+// case below breaks one of those conditions, or checks the value is still right
+#include <stdio.h>
+// shape: sum's inner loop under 17 instructions      (unrolled 4 times; no ext32 k in it: 20 with one)
+int sum(int *a, int n) { int s = 0; for (int k = 0; k < n; k++) s += a[k]; return s; }
+int down(int *a, int n) { int s = 0; for (int k = n - 1; k >= 0; k--) s = s * 10 + a[k]; return s; }
+int by2(int *a, int n) { int s = 0; for (int k = 1; k < n; k += 2) s += a[k]; return s; }
+int after(int *a, int n) { int k; for (k = 0; k < n && a[k] != 4; k++) {} return k * 100 + a[k]; }   // k read after the loop
+int printed(int *a, int n) { int s = 0; for (int k = 0; k < n; k++) s += a[k] * k; return s; }   // k itself used
+int moving(int *a, int n) { int s = 0; for (int k = 0; k < n; k++) { s += a[k]; if (a[k] == 3) n = 4; } return s; }   // the bound changes
+int skipping(int *a, int n) { int s = 0; for (int k = 0; k < n; k++) { if (a[k] & 1) continue; s += a[k]; } return s; }
+int nested(int *a, int n) { int s = 0; for (int i = 0; i < n; i++) for (int k = i; k < n; k++) s += a[k] - a[i]; return s; }
+long long big(int *a) { long long s = 0; for (int k = 2147483640; k < 2147483646; k++) s += k - 2147483640 + a[0]; return s; }
+int main(void) {
+    int a[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    printf("sum %d (36)\n", sum(a, 8));
+    printf("down %d (54321)\n", down(a, 5));
+    printf("by2 %d (20)\n", by2(a, 8));
+    printf("after %d (304)\n", after(a, 8));
+    printf("printed %d (168)\n", printed(a, 8));
+    printf("moving %d (10)\n", moving(a, 8));
+    printf("skipping %d (20)\n", skipping(a, 8));
+    printf("nested %d (84)\n", nested(a, 8));
+    printf("big %lld (21)\n", big(a));
+    return 0;
+}

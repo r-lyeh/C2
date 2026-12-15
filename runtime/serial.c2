@@ -24,6 +24,7 @@
 #import "array"
 #import "map"
 #import "reflect"
+#import "hash"                                // value_equal: x == y, any value
 #import "doc"
 #include <ctype.h>
 

@@ -9,6 +9,13 @@
 #define C2_IMPLEMENTATION
 #include "../../c2.h"          /* C² itself, as a library */
 #include <signal.h>
+#ifdef _WIN32
+#include <process.h>                    /* (threads: _beginthreadex; not <windows.h>, whose TokenType is c2.h's) */
+__declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void *h, unsigned long ms);
+__declspec(dllimport) int __stdcall CloseHandle(void *h);
+#else
+#include <pthread.h>
+#endif
 
 static int failures, checks;
 static const char *mode_name;
@@ -515,6 +522,115 @@ static void sandbox(void) {
     CHECK(compile(src) && FN(int (*)(void), "ran")() == 0, "system runs again with the sandbox off");
 }
 
+/* several threads, each compiling and running its own instances; one compiling, others running what it
+   made; one with the runtime on demand; C2_thread_end, and compiling after it */
+static const char *thr_progs[] = {
+    "int main() { return 7; }\n",
+    "typedef struct { int x, y; } P;\nint main() { P p = {3, 4}; map(int, int) m = {}; for (int i = 0; i < 100; i++) m[i] = i * i;\n"
+    "  string s = f\"{p}\"; int r = m[9] + (int)s.len(); m.free(); return r; }\n",   /* 81 + 18 */
+    "void f(void *a) { int x = *(int *)a; if (x > 3) throw(x); }\nint main() { int v = 5; return 40 + try(f, &v); }\n",
+    "void gen(void *a) { int *n = a; for (int i = 0; i < 5; i++) { *n += i; co_yield(); } }\n"
+    "int main() { int n = 0; void *c = co_create(gen, &n); while (co_resume(c)) {} co_free(c); return n; }\n",
+};
+static const int thr_want[] = {7, 99, 45, 10};
+static int thr_got[6][12];                       /* [thread][round]: main()'s result, -1000: didn't compile */
+static C2 *thr_made[4];
+static int thr_ran[4];
+/* compiled on a thread that then ends, run on this one: its call stack, its throws and the hook are this
+   thread's (they were the compiling thread's, freed once it ended) */
+static C2 *thr_dbg;
+static const char *thr_bt;
+static int thr_events;
+static void thr_probe(void) { thr_bt = C2_backtrace(); }
+static void thr_hook(int ev, void *ud) { (void)ud; if (ev == C2_HOOK_CALL) thr_events++; }
+static const char *thr_dbg_src =
+    "void probe(void);\nint f(void) {\n  probe();\n  return 1;\n}\n"
+    "void g(void *a) { int *x = a; throw(3); *x = 99; }\n"
+    "int thrown(void) { int v = 0; int code = try(g, &v); return code * 100 + v; }\n";
+static int thr_job(long id) {
+    if (id == 20) {                              /* the debug program, compiled here; then this thread ends */
+        thr_dbg = C2_new();
+        C2_set_debug(thr_dbg, 1);
+        C2_add_symbol(thr_dbg, "probe", (void *)thr_probe);
+        if (*C2_compile(thr_dbg, "dbg.c2", thr_dbg_src)) { C2_delete(thr_dbg); thr_dbg = NULL; }
+        C2_thread_end();
+        return 0;
+    }
+    if (id < 4) {                                /* its own instances, the whole runtime (a snapshot of its own) */
+        for (int round = 0; round < 12; round++) {
+            C2 *c = C2_new();
+            char name[32];
+            snprintf(name, sizeof name, "t%ld.c2", id);
+            thr_got[id][round] = *C2_compile(c, name, thr_progs[(id + round) % 4]) ? -1000 : C2_run_main(c, 0, NULL);
+            C2_delete(c);
+        }
+    } else if (id == 4) {                        /* the runtime on demand */
+        for (int round = 0; round < 12; round++) {
+            C2 *c = C2_new();
+            C2_runtime(c, 2);
+            thr_got[4][round] = *C2_compile(c, "lean.c2", thr_progs[round % 4]) ? -1000 : C2_run_main(c, 0, NULL);
+            C2_delete(c);
+        }
+    } else thr_ran[id - 10] = C2_run_main(thr_made[id - 10], 0, NULL);   /* another thread's */
+    if (id <= 4) C2_thread_end();
+    return 0;
+}
+#ifdef _WIN32
+static unsigned __stdcall thr_entry(void *a) { return (unsigned)thr_job((long)(intptr_t)a); }
+typedef void *thr_t;
+static thr_t thr_start(long id) { return (void *)_beginthreadex(NULL, 8 << 20, thr_entry, (void *)(intptr_t)id, 0, NULL); }
+static void thr_join(thr_t t) { WaitForSingleObject(t, 0xFFFFFFFFu); CloseHandle(t); }
+#else
+static void *thr_entry(void *a) { thr_job((long)(intptr_t)a); return NULL; }
+typedef pthread_t thr_t;
+static thr_t thr_start(long id) {
+    pthread_t t;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 8 << 20);     /* (a compile wants a few MB of stack) */
+    pthread_create(&t, &at, thr_entry, (void *)(intptr_t)id);
+    pthread_attr_destroy(&at);
+    return t;
+}
+static void thr_join(thr_t t) { pthread_join(t, NULL); }
+#endif
+static void threads(void) {
+    thr_t t[5];
+    for (long i = 0; i < 5; i++) t[i] = thr_start(i);
+    for (int i = 0; i < 5; i++) thr_join(t[i]);
+    for (int i = 0; i < 5; i++)
+        for (int r = 0; r < 12; r++) {
+            int k = i < 4 ? (i + r) % 4 : r % 4;
+            CHECK(thr_got[i][r] == thr_want[k], "thread %d, round %d: program %d gave %d, not %d", i, r, k, thr_got[i][r], thr_want[k]);
+        }
+    for (int k = 0; k < 4; k++) {                /* compiled here, run on other threads */
+        thr_made[k] = C2_new();
+        CHECK(!*C2_compile(thr_made[k], "made.c2", thr_progs[k]), "program %d compiles here", k);
+    }
+    for (long k = 0; k < 4; k++) t[k] = thr_start(10 + k);
+    for (int k = 0; k < 4; k++) thr_join(t[k]);
+    for (int k = 0; k < 4; k++) {
+        CHECK(thr_ran[k] == thr_want[k], "program %d, compiled here, gave %d on another thread", k, thr_ran[k]);
+        C2_delete(thr_made[k]);
+    }
+    t[0] = thr_start(20);                        /* compiled on a thread that has ended, run here */
+    thr_join(t[0]);
+    CHECK(thr_dbg != NULL, "the debug program compiles on another thread");
+    if (!thr_dbg) return;
+    int (*f)(void) = (int (*)(void))C2_get(thr_dbg, "f");
+    int (*thrown)(void) = (int (*)(void))C2_get(thr_dbg, "thrown");
+    thr_bt = NULL;
+    f();
+    CHECK(thr_bt && strstr(thr_bt, "f() at dbg.c2:3"), "compiled on another thread: the call stack has f (%s)", thr_bt ? thr_bt : "none");
+    CHECK(thrown() == 300, "compiled on another thread: a throw leaves at once (%d, not 300)", thrown());
+    C2_set_hook(thr_hook, C2_HOOK_CALL, NULL);
+    thr_events = 0;
+    f();
+    C2_set_hook(NULL, 0, NULL);
+    CHECK(thr_events >= 1, "compiled on another thread: the hook hears its calls (%d)", thr_events);
+    C2_delete(thr_dbg);
+}
+
 int main(void) {
     signal(SIGSEGV, on_crash);                   /* (Windows: access violations too) */
     signal(SIGILL, on_crash);
@@ -543,6 +659,8 @@ int main(void) {
         printf("reload: at [%s] host_allocator\n", mode_name); host_allocator();
         C2_delete(c2);
     }
+    mode_name = "threads";
+    printf("reload: at [threads]\n"); threads();
     printf("reload: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

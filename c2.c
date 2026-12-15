@@ -36,10 +36,10 @@ static void exe_dir(char *out, size_t n, const char *argv0) {
 }
 
 /* ============================================================ c2 pkg: the package manager
-   A package is a GitHub repository tagged with a topic: c2-stable ones install into stable/, the
-   c2-dev ones into dev/ (both next to c2, or under $C2_PKG_DIR), each as stable/<repo>/ with a
+   A package is a GitHub repository tagged with a topic: c2-package ones install into pkg/, the
+   c2-package-dev ones into pkg/dev/ (both next to c2, or under $C2_PKG_DIR), each as pkg/<repo>/ with a
    .c2pkg file (owner/repo, topic, commit, ref): what c2 installed, and so may update or delete.  GitHub
-   is the registry: its search lists them, a tarball of a commit is one.  #import "stable/repo" then finds
+   is the registry: its search lists them, a tarball of a commit is one.  #import "pkg/repo" then finds
    repo/repo.c2 (or repo/index.c2); #import "https://github.com/user/repo[@ref]" installs it first. */
 
 typedef struct { char *p; size_t len, cap; } PBuf;     /* (the C heap's: c2.h's Buf is the compiler's) */
@@ -213,8 +213,8 @@ static int json_has_text(const char *arr, const char *s) {   /* a ["a", "b"] arr
 typedef struct { char root[2048]; int offline; } Pkg;
 static FILE *pkg_out;                                  /* its [x] lines: stdout (c2 pkg), none (an #import) */
 #define PKG_SAY(...) (pkg_out ? fprintf(pkg_out, __VA_ARGS__) : 0)
-static const char *pkg_topics[2] = {"c2-stable", "c2-dev"};
-static const char *pkg_dirs[2] = {"stable", "dev"};
+static const char *pkg_topics[2] = {"c2-package", "c2-package-dev"};
+static const char *pkg_dirs[2] = {"pkg", "pkg/dev"};
 static const char *pkg_api(void) { const char *a = getenv("C2_PKG_API"); return a && *a ? a : "https://api.github.com"; }
 static const char *pkg_tar(void) { const char *a = getenv("C2_PKG_TAR"); return a && *a ? a : "https://codeload.github.com"; }
 static int pkg_name_ok(const char *s) {                /* owner, repo, ref: no paths, no quotes */
@@ -281,11 +281,17 @@ static int pkg_repo_info(const char *owner, const char *repo, char *branch, char
     return t;
 }
 
-/* install owner/repo at ref ("" its default branch): the tarball of that commit into stable/ or dev/ */
+/* a repository's name that can't be a package's: "dev" (pkg/dev/ holds the experimental ones), in any case
+   (Windows' and macOS's folders ignore it) */
+static int pkg_repo_reserved(const char *repo) {
+    return (repo[0] | 32) == 'd' && (repo[1] | 32) == 'e' && (repo[2] | 32) == 'v' && !repo[3];
+}
+/* install owner/repo at ref ("" its default branch): the tarball of that commit into pkg/ or pkg/dev/ */
 static void pkg_real(const char *in, char *out, size_t n);
 static int pkg_add(Pkg *pk, const char *owner, const char *repo, const char *ref, const char *commit_want, int quiet, char *folder_out) {
     char err[512] = "", branch[128] = "", who[300], commit[128], iref[256], folder[2100];
     if (!pkg_name_ok(owner) || !pkg_name_ok(repo) || (*ref && !pkg_name_ok(ref))) { fprintf(stderr, "c2 pkg: '%s/%s%s%s' isn't a user/repo[@ref]\n", owner, repo, *ref ? "@" : "", ref); return 1; }
+    if (pkg_repo_reserved(repo)) { fprintf(stderr, "c2 pkg: %s/%s: 'dev' can't be a package's name (pkg/dev/ is the experimental ones' folder)\n", owner, repo); return 1; }
     int have = pkg_installed(pk, repo, who, commit, iref, folder);
     char me[300];
     snprintf(me, sizeof me, "%s/%s", owner, repo);
@@ -301,8 +307,8 @@ static int pkg_add(Pkg *pk, const char *owner, const char *repo, const char *ref
                                                           without $GITHUB_TOKEN; CI machines share theirs): the
                                                           tarball alone, from codeload, which has no such limit */
     if (no_api) fprintf(stderr, "c2 pkg: warning: GitHub's API didn't answer about %s (its limit: 60 requests an hour, "
-                                "more with $GITHUB_TOKEN): downloading it without its topic, into dev/\n", me);
-    else if (topic < 0) fprintf(stderr, "c2 pkg: warning: %s has neither topic (%s, %s): into dev/, as experimental\n", me, pkg_topics[0], pkg_topics[1]);
+                                "more with $GITHUB_TOKEN): downloading it without its topic, into pkg/dev/\n", me);
+    else if (topic < 0) fprintf(stderr, "c2 pkg: warning: %s has neither topic (%s, %s): into pkg/dev/, as experimental\n", me, pkg_topics[0], pkg_topics[1]);
     int d = topic == 0 ? 0 : 1;
     char sha[128] = "";
     if (commit_want && *commit_want) snprintf(sha, sizeof sha, "%s", commit_want);
@@ -328,6 +334,8 @@ static int pkg_add(Pkg *pk, const char *owner, const char *repo, const char *ref
     pkg_mkdir(pk->root);
     char root[2048];                                   /* (its real path: tar won't unpack through a link, as */
     pkg_real(pk->root, root, sizeof root);             /* C:\prj\c2 -> C:\prj\compiler.c is) */
+    snprintf(dir, sizeof dir, "%s/%s", root, pkg_dirs[0]);
+    pkg_mkdir(dir);                                    /* (pkg/, then pkg/dev/ in it) */
     snprintf(dir, sizeof dir, "%s/%s", root, pkg_dirs[d]);
     pkg_mkdir(dir);
     snprintf(dir, sizeof dir, "%s/%s/%s", root, pkg_dirs[d], repo);
@@ -414,12 +422,13 @@ static int pkg_new(const char *name) {
         fprintf(stderr, "c2 pkg new: '%s': a package's name is a C name (letters, digits, _)\n", name);
         return 1;
     }
+    if (pkg_repo_reserved(name)) { fprintf(stderr, "c2 pkg new: 'dev' can't be a package's name (pkg/dev/ is the experimental ones' folder)\n"); return 1; }
     struct stat st;
     if (stat(name, &st) == 0) { fprintf(stderr, "c2 pkg new: %s already exists\n", name); return 1; }
     if (pkg_mkdir(name) != 0) { fprintf(stderr, "c2 pkg new: can't make %s/\n", name); return 1; }
     static const struct { const char *file, *text; } files[] = {   /* (each %s: the name) */
         {"%s/%s.c2",
-         "// %s: what it is, in a line.  #import \"stable/%s\" (after c2 pkg add you/%s),\n"
+         "// %s: what it is, in a line.  #import \"pkg/%s\" (after c2 pkg add you/%s),\n"
          "// or #import \"https://github.com/you/%s\"\n"
          "\n"
          "// what the module offers is [[export]]ed: the rest is its own\n"
@@ -443,12 +452,12 @@ static int pkg_new(const char *name) {
         {"%s/README.md",
          "# %s\n"
          "\n"
-         "A C² module.  Install it with `c2 pkg add you/%s`, then `#import \"stable/%s\"`; or import it by its URL:\n"
+         "A C² module.  Install it with `c2 pkg add you/%s`, then `#import \"pkg/%s\"`; or import it by its URL:\n"
          "\n"
          "```c\n#import \"https://github.com/you/%s\"\n```\n"
          "\n"
-         "Publish: push this folder as a GitHub repository named `%s`, and add the topic `c2-dev`\n"
-         "(or `c2-stable` once it is) in the repository's About settings.  `c2 pkg dir` lists it then.\n"},
+         "Publish: push this folder as a GitHub repository named `%s`, and add the topic `c2-package-dev`\n"
+         "(or `c2-package` once it is) in the repository's About settings.  `c2 pkg dir` lists it then.\n"},
     };
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         char path[600];
@@ -504,7 +513,7 @@ static int pkg_main(Pkg *pk, int argc, char **argv) {
             const char *repo = strchr(line, '/') ? strchr(line, '/') + 1 : line;
             char who[300] = "";
             int have = pkg_installed(pk, repo, who, NULL, NULL, (char[2100]){0}) && !strcmp(who, line);
-            PKG_SAY("[%c] %-6s %-32s %s\n", have ? 'x' : ' ', pkg_dirs[t2[1] - '0'], line, t1 + 1);
+            PKG_SAY("[%c] %-7s %-32s %s\n", have ? 'x' : ' ', pkg_dirs[t2[1] - '0'], line, t1 + 1);
             line = e + 1;
         }
         free(l);
@@ -512,13 +521,13 @@ static int pkg_main(Pkg *pk, int argc, char **argv) {
     }
     if (!strcmp(cmd, "new") && argc == 2) return pkg_new(argv[1]);
     if ((strcmp(cmd, "add") && strcmp(cmd, "del") && strcmp(cmd, "syn")) || argc < 2) {
-        fprintf(stderr, "c2 pkg dir                          the packages (GitHub topics %s: stable/, %s: dev/)\n"
+        fprintf(stderr, "c2 pkg dir                          the packages (GitHub topics %s: pkg/, %s: pkg/dev/)\n"
                         "c2 pkg add|del|syn user/repo[@ref]  install (a branch, tag or commit), remove, update one\n"
                         "c2 pkg add|del|syn *                every listed one (add), every installed one (del, syn)\n"
                         "c2 pkg add|del|syn @list.txt        each user/repo in the file\n"
                         "c2 pkg add main.c2                  each package the program #imports by URL, at the refs it names\n"
                         "c2 pkg new name                     a package to publish: name/ with name.c2, a demo, a test, a README\n"
-                        "  into %s (or $C2_PKG_DIR); then #import \"stable/repo\" (or \"dev/repo\")\n", pkg_topics[0], pkg_topics[1], pk->root);
+                        "  into %s (or $C2_PKG_DIR); then #import \"pkg/repo\" (or \"pkg/dev/repo\")\n", pkg_topics[0], pkg_topics[1], pk->root);
         return 1;
     }
     int rc = 0;
@@ -644,7 +653,7 @@ static int pkg_scan(Pkg *pk, const char *path, char (*seen)[1024], int *nseen) {
                                 if (file_exists(main_file)) rc |= pkg_scan(pk, main_file, seen, nseen);
                             }
                         }
-                    } else if (strncmp(name, "stable/", 7) && strncmp(name, "dev/", 4)) {   /* the program's own module */
+                    } else if (strncmp(name, "pkg/", 4)) {   /* the program's own module */
                         char f[2200];
                         const char *base = strrchr(name, '/') ? strrchr(name, '/') + 1 : name;
                         const char *try_[3] = {"%s%s", "%s%s.c2", "%s%s/%s.c2"};
@@ -1364,7 +1373,7 @@ static char *each_expected(const char *t) {           /* the block's text, the c
 static C2 *each_c2(C2 *cc) {
     C2 *n = C2_new();
     n->interp = cc->interp, n->debug = cc->debug, n->deterministic = cc->deterministic, n->verbose = cc->verbose;
-    n->opt_level = cc->opt_level, n->lazy = cc->lazy, n->sandbox = cc->sandbox, n->no_runtime = cc->no_runtime;
+    n->opt_level = cc->opt_level, n->lazy = cc->lazy, n->sandbox = cc->sandbox, n->no_runtime = cc->no_runtime, n->rt_lean = cc->rt_lean;
     for (int i = 0; i < cc->ndefs; i++) C2_define(n, cc->defs[i][0], cc->defs[i][1]);
     for (int i = 0; i < cc->nincs; i++) C2_include_dir(n, cc->incs[i]);
     for (int i = 0; i < cc->nlibs; i++) if (!cc->libs[i].unloaded && cc->libs[i].header) C2_load(n, cc->libs[i].header, cc->libs[i].path);
@@ -1570,13 +1579,12 @@ static int c2_main(int argc, char **argv) {
         if (pd && *pd) snprintf(pkg.root, sizeof pkg.root, "%s", pd);
         else exe_dir(pkg.root, sizeof pkg.root, argv[0]);
     }
-    if (argc >= 2 && !strcmp(argv[1], "--self-test")) {   /* (it runs before any first compile anyway: this shows it) */
+    if (argc >= 2 && !strcmp(argv[1], "--self-test")) {   /* (MIR's build is checked when it's built: this runs it anyway) */
         const char *report;
         const char *err = C2_self_test(&report);
         printf("%s\n", report);
         return *err ? 1 : 0;
     }
-    if (*C2_self_test(NULL)) return 1;                 /* a badly built c2 (it said so): nothing, not even -h or the REPL */
     if (argc >= 2 && !strcmp(argv[1], "pkg")) {
         int k = 2;
         if (k < argc && !strcmp(argv[k], "--offline")) pkg.offline = 1, k++;
@@ -1586,8 +1594,10 @@ static int c2_main(int argc, char **argv) {
     int mode = 0;   /* 0: run (API), 'S': print text, 'T': run via text, 'A': print via API, 'E': preprocess */
     const char *input = NULL;
     C2 *cc = C2_new();
+    C2_crash_handler(1);                               /* a crash says where (the function; with -g the line and the stack) */
     C2_set_lazy(cc, 1);                                /* the c2 tool: each function compiled at its first call */
-    int help = 0, want_stats = 0, want_each = 0;
+    C2_runtime(cc, 2);                                 /* and the runtime's modules as the program uses them (not the REPL's) */
+    int help = 0, want_stats = 0, want_each = 0, twice = 0;   /* twice: --twice (tests: the runtime's snapshot) */
     const char *target = NULL;                         /* --target windows|macos|linux|all (c2 -C) */
     int want_rt = 0;                                   /* -b */
     int argi = 1;                                      /* (half the time to start a program; -eager: all first) */
@@ -1614,7 +1624,7 @@ static int c2_main(int argc, char **argv) {
         else if (strcmp(a, "-lazy") == 0) C2_set_lazy(cc, 1);
         else if (strcmp(a, "-eager") == 0) C2_set_lazy(cc, 0);   /* every function compiled before main runs */
         else if (strcmp(a, "-sandbox") == 0) C2_sandbox(cc, 1);
-        else if (strcmp(a, "-g") == 0) { C2_set_debug(cc, 1); C2_crash_handler(1); }
+        else if (strcmp(a, "-g") == 0) C2_set_debug(cc, 1);
         else if (!strcmp(a, "--stats") || !strcmp(a, "-stats")) want_stats |= 1;
         else if (!strcmp(a, "--stats-code")) want_stats |= 2;
         else if (!strcmp(a, "--stats-data")) want_stats |= 4;
@@ -1627,6 +1637,7 @@ static int c2_main(int argc, char **argv) {
         else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) C2_set_verbose(cc, 1);
         else if (strcmp(a, "-det") == 0 || strcmp(a, "-deterministic") == 0) C2_set_deterministic(cc, 1);
         else if (strcmp(a, "-noruntime") == 0) C2_runtime(cc, 0);
+        else if (strcmp(a, "--twice") == 0) twice = 1;
         else if (!strcmp(a, "--no-prelude") || !strcmp(a, "-noprelude")) repl_no_prelude = 1;   /* the REPL without ~/.prelude.c2 */   /* .c2 without the automatic #import "runtime" */
         else if (strcmp(a, "-load") == 0 && argi + 1 < argc) {   /* -load header.h,library */
             char spec[1100];
@@ -1664,7 +1675,7 @@ static int c2_main(int argc, char **argv) {
                         "  -C translate to C (compile it with c2_rt.c, the output of -b or --bootstrap)   -C -b the same, the runtime in it: one file\n"
                         "  --target windows|macos|linux  with -C: for that OS only (default: all three, each under its #if)\n"
                         "  -prefix ui_  with -C: name what the C defines ui_... (ui_init, ui_main, no main()), so scripts link together\n"
-                        "  -O0..-O3 MIR optimization level (default -O2)   -eager generate every function before main (default: at its first call)\n"
+                        "  -O0..-O3 optimization level (default -O2)        -eager generate every function before main (default: at its first call)\n"
                         "  -noruntime a .c2 program without the runtime   --no-prelude the REPL without ~/.config/c2/prelude.c2\n"
                         "  -sandbox no deleting, renaming or writing files, starting programs or loading libraries (C2_sandbox)\n"
                         "  -g keep a script call stack: crashes print it (with -C: #line, for a C debugger)\n"
@@ -1678,7 +1689,7 @@ static int c2_main(int argc, char **argv) {
                         "  -x c2 | -x c  a literate file's ```c blocks are C² | C (default: C² when one block is ```c2)\n"
                         "  --self-test  compile and run a small program with c2 and compare with the C compiler's build of it\n"
                         "               (c2 runs it at every start, and stops when it fails: a badly built c2; this prints it)\n"
-                        "  c2 pkg dir | add | del | syn ...  packages: GitHub repositories tagged c2-stable (stable/), c2-dev (dev/)\n"
+                        "  c2 pkg dir | add | del | syn ...  packages: GitHub repositories tagged c2-package (pkg/), c2-package-dev (pkg/dev/)\n"
                         "  -det deterministic: the same results on every machine (math functions, division by 0, float to int; C2_set_deterministic)\n"
                         "  -S print MIR   -E preprocess   -T/-A run/print through the other MIR path\n"
                         "  -load header.h,library  declarations from the header, functions from the library (no extension)\n", argv[0]);
@@ -1694,7 +1705,7 @@ static int c2_main(int argc, char **argv) {
     char here[4096];
     exe_dir(here, sizeof here, argv[0]);
     C2_set_fetch(cc, pkg_fetch, &pkg);                 /* #import "https://github.com/u/m": the installed one */
-    if (strcmp(pkg.root, here)) C2_include_dir(cc, pkg.root);   /* ($C2_PKG_DIR: #import "stable/repo" there too) */
+    if (strcmp(pkg.root, here)) C2_include_dir(cc, pkg.root);   /* ($C2_PKG_DIR: #import "pkg/repo" there too) */
     snprintf(lib_dirs[1], sizeof lib_dirs[1], "%.1000s/", here);   /* libraries next to c2 too */
     C2_include_dir(cc, here);                          /* last: <runtime/string.h2>, <runtime/array.h2> */
 #ifndef NO_MIR
@@ -1707,7 +1718,7 @@ static int c2_main(int argc, char **argv) {
         c_embed = 1;
     }
 #endif
-    if (!input) return repl(cc);
+    if (!input) { if (!cc->no_runtime) C2_runtime(cc, 1); return repl(cc); }
     if (want_each) return run_each(cc, input, lit_lang);
     if ((want_stats & 1) && (mode == 0 || mode == 'T')) C2_set_stats(cc, 1);   /* (before compiling: what it links counts) */
     int both = mode == 'C';                            /* c2 -C: Windows', macOS' and Linux's translations, each */
@@ -1763,7 +1774,18 @@ static int c2_main(int argc, char **argv) {
             printf("#endif\n");
         }
         fclose(part[0]); fclose(part[1]); fclose(part[2]);
-    } else if (compile_unit(cc, NULL, input, mode) != 0) return 1;
+    } else {
+        if (twice && (mode == 0 || mode == 'T')) {   /* (tests: another instance first, as a host's; then this one, */
+            if (!cc->no_runtime) C2_runtime(cc, 1);    /* from the runtime's snapshot it left) */
+            C2 *w = each_c2(cc);
+            int echo = diag_echo;
+            diag_echo = 0;
+            compile_unit(w, "int main(void) { return 0; }\n", input, mode);   /* (another program: same folder, flags) */
+            diag_echo = echo;
+            C2_delete(w);
+        }
+        if (compile_unit(cc, NULL, input, mode) != 0) return 1;
+    }
     if (want_stats && cc->stats) {                     /* --stats...: printed when the program ends (exit() too) */
         if (want_stats & 1) stats_text = str_dup(cc->stats);
         if (want_stats & 6) {

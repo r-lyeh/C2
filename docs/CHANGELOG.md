@@ -4,7 +4,332 @@ Newest first.  Proposals marked *(MR)* came from MR.
 
 ### Dec/2026
 
+**Fixes**
+- The README checked against what c2 does *(MR)*: inheritance in "What C² adds" and the comparison
+  table (virtual functions still not); `u"..."` / `U"..."` moved to supported (they came with the new
+  suites); `<uchar.h>` built in (`char16_t`, `char32_t`, C23's `char8_t`, the C library's `mbrtoc16`...
+  declared; it was listed but empty: `char16_t` was undeclared), tests/c2/uchar.c; GNU's `?:`, case
+  ranges, `__INCLUDE_LEVEL__`... listed; `_Thread_local`: one copy shared by every thread (it said
+  "scripts are single-threaded", no longer so); threads in Limitations; a hello world's 16 ms is 11.
+- `__C2C__` is `103` (1.0.3).
+- The two MIR changes made ready for upstream *(MR)*: 3rd/mir-patches/, patches on MIR's master with a
+  test each (the scanner's subnormal constants: mir-tests/scan-number-test.c; FSQRT/DSQRT:
+  c-tests/mir/sqrt.mir), and the square roots on MIR's other three targets too (ppc64 `fsqrts`/`fsqrt`,
+  riscv64 `fsqrt.s`/`.d`, s390x `sqebr`/`sqdbr`: encodings checked against llvm-mc) and in its mir2c.
+- MIR updated to its Dec/2026 version (61e3b7e, from Oct/2026's dc2c763): 57 commits, among them our
+  two patches, now upstream (the Windows lazy-generation stub, Apple's `va_start`), another Windows lazy
+  fix (blocks entered by falling through), aarch64 branches more than 1 MB away, and fixes for ppc64,
+  riscv64 and s390x.  Its new text scanner refused subnormal float constants ("numeric constant out of
+  range" for `9.9999461e-41f`, c2 -T on tests/c2/mathf.c2): patched to refuse only an overflow (a pull
+  request to send: 3rd/PR.md).  Every suite in every mode passes; the benchmarks are unchanged.  MIR's `ret a, a`
+  (c2's IR passes keep from making one) doesn't reproduce in a small program on either version, so the
+  guards stay.  The ASan reports "in MIR's interpreter" (`eval`, `interp_arr_varg`) aren't MIR's: the
+  interpreter runs the program's own code, and that is runtime/heap.c2's `heap_owner` reading the word
+  in front of a C library block (p[-1], to tell its own blocks from libc's), as designed; under the JIT
+  ASan doesn't see the program's loads.  Both MIR versions report the same.
+- Runtime paths in c2 -C's output: `__FILE__LINE__` and a stale array's report wrote the
+  runtime's folder (`/tmp/rb/runtime/serial.c2:925`), so tests/cross_check's refs differed on every other
+  machine; now `runtime/serial.c2:925`.
+- A UTF-8 BOM (EF BB BF, as editors on Windows write) at the start of a .c / .c2 / header file was an
+  error ("unexpected character"): now skipped, in every file the preprocessor reads (one anywhere else is
+  still an error, as in other compilers).  tests/c2/bom.c2 and its header inc/bom.h start with one.
+- Linux CI (ubuntu-26.04's gcc) refused c2.h: seven thread-locals were declared twice (`static C2_TLS int
+  dbg_on;` above, again where they're used: "redefinition of 'dbg_on'"; older gccs, clang and MSVC took
+  it as C's tentative definitions).  Each is declared once now (tgt_win, c_lines_on, sandbox_on, dbg_on,
+  unit_text_lo/hi, running_on, hostfn_on).
+- A program compiled on one thread and run on another lost its call stack (found by Replay², which
+  compiles a world's systems on worker threads).  The scripts reached three of the host's thread-locals,
+  `__c2_dbg_top`, `__c2_dbg_hook` and `__c2_throwing`, through addresses bound at link time: the compiling
+  thread's.  Run on thread B, the frames went into thread A's slot (C2_backtrace on B: empty), B's hook
+  was never heard, a throw on B didn't unwind (A's flag was read), and once A had ended
+  (`C2_thread_end()`, or it exited) every call wrote into freed memory.  Now: under C2_set_debug a function
+  asks `__c2_tls()` for the running thread's slots once, at its entry (-g: ~20% slower on a call-only
+  recursion); after a call that may throw, a script reads `__c2_throwing_any` (how many threads have a
+  throw going: one load and a branch, as before) and only when it isn't 0 asks `__c2_throwing_now()`
+  for its own thread's (a fib that may throw: 0.50 to 0.62 s, the slow path's call costing registers;
+  fetching the slot at each entry instead: 0.76 s).  The -C runtime has the same names.
+  c2-reload's threads: a debug program compiled on a thread that then ends, run here: its call stack,
+  a throw that leaves at once, the hook (3 checks, failing before; 389 in all).  ASan clean but for
+  reports in MIR's interpreter (`interp_arr_varg`, `eval`: there before).
+
 **The language**
+- Inheritance *(MR)*: a struct whose first member is a struct named `super` inherits it.  What the
+  struct hasn't itself it takes from its super: fields (`s.balance` is `s.super.balance`), methods
+  (`s.deposit(1)` is `Account_deposit(&s.super, 1)`, found as T_f, overloaded or a private struct's) and
+  designators (`{.owner = "ana"}`), down a chain of supers (Square, Rect, Shape).  The struct's own come
+  first (a member, or a `Savings_kind` of its own hides Account's; `s.super.kind()` reaches it).
+  `Savings("ana", 100, 0.05)` already filled super's fields first (an initializer's braces left out),
+  and a `Savings *` already passed for an `Account *`.  Only a first member, only in .c2 files: elsewhere
+  `super` is an ordinary name.  LANGUAGE.md, "Inheriting a struct: `super`"; tests/c2/inherit.c2,
+  c2-errors' super_not_first and super_no_member.  (`super` rather than `class`: it reads as what it is,
+  the part this struct extends, as in Java, Python or JS, and `class` is a C++ keyword, so a .h2 using it
+  couldn't be read by C++.)
+- A method taking its struct by value, called through a pointer: `p.len()` with `Vec *p` and
+  `float Vec_len(Vec v)` is `Vec_len(*p)` (an error before: "cannot convert"), as `v.grow()` already
+  passed `&v` to `Vec_grow(Vec *)`.  Through `->`, `const` pointers and a `super` too.  tests/c2/inherit.c2.
+- 1.0.3, step 3 (the code): three more IR passes *(MR)*.  (1) Common subexpressions in a block
+  (`ir_cse`): an instruction computing what an earlier one in the block did (same operands, none
+  written since; a load, no store or call since) gives its uses to the earlier one's temporary
+  (`ext32 k` twice in matrix's loop, one).  A `ret`'s values are left alone: MIR's `ret a, a` (a
+  function returning two values, both the same register) gave wrong results (tests/c2/tuples.c2 found
+  it; copy propagation keeps from making one too).  (2) Dead code (`ir_dce`): computations nobody reads,
+  branches to where the code goes anyway.  (3) A loop's int counter kept 64-bit (`ir_widen`): in an
+  innermost loop, a counter only stepped by a constant, widened to index and compared is replaced
+  there by a 64-bit one, set before the loop (`for (k < n) ... a[k]`: no `ext32 k` each time round;
+  as C compilers do, k's overflow undefined).  Not when k is read after the loop, used otherwise, or
+  compared with what the loop changes; nor in outer loops (their counter held through the inner loop:
+  matrix 50% slower).  matrix 3.70 to 2.93 s (0.72x of gcc -O2 to 0.85x); the 16 benchmarks 0.83x.
+  tests/c2/widen.c2: each guard turned off fails it.  The pass for repeated stale checks
+  (`__c2_cread_`) was looked at again and left: a container's check sits behind its null test (`a ?
+  check : 0`), so a second one isn't reached only through the first, and telling that apart needs
+  facts along paths (a is not null here) the IR doesn't keep; and indexing has none.
+- Two more IR passes, at -O2 (c2's default) and up.  (1) Small innermost loops unrolled (`ir_unroll`):
+  a body of up to 12 instructions without calls runs four times per jump back, each copy but the last
+  leaving the loop when its condition fails, as `[[unroll(4)]]` does (sieve 3.78 to 3.17 s, 0.49x of
+  gcc -O2 to 0.59x).  (2) A recursive function's call to itself compiled into it (`ir_inline_self`):
+  after c2's own accumulator (`return fib(n - 2) + fib(n - 1)` was already a loop around one call), the
+  call left becomes the function's code, three levels deep for one call, one level for two (fib 1.54 to
+  1.04 s, 0.35x of gcc -O2 to 0.52x; gcc copies recursion the same way).  Small functions only (40
+  instructions), scalars in and out, nothing kept in the frame, not under -g.  tests/c2/unroll_auto.c2,
+  selfinline.c2 (ack, gcd, binomials, a void, a double, a pointer walk: as gcc's; each pass turned
+  off fails its shape).  A new shape line, `f over N instructions`.
+- c2 -C's output says to build it with `-O3` (gcc, clang) or `/O2` (MSVC), and so do the README and the
+  book: measured on the 16 benchmarks, its C built with gcc -O2 runs at 0.84x of gcc on the original
+  source, about c2's JIT; heapsort 2x slower at -O2 (its goto-shaped branches).  Built with -O3: 0.97x
+  of gcc -O2 (heapsort, hash2, matrix ahead of it).  tests/cross_check's refs written again (the new line).
+- `sqrt` and `sqrtf` as one instruction: MIR had no square root, so each was a call, with every
+  floating point register saved around it.  A C² addition to MIR: `dsqrt` and `fsqrt` (x86-64
+  `sqrtsd` / `sqrtss`, aarch64 `fsqrt`; the interpreter: the C library's), and c2 uses them for a call
+  to the C library's sqrt (also under [[math(...)]]), on x86-64 and aarch64, but for c2 -C.  Exact, as
+  the library's; a negative argument (a NaN out) still calls it, for errno, as gcc does.  nbody 4.19 to
+  2.73 s (0.55x of gcc -O2 to 0.83x); the 16 benchmarks 0.85x to 0.86x.  tests/c2/sqrt_insn.c2 (zeros,
+  subnormals, infinity, EDOM; every mode); a new shape line, `f has at least N op`.  3rd/PR.md: the MIR
+  patch, to send once the other targets have it.  `c2 -O`'s help: the level is C²'s passes' too.
+- Common subexpressions and globals: a global's address is computed once in a block (not across a call:
+  kept in a register through one, it cost nbody 10%), and a store into one global keeps what was loaded
+  from another, whatever the index (distinct objects, as C compilers know): nbody's `mass[j]`, three
+  loads, is one (4.17 to 4.08 s).  A store into the same global, or through a pointer, still reloads.
+  tests/c2/cse_globals.c2.  Tried and dropped: keeping a global's address in a register through a loop
+  (sieve 7% and nbody 11% slower: MIR's code was shorter, `lea` + store instead of `movabs` + add +
+  store, but slower, and nbody's sqrt call then saves and restores them).
+
+**Tests**
+- The CI on macOS (Apple Silicon: the new `fsqrt` ran there, its results right): tests/c2/sqrt_insn.c2
+  expects `EDOM` after `sqrt(-1)` only where the C library sets errno (macOS's doesn't: its
+  `math_errhandling` is exceptions only); skipped there, lacc's variadic-macro (`puts()` returns another
+  count) and algo-c's cfint (macOS's `tan()` differs in the last bit).  Linux and Windows: all passed.
+- Windows' run of the new suites *(MR)*: `<alloca.h>` is built in (Windows has none; alloca is c2's
+  own); `NAME.skip-MODE` (any mode, test.py: `.skip-debug`, `.skip-interp`); skipped there: qcc's
+  example-fibo under `-g` (a billion calls), lacc's variadic-macro on Windows (MSVC's `puts` returns 0,
+  glibc's the count), algo-c's fft on Windows (MSVC's `sin`/`cos`: a `-0.000`).
+- Four more C suites, and lacc's whole *(MR)*: `tests/8cc` (rui314/8cc's tests, each a `testmain()` with
+  its own checks), `tests/qcc` (maekawatoshiki/qcc's tests and examples), `tests/picoc` (jpoirier/picoc's
+  tests that are C), `tests/algo-c` (okumuralab/algo-c: Okumura's algorithms book, 120 programs), and
+  lacc's c99/, c11/, extensions/, linker/ and the c89 ones left out before (266 in all).  The files are
+  theirs, unedited; what GCC printed and returned on Linux is each one's `.expect` / `.expectrc`, and a
+  `NAME.skip` says why one isn't run (`.skip-windows`, `.skip-macos`: another C library's `rand()`,
+  `long`'s size).  test.py: `NAME.skip-interp`, for a third-party test past the interpreter's patience.
+  What they found, fixed:
+  - a program's other file with main in it (`c2 test.c testmain.c`): "no main function" (a file of the
+    program's functions are compiled when used, and main never is);
+  - `_Bool b = (bool)127;` as a global was 127, `bool h = 0.5;` 0: a _Bool constant is 0 or 1;
+  - a union initializer switching member (`{.f = 2.5, .i = 3}`, `{42, .v.f = 2.71}`): the other
+    member's bytes stayed; they start from zero now, as in GCC;
+  - `union { int : 3; char c; }` was 4 bytes: an unnamed bit-field in a union takes its bits only, and
+    no alignment (SysV, GCC: 1);
+  - printf's `%.*Lg`, `%.20Lf` (a precision past 15: the system's printf, for exact digits) passed the
+    `L` on: the system's read an 80-bit long double that c2 never passed (nan, garbage);
+  - `#import "x.h"` in a C file: GCC's, an #include once (it was an error: "#import needs a .c2 file");
+  - u"..." and U"..." strings, u'x' and U'x' characters (C11's char16_t, char32_t): undeclared `u`;
+    `"ab" u8"c"` concatenated; `u8 ## "abc"` pasted;
+  - `int x = {{3}};` (more braces around a scalar, GCC's: warned) and `static int s = {3};` in a
+    function: "expression expected";
+  - an unknown escape (`"\ "`) in a C file: a warning and the character, as GCC, Clang and MSVC do (an
+    error still in .c2);
+  - `void main()` exits with 0 (it was what main left in a register);
+  - GCC's `c ?: b`, `case 1 ... 5:`, `__INCLUDE_LEVEL__`, `__BASE_FILE__`, `__TIMESTAMP__`,
+    `__signed__`, `__const`; `fileno` in <stdio.h>; <float.h>'s `FLT_ROUNDS`, `*_MAX_10_EXP`,
+    `*_MIN_10_EXP`, `*_DECIMAL_DIG`, `*_HAS_SUBNORM`.
+
+**Packages**
+- Package topics renamed: `c2-stable` is `c2-package`, `c2-dev` is `c2-package-dev` (the folders stay
+  `stable/` and `dev/`).  A package's repository needs the new topic in its *About* settings to be found
+  by `c2 pkg dir` and installed by `c2 pkg add` / `#import "https://..."`.
+- Package folders renamed *(MR)*: `stable/` is `pkg/`, `dev/` is `pkg/dev/` (next to c2, or under
+  `$C2_PKG_DIR`): `#import "pkg/vec2"`, `#import "pkg/dev/noise"`.  So `dev` can't be a package's name
+  (`c2 pkg add someone/dev` and `c2 pkg new dev` say so, in any case).  Packages installed before stay in
+  the old folders, unseen: `c2 pkg add` them again (or move stable/* into pkg/, dev/* into pkg/dev/).
+  tests/pkg_local.py: the new folders, `dev` refused (32 checks).
+
+**Tour**
+- `28_inheritance.c2` *(MR)*: a `super` chain (Square, Rect, Shape), a method of its own hiding its
+  super's, one reached through `super`, a `Square *` passed as a `Shape *`.  It sits after
+  27_methods; the demos from 28 on move up by one (`renumber_tour.bat`; 72_generics is the last), and
+  the references to them follow (the docs', the demos', tests/cross_check's DEMOS and refs, which are
+  regenerated too: the new IR passes changed what -C writes).  Two old pointers, "demo 58" and "demo 43",
+  now name 63_embedding.c and 48_reflection.
+- The demos lose their `demo_` prefix: `tour/01_no_includes.c2` ... `tour/71_generics.c2` (`make tour`,
+  Make.bat, tour/README.md and tour/sort.py glob `NN_*`; the docs' and the demos' own references
+  follow).  tests/cross_check/'s list and refs had gone stale with an earlier renumbering
+  (`demo_45_serialization`, `demo_64_units`: no such files): now 01, 09, 36, 48, 67, refs written again.
+
+**The language**
+- 1.0.3, step 3 (the code): the IR's second pass, copy propagation *(MR)*.  c2 computes into a temporary
+  and copies it on (`adds _t12, val, _t11; mov val, _t12`), or copies into one to use it at once (`mov
+  _t13, k; adds _t14, _t13, 1`); when the temporary is written once and read once in the function and
+  the two are next to each other, the copy goes (`adds val, val, _t11`; `k++` is `adds k, k, 1`).  A
+  loop's `-S` is much shorter (matrix's inner loop 13 to 10 instructions; `for (k < n) s += k`, 3); the
+  machine code barely changes (MIR's register allocator already joined most of those), so it's for
+  reading `-S` and for the passes after it.  tests/c2/copyprop.c2: copies that must stay (an old value
+  read twice, a swap, values made two ways); shape lines in licm.c2 retuned to the shorter loops.
+- 1.0.3, step 3 (the code): our own IR *(MR)*.  A function's code is no longer sent to MIR as it's made:
+  it's kept (`IrIns`: an instruction's code and operands, a label, text mode's `local`s), and goes out
+  at the function's end (`ir_flush`), the same for MIR's API and its text, so passes can run over the
+  whole function in between.  Its first: loop-invariant code motion (`ir_licm`).  A loop is found from
+  the shape c2 gives it (a label, the last branch back to it, nothing outside jumping in); what it
+  computes the same way each time round and is worth a register (a load, a multiply, a division, a
+  conversion, floating point, and the widenings and addresses those need) goes before it, once.  A
+  load or a division only on the way every time round takes (before the loop's first branch: they may
+  trap); a load only when the loop stores nothing and calls nothing, and never from a global (c2
+  ignores `volatile`: a loop waiting on a flag must read it each time).  Only a temporary written once
+  in the function moves.  matrix 4.45 to 3.70 s (0.57x of gcc -O2 to 0.72x), heapsort 6.78 to 5.70 s
+  (now ahead of gcc); the 16 benchmarks 0.79x to 0.82x.  Tried first and dropped: moving every
+  invariant (each global's address too): nbody 15% slower, its seven arrays' addresses held in
+  registers.  -O0 runs no pass.  tests/c2/licm.c2: a case for each guard (a store, a call, a test
+  before the load, a goto in, a global, a value made two ways), each turned off fails it; new shape
+  lines, `f's inner loop under N instructions` and `... has at least N instructions`.
+- 1.0.3, step 3 (the code), more *(MR)*: a `while`'s condition keeps its containers' reads the same
+  way as a `for`'s (the top's read reused at the bottom when the body can't have changed it; one set
+  of helpers, `loop_memo_*`, for both).  A for-each over a container checks it for staleness once:
+  its count, read just after, no longer checks again (`sum_each` 56 to 44 MIR instructions, one
+  `__c2_cread_`; shape_basics.c2 says so).  A recursion turned into a loop with an accumulator
+  (`return f(n - 1) + n`) no longer adds the accumulator's identity first (`0 + n`: an `add 0` in
+  fib's loop; fib 1.64 to 1.54 s).  Tried and dropped, as measured: loading a global's address once
+  per function (sieve 4% faster, nbody 13% slower: seven arrays held in registers the whole
+  function), and `inline` functions called with MIR's `inline` call (inlined up to 200 instructions,
+  not 50: slower, 1.53 to 1.90 s on a call-heavy loop).  loop_memo.c2: two `while` cases.
+- 1.0.3, step 3 (the code) *(MR)*: a for's condition that reads a container (`i < a.count()`) reads it
+  once, at the top: the copy at the bottom reuses that when the body and the increment can't have
+  changed it.  What the body's code does is watched as it's made (`emit_watched`, both back ends): a
+  call, a store to memory other than the container's own elements (`a[i] = x` is fine), a write to the
+  variable, a label a `goto` or an enclosing switch's `case` may come in by: any of these, and the
+  bottom reads it again, as before.  Not when the condition has `&&`, `||` or `?:` (the top may not
+  have read it).  The stale check and the header's count left the loop: `sum` over an `array(int)` 53
+  to 36 MIR instructions, its loop 167 to 124 ms (a plain `int *` loop: 101).  tests/c2/loop_memo.c2:
+  each way the count may change, or the top be skipped, checked by its result or (a `goto` in, which a
+  result can't show) by a new shape line, `f calls g at least N times`; each guard turned off fails it.
+  Fixed on the way: a .c2 file whose first code is a runtime macro (`array(int) xs;` after `#import`)
+  crashed the compiler when it started from the runtime's snapshot (the token before it: none); a
+  `goto` past a block's start warned about the compiler's own hidden names (`__c2_recv23`).
+- 1.0.3, step 3 begun (the code) *(MR)*: a container's method that only reads it (`a.count()`, `pop`,
+  `last`: its runtime macro neither takes `&(a)` nor assigns `a`) no longer puts the container in memory:
+  the variable stays in a register, and the call reads a copy.  Before, any `name.method(` in a function
+  put `name` in memory (a struct's method may take its address), so a loop `for (i < a.count())` read `a`
+  from memory each time and MIR could keep nothing in registers: `sum` over an `array(int)` 64 to 53
+  MIR instructions, no `alloca` (shape_basics.c2 keeps it: `sum has at most 0 alloca`, a new shape
+  line); a loop's time 184 to 167 ms (a plain `int *` loop: 107).  Fixed on the way: `let (a, s) = f()`
+  moving an array or string into its names took their addresses in generated text the address scan
+  never saw (it worked because `.count()` happened to put them in memory).
+- Tests of the code's shape *(MR)*: a test file's `// shape:` lines say what its code must look like,
+  checked once against `c2 -S` (MIR): `fib under 20 instructions`, `sum calls __c2_cread_ at most 2 times`,
+  `sum doesn't call __c2_cread_`; a change that makes code bigger or slower fails a test instead of a
+  timeout later (runtime_2611's `main` was once 59,594 instructions: now 2,721, kept under 3,300).
+  tests/c2/shape_basics.c2: recursion, a loop over an array and its stale-container checks, a for-each,
+  strings made in a loop, a defer with early returns.
+- The self-test at build time *(MR)*: what MIR needs is in its two files, at the top (3rd/mir.c,
+  3rd/mir-gen.c), whatever the build line says: NDEBUG (its internal checks trip on valid code), gcc's
+  tree-sra off (`#pragma GCC optimize`: gcc's SRA passes made 497 changes in mir.c, none with it), and a
+  signed char (`#error` with what to add otherwise, -fsigned-char).  So the run-time self-test no
+  longer runs before each process's first compile, nor at each start of `c2`: `c2 --self-test`,
+  `C2_self_test()` and the tests run it.  The build line needs no -fno-tree-sra.  Hello world 63M to
+  59M instructions, 16 ms to 11 ms.
+- 1.0.3, threads *(MR)*: several threads may compile at once, each its own instances, and a program
+  compiled on one may run on another.  The compiler's state is each thread's: what's small is
+  thread-local (`C2_TLS`: `_Thread_local`, MSVC's `__declspec(thread)`); what's big (the parser's
+  structs, the tables, the throw graph: ~7 MB) is made at a thread's first `C2_new` or compile, through a
+  thread-local pointer (so a host's other threads pay nothing).  The runtime's snapshot is each
+  thread's too.  What runs scripts is each thread's (try/throw, coroutines, the debug frames, exit
+  codes).  Once a process: the self-test (the others wait for it).  Fixed for it: `localtime` and
+  `strtok` (shared buffers) in the compiler.  New: `C2_thread_end()`, a thread's memory given back
+  (~35 MB after compiling scripts with the runtime).  Checked with ThreadSanitizer; the cost on one
+  thread: ~1% more instructions, no measurable time.  Tests: tests/c2-reload's threads section (5
+  threads compiling and running, the runtime whole and on demand, programs run on another thread than
+  their compile's, C2_thread_end): 68 checks.
+- 1.0.3, step 4 *(MR)*, the parse: a deferred function's body (most of the runtime: a module's
+  functions, a header's static and inline ones, the [[weak]] ones) is skipped in the text, by its
+  braces (strings, character constants, 1'000's digit separator, # line markers kept up), instead of
+  reading each of its tokens to find its end; anything unusual (an unended string) reads them as
+  before, with the same errors.  And with the runtime on demand (the `c2` tool, `C2_runtime(c2, 2)`),
+  a [[weak]] default (`malloc`, `calloc`, `strdup`, `__on_oom`...) is compiled only when the program
+  uses it, with what it reaches (the heap's machinery, for hello world); a host's default keeps them
+  all (its `C2_get(c2, "free")`).  Hello world 85M to 63M instructions (-26%); a host's 6 compiles
+  0.96G to 0.91G.  The test suite: 416 s to 378 s.
+- 1.0.3, names *(MR)*: the cost of names, measured and cut.  The lexer's words (keywords, the ones read
+  and ignored, the preprocessor's markers) are one table by hash: an identifier is one look, a keyword
+  one compare (it was ~15: the ignored ones' list, the markers one by one, then the keywords); an
+  attribute's word is compared from its first letter before strncmp (~40 calls each before).  The
+  compiler's 120 name copies, `snprintf(dst, n, "%s", src)`, are a plain copy (str_copy: the same
+  result, no formatting); a module's private names are built by hand.  A host's 6 compiles: 1.06G to
+  0.96G instructions (-9%); `c2` hello world 96M to 85M (-12%).  What's left of names: ~6% (compares
+  ~3%, the other formats ~3%).
+- 1.0.3, step 4 *(MR)*: the runtime's snapshot.  A .c2 compile with the whole runtime (a host's: the
+  default there) preprocesses the built-in prelude, libm and the runtime apart from the program, as
+  text, pre-scans that, and keeps the state there (macros, files, modules, the lexer's, the pre-scan's
+  names, overloads and throw graph) in memory of its own, which no compile frees or changes.  Later
+  compiles in the process with the same key (the runtime's folder, the main file's, the flags, -D, -I,
+  the prelude: what that part depends on) start from a copy and preprocess and pre-scan only the
+  program: a host's later compiles take ~27% fewer instructions (6 compiles of two small scripts:
+  1.45G to 1.06G; 24-31 ms to 17-21 ms each).  Parsing still reads the runtime (what its declarations
+  mean depends on the program: weak functions replaced, hooks).  One snapshot a process; a new key
+  replaces it.  Tests: `--modes snap` (`c2 --twice`, hidden: another instance compiles first, as a
+  host's, then the program from the snapshot), all suites pass.
+- 1.0.3, step 4 *(MR)*: the runtime on demand.  The `c2` tool reads runtime.c2's map, reflect, hash,
+  intern, doc and serial only when the program uses them: its own files (not the system's) name
+  something they export (read from their `[[export]]`s and `#export`s, once a process), or the compiler
+  needs one (a struct or enum in an f-string, `e.name()`, `x.reflect()`).  A file read after the runtime
+  naming one, or the compiler's need, starts the compile again with it; an error while some were left
+  out compiles once more with all of them, and only that compile's messages show (a warning: once).  So
+  every program compiles as before: a hello world takes 96M instructions instead of 220M, 16 ms instead
+  of 46 ms.  Hosts keep the whole runtime by default (what they ask after the compile, `C2_reflected`,
+  `C2_eval`, isn't known before it); `C2_runtime(c2, 2)` asks for this.  The REPL keeps it all too.
+  Fixed on the way: serial.c2 used hash.c2's `value_equal` without importing it.  Test: runtime_lazy.c2.
+- Fixed: a program with more than 8 allocators of its own (`arena_allocator`, `allocator_new`) had slots 8
+  and up call the wrong slot, or crash: the slots' functions are named in octal (`heap_t10`, slot 8) and
+  called their slot as the decimal number.  Test: all 63 slots, each one's blocks its own.
+- 1.0.3, step 4 begun *(MR)*: a .c2 program without allocators of its own no longer compiles the 63
+  functions behind them (runtime/heap.c2 takes their addresses only when `allocator_new` first runs; a
+  host's allocator, `C2_set_allocator`, gets slot 1 directly): a hello world takes 12% fewer instructions
+  (250M to 220M).  Measured on the way: of those 220M, the runtime is ~190M (`-noruntime`: 28M), and
+  runtime/serial.c2 alone ~55M.  Tried and dropped: keeping the token a lookahead read for the next read
+  (a third of them were reused; no gain).
+- Faster compiles *(MR)*: the compile's memory comes from 1 MB chunks, bumped through and kept for the next
+  compile, instead of one C-library malloc per allocation (big blocks, 64 KB and up, still are): a hello
+  world takes 14% fewer instructions (289M to 250M), `huge.c` (40,000 functions) 2.6 s to 2.3 s, with the
+  same peak memory.  Freeing a block gives it back when it's the newest (growing a table in place).
+- 1.0.3, step 2 begun *(MR)*: a tuple's list, `return (1, "ok");`, is read as the tuple's values, member by
+  member (nested lists too), instead of its `(` `)` being turned into `{` `}` in the source text itself.
+  The compiler no longer writes into the program's text.  More values than members: `too many values for a
+  tuple of 2 ((int, string))`.
+- 1.0.3, the rebuild, step 1 begun *(MR)*: the compile's state moves into one struct, `cs`, cleared at
+  the start of each compile.  First the lexer's: the token, the position, the attributes read, the
+  module stack (45 variables; their resets in `reset_compiler_state` gone).  Then the preprocessor's,
+  `prep` (36: macros, files, `#if`s, `#pragma pack`), and the back end's, `bk` (20: the MIR context and
+  module, the function being built, registers' and labels' counts, `goto` labels), and the symbols', `sym`
+  (42: the tables' counts and hashes, scopes, the function being compiled, VLAs), and the parser's, `prs`
+  (116: declaration specifiers, loops and switches, defers, tail calls, generics, overloads, temporaries,
+  the throw graph...), and the modules', `mods` (12: aliases, private names' hash, module allocators).
+  What lives for the process is `proc`: the token cache, the interned file names, the big per-function
+  buffers, the throw graph's keys, the crash table, the self-test.  Step 1 done: 279 variables in six
+  per-compile structs and 22 in `proc`.  Nothing else changes.
+- Fixed: macOS didn't build (`<ucontext.h>` wants `_XOPEN_SOURCE` there): the crash's address comes from
+  `<signal.h>`'s `ucontext_t` on macOS, as before.
+- A crash says where, without `-g` too *(MR)*: `script crashed (SIGSEGV, a bad memory access) in sum (defined at
+  game.c2:12), or in a small function inlined into it` (the crash's address, matched against the code of
+  the last compile); `c2` always installs its crash handler now (it was `-g` only, so a crash without it
+  was silent on Windows).  A crash while c2 itself compiles says so, and where: `c2 crashed (...) while
+  compiling game.c2, near util.h:40: a bug in c2; please report it`.  And `void __on_crash(const char *func,
+  const char *file, int line)`: a program defining it gets the call instead of the report (then the crash
+  goes on).  With `-g`, the line and the call stack, as before.  `tests/c2/crash_hook.c`.
 - Allocators *(MR)*: runtime/heap.c2.  An `allocator` is one plain C function (`a(NULL, n)` malloc,
   `a(p, n)` realloc, `a(p, 0)` free; `opts`: the alignment and `ALLOC_FLAG_UNCLEAR`; sizes from the top
   are queries: `ALLOC_NAME`, `ALLOC_USED`, `ALLOC_SIZE`, `ALLOC_THREAD_STATS`...).  The program's

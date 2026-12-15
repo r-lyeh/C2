@@ -1,5 +1,5 @@
 /* This file is a part of MIR project.
-   Copyright (C) 2018-2024 Vladimir Makarov <vmakarov.gcc@gmail.com>.
+   Copyright (C) 2018-2026 Vladimir Makarov <vmakarov.gcc@gmail.com>.
 
    File contains MIR interpreter which is an obligatory part of MIR API.
 */
@@ -51,7 +51,8 @@ static void update_max_nreg (MIR_reg_t reg, MIR_reg_t *max_nreg) {
 }
 
 static MIR_reg_t get_reg (MIR_op_t op, MIR_reg_t *max_nreg) {
-  /* We do not interpret code with hard regs */
+  /* We do not interpret raw hard-reg operands; hard-reg-tied globals are handled via
+     global_regs. */
   mir_assert (op.mode == MIR_OP_REG);
   update_max_nreg (op.u.reg, max_nreg);
   return op.u.reg;
@@ -994,6 +995,7 @@ static void OPTIMIZE eval (MIR_context_t ctx, func_desc_t func_desc, MIR_val_t *
     REP6 (LAB_EL, MIR_I2F, MIR_I2D, MIR_I2LD, MIR_UI2F, MIR_UI2D, MIR_UI2LD);
     REP8 (LAB_EL, MIR_F2I, MIR_D2I, MIR_LD2I, MIR_F2D, MIR_F2LD, MIR_D2F, MIR_D2LD, MIR_LD2F);
     REP6 (LAB_EL, MIR_LD2D, MIR_NEG, MIR_NEGS, MIR_FNEG, MIR_DNEG, MIR_LDNEG);
+    REP2 (LAB_EL, MIR_FSQRT, MIR_DSQRT); /* C² */
     REP6 (LAB_EL, MIR_ADDR, MIR_ADDR8, MIR_ADDR16, MIR_ADDR32, MIR_ADD, MIR_ADDS);
     REP8 (LAB_EL, MIR_FADD, MIR_DADD, MIR_LDADD, MIR_SUB, MIR_SUBS, MIR_FSUB, MIR_DSUB, MIR_LDSUB);
     REP8 (LAB_EL, MIR_MUL, MIR_MULS, MIR_FMUL, MIR_DMUL, MIR_LDMUL, MIR_DIV, MIR_DIVS, MIR_UDIV);
@@ -1259,6 +1261,8 @@ static void OPTIMIZE eval (MIR_context_t ctx, func_desc_t func_desc, MIR_val_t *
   SCASE (MIR_FNEG, 2, FOP2 (-));
   SCASE (MIR_DNEG, 2, DOP2 (-));
   SCASE (MIR_LDNEG, 2, LDOP2 (-));
+  SCASE (MIR_FSQRT, 2, { float *r; float p; r = get_2fops (bp, ops, &p); *r = sqrtf (p); }); /* C²: square root */
+  SCASE (MIR_DSQRT, 2, { double *r; double p; r = get_2dops (bp, ops, &p); *r = sqrt (p); });
 
   CASE (MIR_ADDR8, 2) {
     offset = addr_offset8;

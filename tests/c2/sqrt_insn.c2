@@ -1,0 +1,28 @@
+// sqrt and sqrtf as one instruction (MIR's dsqrt / fsqrt, x86-64 sqrtsd, aarch64 fsqrt): exact as the C
+// library's for every class of input; a negative one still calls it, so errno is EDOM as C says
+// (where the C library sets it: not macOS's)
+// shape: norm has at least 1 dsqrt
+// shape: normf has at least 1 fsqrt
+// shape: neg calls sqrt at least 1 time      (the NaN path: the library, for errno)
+#include <stdio.h>
+#include <math.h>
+#include <errno.h>
+double norm(double x, double y) { return sqrt(x * x + y * y); }
+float normf(float x, float y) { return sqrtf(x * x + y * y); }
+double neg(double x) { return sqrt(x); }
+int main() {
+    double d[] = {0.0, -0.0, 1.0, 2.0, 1e-310, 1e308, 0.25, 3.0e-5, 1.0 / 0.0};
+    for (int i = 0; i < 9; i++) printf("%.17g ", sqrt(d[i]));
+    printf("\n%.9g %.9g %.9g\n", sqrtf(2.0f), sqrtf(1e-40f), normf(3, 4));
+    printf("%g %g\n", norm(3, 4), norm(1e200, 1e200));
+    errno = 0;
+    double n = neg(-1.0);
+#ifdef __APPLE__
+    int edom = errno == EDOM || errno == 0;   // (macOS's libm sets no errno: its math_errhandling is exceptions only)
+#else
+    int edom = errno == EDOM;
+#endif
+    printf("%s %s\n", isnan(n) ? "nan" : "number", edom ? "EDOM" : "no errno");
+    printf("%d\n", signbit(sqrt(-0.0)) != 0);
+    return 0;
+}

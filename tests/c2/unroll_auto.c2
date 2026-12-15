@@ -1,0 +1,41 @@
+// small loops unrolled by default (-O2): trip counts not a multiple of 4, breaks, continues, loops
+// left early, nested loops, and the inner loop's code checked
+// shape: sum's inner loop has at least 12 instructions
+#include <stdio.h>
+
+long sum(int *a, int n) {
+    long s = 0;
+    for (int i = 0; i < n; i++) s += a[i];
+    return s;
+}
+int first_neg(int *a, int n) {
+    int i;
+    for (i = 0; i < n; i++) if (a[i] < 0) break;
+    return i;
+}
+int evens(int *a, int n) {
+    int c = 0;
+    for (int i = 0; i < n; i++) { if (a[i] & 1) continue; c++; }
+    return c;
+}
+long tri(int n) {
+    long t = 0;
+    for (int i = 0; i < n; i++) for (int j = 0; j <= i; j++) t += j;
+    return t;
+}
+unsigned down(unsigned n) {
+    unsigned c = 0;
+    while (n > 3) { n -= 3; c++; }
+    return c * 100 + n;
+}
+int main() {
+    int a[11];
+    for (int i = 0; i < 11; i++) a[i] = i * 3 - 7 * (i == 9);
+    for (int n = 0; n <= 11; n++) printf("%ld ", sum(a, n));
+    printf("\n%d %d %d\n", first_neg(a, 11), first_neg(a, 5), evens(a, 11));
+    for (int n = 0; n < 7; n++) printf("%ld ", tri(n));
+    printf("\n");
+    for (unsigned n = 0; n < 9; n++) printf("%u ", down(n));
+    printf("\n");
+    return 0;
+}

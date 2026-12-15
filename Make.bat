@@ -39,7 +39,7 @@
 @if not exist c2.exe (echo %~dp0c2.exe not found: build it first ^(make^) & exit /b 1)
 @setlocal enabledelayedexpansion
 @set n=0
-@for %%i in (tour\demo_*) do @(set /a n+=1 >nul & set "f!n!=%%i")
+@for %%i in (tour\??_*) do @(set /a n+=1 >nul & set "f!n!=%%i")
 @set i=1
 :tour_next
 @if !i! gtr !n! exit /b 0

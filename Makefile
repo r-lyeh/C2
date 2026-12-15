@@ -43,7 +43,7 @@ example: c2_example
 	./c2_example
 
 tour: c2
-	@set -- tour/demo_*; n=$$#; i=1; while [ $$i -le $$n ]; do eval f=\$${$$i}; clear 2>/dev/null; \
+	@set -- tour/[0-9][0-9]_*; n=$$#; i=1; while [ $$i -le $$n ]; do eval f=\$${$$i}; clear 2>/dev/null; \
 	  printf '// %s (%d/%d)\n// ---\n' $$f $$i $$n; cat $$f; echo; ./c2 $$f || true; echo; \
 	  printf '[Enter] next, [b] back, [q] quit: '; k=q; { read k < /dev/tty; } 2>/dev/null; \
 	  case "$$k" in b|B) [ $$i -gt 1 ] && i=$$((i - 1));; q|Q) break;; *) i=$$((i + 1));; esac; done

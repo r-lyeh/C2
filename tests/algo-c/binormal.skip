@@ -1,0 +1,1 @@
+calls log() with no #include <math.h> (implicitly int): GCC knows it's the built-in

@@ -2,7 +2,7 @@ from pathlib import Path
 import re
 import uuid
 
-pattern = re.compile(r"demo_\d+_.+\..+")
+pattern = re.compile(r"\d+_.+\..+")
 
 files = sorted(
     (p for p in Path(".").iterdir() if p.is_file() and pattern.fullmatch(p.name)),
@@ -14,8 +14,8 @@ print(f"Found {len(files)} files")
 # Build the new names, preserving everything after the original number.
 renames = []
 for i, path in enumerate(files, start=1):
-    suffix = path.name.split("_", 2)[2]
-    target = path.with_name(f"demo_{i:02d}_{suffix}")
+    suffix = path.name.split("_", 1)[1]
+    target = path.with_name(f"{i:02d}_{suffix}")
     renames.append((path, target))
 
 # Avoid overwriting any file not included in this rename operation.

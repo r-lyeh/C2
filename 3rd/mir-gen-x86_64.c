@@ -1,5 +1,5 @@
 /* This file is a part of MIR project.
-   Copyright (C) 2018-2024 Vladimir Makarov <vmakarov.gcc@gmail.com>.
+   Copyright (C) 2018-2026 Vladimir Makarov <vmakarov.gcc@gmail.com>.
 */
 
 #include <limits.h>
@@ -1691,6 +1691,12 @@ static struct pattern patterns[] = {
   {MIR_DNEG, "r 0", "66 Y 0F 57 r0 c8000000000000000", 0}, /* xorpd r0,0x8000000000000000 */
   {MIR_LDNEG, "mld mld", "DB /5 m1; D9 E0; DB /7 m0", 0},  /* fld m1; fchs; fstp m0 */
 
+  /* C²: square root; pxor first breaks the dependency on r0's old value (as cvtss2sd's) */
+  {MIR_FSQRT, "r 0", "F3 Y 0F 51 r0 R1", 0},                   /* sqrtss r0,r0 */
+  {MIR_FSQRT, "r r", "66 Y 0F EF r0 R0; F3 Y 0F 51 r0 R1", 0}, /* pxor r0,r0; sqrtss r0,r1 */
+  {MIR_DSQRT, "r 0", "F2 Y 0F 51 r0 R1", 0},                   /* sqrtsd r0,r0 */
+  {MIR_DSQRT, "r r", "66 Y 0F EF r0 R0; F2 Y 0F 51 r0 R1", 0}, /* pxor r0,r0; sqrtsd r0,r1 */
+
   IOP (MIR_ADD, "03", "01", "83 /0", "81 /0") /* x86_64 int additions */
 
   {MIR_ADD, "r r r", "X 8D r0 ap", 0},   /* lea r0,(r1,r2)*/
@@ -2915,8 +2921,8 @@ static const char *nop_pats[] = {
   "",
   "\x90" /* 1:nop */,
   "\x66\x90", /* 2: xchg ax,ax */
-  "\x0f\x1f\xc0" /* 3:nopl eax */,
-  "\x48\x0f\x1f\xc0" /* 4:nop rax */,
+  "\x0f\x1f\x00" /* 3: nopl (%rax) */,
+  "\x0f\x1f\x40\x00" /* 4: nopl 0x0(%rax) */,
   "\x0f\x1f\x44\x00\x00" /* 5: nopl 0x0(%rax,%rax,1) */,
   "\x66\x0f\x1f\x44\x00\x00" /* 6: nopw   0x0(%rax,%rax,1) */,
   "\x0f\x1f\x80\x00\x00\x00\x00" /* 7: nopl 0x0(%rax) */,

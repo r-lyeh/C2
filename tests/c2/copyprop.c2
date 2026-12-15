@@ -1,0 +1,34 @@
+// copy propagation (our own IR): `op _t, ...; mov v, _t` becomes `op v, ...`, and `mov _t, r; op .._t..`
+// becomes `op ..r..`, for a temporary written once and read once.  Each case keeps a copy that must stay
+// (an old value used twice, a swap, values made two ways) or reads what it writes
+#include <stdio.h>
+// shape: count's inner loop under 13 instructions      (unrolled 4 times: k++ one add, s += k one add, the test)
+int count(int n) { int s = 0; for (int k = 0; k < n; k++) s += k; return s; }
+int post(int k) { int a = k++; return a * 10 + k; }      // the old value, read twice
+int pre(int k) { int a = ++k; return a * 10 + k; }
+void swap(int *x, int *y) { int t = *x; *x = *y; *y = t; }
+int swapped(int a, int b) { int t = a; a = b; b = t; return a * 10 + b; }
+void copy(char *d, const char *s) { while ((*d++ = *s++)) {} }
+double dsum(double *v, int n) { double s = 0; for (int i = 0; i < n; i++) s += v[i] * 2; return s; }
+float fsum(float a, float b) { float t = a; a = a + b; return a * t; }
+int pick(int c, int x, int y) { int r = c ? x + 1 : y - 1; return r * r; }
+int self(int x) { x = x * x + x; x -= 3; return x; }
+long widen(int a, int b) { long r = (long)a * b; r += a; return r; }
+int main(void) {
+    printf("count %d (45)\n", count(10));
+    printf("post %d pre %d (34 44)\n", post(3), pre(3));
+    int x = 1, y = 2;
+    swap(&x, &y);
+    printf("swap %d %d (2 1)\n", x, y);
+    printf("swapped %d (21)\n", swapped(1, 2));
+    char buf[8];
+    copy(buf, "hello");
+    printf("copy %s (hello)\n", buf);
+    double v[3] = {1, 2, 3.5};
+    printf("dsum %g (13)\n", dsum(v, 3));
+    printf("fsum %g (10)\n", fsum(2, 3));
+    printf("pick %d %d (16 1)\n", pick(1, 3, 9), pick(0, 3, 2));
+    printf("self %d (17)\n", self(4));
+    printf("widen %ld (100000005)\n", widen(5, 20000000));
+    return 0;
+}

@@ -1,0 +1,1 @@
+a variable-length array past the first dimension (int a[][n], int (*p)[n]): not supported (optional in C11; MSVC has none)

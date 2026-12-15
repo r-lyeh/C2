@@ -1,0 +1,4 @@
+// a name neither the struct nor its supers have: the struct's own name in the message
+struct A { int x; };
+struct B { A super; int y; };
+int main() { B b = {0}; return b.z; }

@@ -1,5 +1,5 @@
 /* This file is a part of MIR project.
-   Copyright (C) 2018-2024 Vladimir Makarov <vmakarov.gcc@gmail.com>.
+   Copyright (C) 2018-2026 Vladimir Makarov <vmakarov.gcc@gmail.com>.
 */
 
 #ifndef MIR_VARR_H
@@ -66,7 +66,7 @@ static inline void MIR_VARR_NO_RETURN mir_varr_error (const char *message) {
 
 #define VARR_DEFAULT_SIZE 64
 
-/* Vector of pointer to object.  */
+/* Vector of T objects.  */
 #define DEF_VARR(T)                                                                           \
   VARR_T (T);                                                                                 \
                                                                                               \

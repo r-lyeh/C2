@@ -1,0 +1,4 @@
+// .c2 inheritance takes only a first member named `super`: elsewhere it lends nothing
+struct Pair { int a, b; };
+struct NotFirst { int k; Pair super; };
+int main() { NotFirst n = {0}; return n.a; }

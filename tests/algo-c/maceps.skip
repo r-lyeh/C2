@@ -1,0 +1,1 @@
+%g of a tie (1.015625 to 6 digits): c2's printf (stb_sprintf) rounds half up, glibc half to even

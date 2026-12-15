@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 REFS = os.path.join(HERE, 'refs')
 c2 = os.path.join(ROOT, 'c2.exe' if os.name == 'nt' else 'c2')
-DEMOS = ['demo_01_no_includes', 'demo_09_characters', 'demo_36_strings', 'demo_45_serialization', 'demo_64_units']
+DEMOS = ['01_no_includes', '09_characters', '37_strings', '49_serialization', '68_units']
 
 
 def translate(name, target):

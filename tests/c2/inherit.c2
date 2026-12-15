@@ -1,0 +1,59 @@
+// .c2 inheritance: a first member that is a struct named `super` lends its fields and methods (down a
+// chain), the struct's own hiding them; construction and designators fill super's fields; a pointer to
+// the struct is one to its super; const, arrow, a struct in registers, a method calling its super's;
+// a by-value method called through a pointer (T_f(T t) for p.f(): *p)
+#include <stdio.h>
+struct Shape { const char *name; int x, y; };
+void Shape_move(Shape *s, int dx, int dy) { s.x += dx; s.y += dy; }
+const char *Shape_kind(const Shape *s) { return "shape"; }
+int Shape_area(Shape s) { return 0; }
+struct Rect { Shape super; int w, h; };
+int Rect_area(Rect r) { return r.w * r.h; }
+struct Square { Rect super; int tag; };
+const char *Square_kind(const Square *s) { return "square"; }
+int Square_area(Square s) { return s.super.area() + 1000; }   // its own, calling the one it hides
+void show(Shape *s) { printf("%s at %d,%d\n", s.name, s.x, s.y); }
+
+struct Named { int x; };
+struct Point { Named super; int x; };                 // its own x hides super's
+
+struct Pair { int a, b; };
+int Pair_sum(Pair p) { return p.a + p.b; }
+struct Pair3 { Pair super; int c; };
+
+struct NotFirst { int k; Pair super; };               // not the first member: no inheritance
+int main() {
+    Square q = Square("q", 1, 2, 3, 3, 7);
+    q.move(10, 20);
+    printf("%s %d %d %d %d %d\n", q.name, q.x, q.y, q.w, q.h, q.tag);
+    printf("%s %d %s %d\n", q.kind(), q.area(), q.super.kind(), q.super.area());
+    Square *p = &q;
+    p.move(1, 1);
+    p->move(1, 1);
+    q.x = 100; p.w = 5;
+    printf("%d %d %d\n", q.super.super.x, q.area(), p.area());       // p.area(): Square_area(*p)
+    show(&q);
+    Shape *b = &q;
+    Rect *r = p;
+    printf("%d %d\n", b.x, r.w);
+    const Square c = q;
+    printf("%s %d\n", c.kind(), c.y);
+
+    Point pt = {.x = 5};
+    pt.super.x = 9;
+    printf("%d %d\n", pt.x, pt.super.x);
+
+    Pair3 t = Pair3(1, 2, 3);                         // (small: may live in registers)
+    t.b += 10;
+    printf("%d %d\n", t.sum() + t.c, t.a);
+    Pair3 u = {.c = 4, .a = 6};
+    printf("%d %d %d\n", u.a, u.b, u.c);
+
+    Pair *pp = &t.super;                              // a by-value method through a pointer: *pp
+    const Pair3 *cp = &t;
+    printf("%d %d %d\n", pp.sum(), pp->sum(), cp.sum());
+
+    NotFirst nf = {1, {2, 3}};
+    printf("%d %d\n", nf.k, nf.super.sum());
+    return 0;
+}

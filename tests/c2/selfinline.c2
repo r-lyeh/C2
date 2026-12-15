@@ -1,0 +1,27 @@
+// a recursive function's calls to itself compiled into it (-O2): several parameters, two calls, a
+// void one, a double one, a pointer one, and recursion through results that aren't accumulated
+// shape: fib calls fib at least 1 time
+// shape: fib over 40 instructions      (its call compiled into it three times: 16 without)
+// shape: binom over 40 instructions    (two calls: one level each)
+// shape: fib under 80 instructions
+#include <stdio.h>
+
+int fib(int n) { if (n < 2) return n; return fib(n - 2) + fib(n - 1); }
+long ack(long m, long n) {
+    if (m == 0) return n + 1;
+    if (n == 0) return ack(m - 1, 1);
+    return ack(m - 1, ack(m, n - 1));
+}
+int gcd(int a, int b) { return b ? gcd(b, a % b) : a; }
+int depth;
+void walk(int n) { if (n <= 0) return; depth++; walk(n - 1); depth += 2; }
+double half(double x, int k) { if (k == 0) return x; return half(x, k - 1) / 2; }
+int len(const char *s) { if (!*s) return 0; return 1 + len(s + 1); }
+int binom(int n, int k) { if (k == 0 || k == n) return 1; return binom(n - 1, k - 1) + binom(n - 1, k); }
+int main() {
+    for (int i = 0; i < 25; i += 4) printf("%d ", fib(i));
+    printf("\n%ld %ld %d\n", ack(2, 3), ack(3, 3), gcd(1071, 462));
+    walk(10);
+    printf("%d %g %d %d\n", depth, half(80, 4), len("recursion"), binom(12, 5));
+    return 0;
+}

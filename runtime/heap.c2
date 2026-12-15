@@ -250,20 +250,31 @@ static void *slot_call(int s, void *p, size_t n, size_t opts) {
     if (o < 0) return __c2_libc_realloc(p, n);
     return slot_realloc(o, p, n, opts);
 }
-#define HEAP_T_(i) static void *heap_t##i(void *p, size_t n, size_t o) { return slot_call(i, p, n, o); }
+// heap_t00..heap_t77: the slot in octal (heap_t10: slot 8; 0##i, an octal literal)
+#define HEAP_T_(i) static void *heap_t##i(void *p, size_t n, size_t o) { return slot_call(0##i, p, n, o); }
 #define HEAP_T8_(i) HEAP_T_(i##0) HEAP_T_(i##1) HEAP_T_(i##2) HEAP_T_(i##3) HEAP_T_(i##4) HEAP_T_(i##5) HEAP_T_(i##6) HEAP_T_(i##7)
 HEAP_T8_(0) HEAP_T8_(1) HEAP_T8_(2) HEAP_T8_(3) HEAP_T8_(4) HEAP_T8_(5) HEAP_T8_(6) HEAP_T8_(7)
-#define HEAP_A8_(i) heap_t##i##0, heap_t##i##1, heap_t##i##2, heap_t##i##3, heap_t##i##4, heap_t##i##5, heap_t##i##6, heap_t##i##7
-static allocator heap_thunk[HEAP_SLOTS_] = {HEAP_A8_(0), HEAP_A8_(1), HEAP_A8_(2), HEAP_A8_(3), HEAP_A8_(4), HEAP_A8_(5), HEAP_A8_(6), HEAP_A8_(7)};
+#define HEAP_A_(i) t[0##i] = heap_t##i;
+#define HEAP_A8_(i) HEAP_A_(i##0) HEAP_A_(i##1) HEAP_A_(i##2) HEAP_A_(i##3) HEAP_A_(i##4) HEAP_A_(i##5) HEAP_A_(i##6) HEAP_A_(i##7)
+// filled as slots are first used (slot 0 in heap(), 1 by heap_bottom, the rest by allocator_new): a
+// program with no allocators of its own then doesn't compile them (a function's address taken compiles
+// it).  (No initializer: a module's global initializers may run after allocators were made.)
+static void heap_thunks(void) {
+    if (heap_thunk[1]) return;
+    allocator *t = heap_thunk;                           // (assigned, not a table: it may run before initializers)
+    HEAP_A8_(0) HEAP_A8_(1) HEAP_A8_(2) HEAP_A8_(3) HEAP_A8_(4) HEAP_A8_(5) HEAP_A8_(6) HEAP_A8_(7)
+}
 
 static int heap_slot_of(allocator a) {
-    for (int i = 0; i < HEAP_SLOTS_; i++) if (heap_thunk[i] == a) return heap_slots[i].live ? i : -1;
+    for (int i = 0; a && i < HEAP_SLOTS_; i++) if (heap_thunk[i] == a) return heap_slots[i].live ? i : -1;
     return -1;
 }
 
 // your own allocator: fn is asked for malloc (p NULL: size bytes, aligned to opts' alignment; zeroing
 // isn't needed) and free (size 0) only; NULL when all 63 slots are taken
 [[export]] allocator allocator_new(allocator_fn fn, void *ud, const char *name = "allocator") {
+    heap_bottom();                                       // (a host's allocator first: slot 1)
+    heap_thunks();
     for (int i = 1; i < HEAP_SLOTS_; i++)                // (slot 0: the heap's aligned blocks)
         if (!heap_slots[i].live) {
             heap_slot *h = &heap_slots[i];
@@ -277,7 +288,10 @@ static allocator heap_bottom(void) {
     if (!heap_base_done) {
         heap_base_done = true;
         allocator h = __c2_host_allocator();
-        if (h) heap_base = allocator_new(host_fn, h, "host");
+        if (h) {                                         // slot 1 (allocator_new asks for this first)
+            heap_slots[1] = (heap_slot){host_fn, h, "host", heap_slots[1].gen + 1, true};
+            heap_base = heap_thunk[1] = heap_t01;
+        }
     }
     return heap_base ? heap_base : heap;
 }
@@ -335,7 +349,7 @@ static void *heap_aligned_fn(void *ud, void *p, size_t n, size_t opts) {   // sl
 }
 [[export]] void *heap(void *p, size_t size, size_t opts = ALLOC_FLAG_DEFAULT) {
     size_t n = size;
-    if (!heap_slots[0].live) heap_slots[0] = (heap_slot){heap_aligned_fn, NULL, "heap", 1, true};
+    if (!heap_slots[0].live) heap_slots[0] = (heap_slot){heap_aligned_fn, NULL, "heap", 1, true}, heap_thunk[0] = heap_t00;
     if (n >= (size_t)-16) {
         if (n == (size_t)-3) return "heap";
         if (n == (size_t)-2) {                           // a block's usable size: ours (the aligned ones), the C library's

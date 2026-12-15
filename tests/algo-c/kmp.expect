@@ -1,0 +1,7 @@
+pattern[0] = A, next[1] = 0
+pattern[1] = B, next[2] = 0
+pattern[2] = C, next[3] = 0
+pattern[3] = A, next[4] = 1
+pattern[4] = B, next[5] = 2
+pattern[5] = A, next[6] = 1
+position("ABCABCABABC", "ABCABA") = 3

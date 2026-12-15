@@ -1,0 +1,71 @@
+From 4fce290020cb1755e0c5005ecc0466e78f41b5a5 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 19:33:43 +0100
+Subject: [PATCH] scan: accept subnormal floating constants
+
+strtof, strtod and strtold set errno to ERANGE on underflow as well as on
+overflow (glibc does for any subnormal result), so since "scan: report an
+error for malformed numeric literals" a valid constant such as
+9.9999461e-41f was rejected with "numeric constant out of range".  Keep
+the error for an overflow (the result is +-HUGE_VAL, HUGE_VALF or
+HUGE_VALL) and accept underflow, as C compilers do.
+
+mir-tests/scan-number-test.c: subnormal and underflowing constants scan
+cleanly; overflowing float and double constants are still errors.
+---
+ mir-tests/scan-number-test.c | 8 ++++++++
+ mir.c                        | 8 +++++++-
+ 2 files changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/mir-tests/scan-number-test.c b/mir-tests/scan-number-test.c
+index 50a05bca..14bd9d62 100644
+--- a/mir-tests/scan-number-test.c
++++ b/mir-tests/scan-number-test.c
+@@ -126,10 +126,18 @@ int main (void) {
+     "m: module\nf: func\n  local i64:x\n"
+     "  mov x, 99999999999999999999999999999999\n  ret\nendfunc\nendmodule\n",
+     "out of range");
++  expect_error ("m: module\nf: func\n  local d:d\n  dmov d, 1e400\n  ret\nendfunc\nendmodule\n",
++                "out of range");
++  expect_error ("m: module\nf: func\n  local f:f\n  fmov f, 1e50f\n  ret\nendfunc\nendmodule\n",
++                "out of range");
+ 
+   /* Well-formed literals must still scan cleanly. */
+   expect_ok ("m: module\nf: func\n  local i64:x\n  mov x, 011\n  ret\nendfunc\nendmodule\n");
+   expect_ok ("m: module\nf: func\n  local d:d\n  dmov d, 1.5e10\n  ret\nendfunc\nendmodule\n");
++  /* an underflow is a valid constant (strtof/strtod set ERANGE for a subnormal result) */
++  expect_ok ("m: module\nf: func\n  local f:f\n  fmov f, 9.9999461e-41f\n  ret\nendfunc\nendmodule\n");
++  expect_ok ("m: module\nf: func\n  local d:d\n  dmov d, 4.9406564584124654e-324\n  ret\nendfunc\nendmodule\n");
++  expect_ok ("m: module\nf: func\n  local d:d\n  dmov d, 1e-400\n  ret\nendfunc\nendmodule\n");
+ 
+   /* ... and evaluate to the right values. */
+   expect_value ("  mov a, 011\n  mov b, 0x20\n  add a, a, b\n", 41); /* 9 + 32 */
+diff --git a/mir.c b/mir.c
+index db003d2e..3558c4e4 100644
+--- a/mir.c
++++ b/mir.c
+@@ -91,6 +91,7 @@ static void util_error (MIR_context_t ctx, const char *message);
+ #include <stdarg.h>
+ #include <inttypes.h>
+ #include <float.h>
++#include <math.h>
+ #include <ctype.h>
+ #include <limits.h>
+ 
+@@ -6256,7 +6257,12 @@ static void scan_token (MIR_context_t ctx, token_t *token, int (*get_char) (MIR_
+                                                           : strtoull (repr, &end, base));
+         }
+         mir_assert (*end == '\0');
+-        if (errno != 0) scan_error (ctx, "numeric constant out of range");
++        /* strtof/strtod/strtold also set ERANGE for an underflow (glibc: any subnormal result), which
++           is a valid constant: only an overflow is out of range */
++        if (errno != 0 && !(float_p && token->u.f != HUGE_VALF && token->u.f != -HUGE_VALF)
++            && !(double_p && token->u.d != HUGE_VAL && token->u.d != -HUGE_VAL)
++            && !(ldouble_p && token->u.ld != HUGE_VALL && token->u.ld != -HUGE_VALL))
++          scan_error (ctx, "numeric constant out of range");
+         return;
+       } else {
+         VARR_PUSH (char, temp_string, '\0');
+-- 
+2.43.0
+

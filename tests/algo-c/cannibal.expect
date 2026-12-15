@@ -1,0 +1,52 @@
+解 1
+   0  MMM CCC  /         
+   1  MMM C    /      CC 
+   2  MMM CC   /      C  
+   3  MMM      /      CCC
+   4  MMM C    /      CC 
+   5  M   C    /  MM  CC 
+   6  MM  CC   /  M   C  
+   7      CC   /  MMM C  
+   8      CCC  /  MMM    
+   9      C    /  MMM CC 
+  10      CC   /  MMM C  
+  11           /  MMM CCC
+解 2
+   0  MMM CCC  /         
+   1  MMM C    /      CC 
+   2  MMM CC   /      C  
+   3  MMM      /      CCC
+   4  MMM C    /      CC 
+   5  M   C    /  MM  CC 
+   6  MM  CC   /  M   C  
+   7      CC   /  MMM C  
+   8      CCC  /  MMM    
+   9      C    /  MMM CC 
+  10  M   C    /  MM  CC 
+  11           /  MMM CCC
+解 3
+   0  MMM CCC  /         
+   1  MM  CC   /  M   C  
+   2  MMM CC   /      C  
+   3  MMM      /      CCC
+   4  MMM C    /      CC 
+   5  M   C    /  MM  CC 
+   6  MM  CC   /  M   C  
+   7      CC   /  MMM C  
+   8      CCC  /  MMM    
+   9      C    /  MMM CC 
+  10      CC   /  MMM C  
+  11           /  MMM CCC
+解 4
+   0  MMM CCC  /         
+   1  MM  CC   /  M   C  
+   2  MMM CC   /      C  
+   3  MMM      /      CCC
+   4  MMM C    /      CC 
+   5  M   C    /  MM  CC 
+   6  MM  CC   /  M   C  
+   7      CC   /  MMM C  
+   8      CCC  /  MMM    
+   9      C    /  MMM CC 
+  10  M   C    /  MM  CC 
+  11           /  MMM CCC
