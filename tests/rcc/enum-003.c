@@ -1,0 +1,9 @@
+#include <stdio.h>
+
+enum e {a} v1;
+enum __attribute((packed)) e v2;
+enum e __attribute((packed)) v3; // warning
+int main() {
+	printf("%d %d %d %d\n", (int)sizeof(enum e), (int)sizeof(v1), (int)sizeof(v2), (int)sizeof(v3));
+	return 0;
+}

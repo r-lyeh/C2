@@ -80,7 +80,8 @@ void string_setlen_(string *str, size_t l) {
         str.l.buffer[l] = '\0';
     } else {
         str.s.size = l;
-        str.s.buffer[l] = '\0'; // l == 23: the '\0' lands on the size byte (size 0, buffer[0] != 0)
+        char *text = str.s.buffer;
+        text[l] = '\0';         // l == 23: the '\0' lands on the size byte (size 0, buffer[0] != 0)
     }
 }
 

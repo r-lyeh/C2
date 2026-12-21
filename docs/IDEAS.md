@@ -39,7 +39,15 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   particles call `sqrt` (MIR has no square-root instruction: a call, with every xmm register saved around
   it; gcc: one `sqrtsd`), fib and method-call pay for calls (MIR's go through a thunk), sieve's stores
   through a constant address (`movabs` each time).  Done since: MIR's `dsqrt` / `fsqrt` (nbody 0.55x
-  to 0.83x).  The other targets have them too, and the pull request is ready (3rd/mir-patches/).  Next here: (f)
+  to 0.83x).  The other targets have them too, and the pull request is ready (3rd/mir-patches/).  Dec/2026,
+  measured, against what's said above: calls through a thunk cost fib nothing (once linked, MIR makes
+  direct calls direct); only calls through a function's pointer take the extra jump (method-call 8%), and
+  storing the function's own address instead has to reach every address held (code, static tables,
+  `C2_get`, `[[persist]]`, the REPL's later links) or `f == g` breaks: not worth it.  fib: deeper than three
+  levels gains nothing (4 to 8: 1.01 to 1.08 s): registers run out; gcc without inlining takes 1.78 s, c2
+  1.02.  sieve: mostly branches mispredicted in short loops.  Done: float constants out of loops, one
+  test per four rounds.  A single benchmark's time moves ~5% with where its code lands: compare medians over
+  a few paddings.  Next here: (f)
   the ways out (destructors, defers) compiled once each and shared by every exit, in the IR (today a
   defer is compiled again at each exit; a function's code size and compile time, not its speed: (L),
   each exit kind needs its own end of the chain); (g) the stale checks need facts along paths
@@ -94,13 +102,19 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   Rejected on the way: c2.h including MIR (one file to build): mir.c and mir-gen.c can't share a
   translation unit (the same VARR types, target tables, and macros over each other's fields) without
   a patch kept over MIR's own sources.
-- **Fuzzing, the rest** (S): CI runs Csmith weekly (.github/workflows/ci.yml); YARPGen there too, and
-  C-Reduce on what it finds.
+- **Fuzzing, the rest** (S): `tests/fuzz.py` writes its own programs since Dec/2026 (`fuzzgen.py`) *(MR)*, in C.  Left: in CI on the
+  three OSes, next to its weekly Csmith run; .c2 programs (methods, containers, defer, strings: no reference, so each
+  way of running them against the others); YARPGen in CI.
 - **Crash containment, the rest**: a cheaper `C2_set_debug` (one store per call, the line from the
-  return address: ~1.8x today on numeric loops); the Windows path of `C2_guard` run on Windows.
+  return address; Dec/2026: locals in registers too, MIR at -O2: array 2.6x the plain time, was 6.2x; heapsort
+  1.4x, matrix 4.8x; what's left is each statement's store of its line and its hook check); the Windows path of `C2_guard` run on Windows.
 - **Safe mode** (L): bounds-checked pointers and arrays, null checks, overflow and shift traps,
   inserted by the compiler (2-3x slower).  Start with the cheap ones (null, division, array indexes with
   a known length, `array(T)` indexes against their count).
+  Begun Dec/2026 as `-gg` *(MR)*, a level above `-g` (`C2_set_debug(c2, 2)`), whose call stack a failed check
+  shows: `array(T)` indexes against their count, C arrays' against the length in their type; NULL pointers
+  and NULL function pointers named; in .c files signed overflow and shift counts (C² defines both: they wrap).
+  Left: raw pointers, whose lengths aren't known (`int *p`): a heap block's could be looked up; freed blocks.
 - **More save formats** (M each) *(MR)*: INI (sections are the top struct's fields), CSV (an array of
   structs, a row each), msgpack (a transport).  Each a writer and a reader over the same tables and the
   `runtime/doc` tree.
@@ -132,10 +146,31 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   - **A parse API** (L): the syntax tree with positions (C² compiles in one pass: a second representation).
   - **Editor support** (M-L): a header for clangd spelling the extensions as macros, then a language
     server (diagnostics first).
-- **A debugger, the rest**: hooks, breakpoints, frames and locals are done (`C2_set_hook`...).  Open:
-  watch expressions (Eval, above); the Debug Adapter Protocol from the host (a small server in c2.h), so
-  VS Code or Visual Studio show breakpoints, variables and the stack; native JIT frames for gdb would
-  need MIR to emit DWARF/PDB (not soon; `c2 -C` output with `#line` already works in gdb).
+- **A debugger in VS Code** (L) *(MR: TODO, designed Dec/2026, not begun)*.  The engine is there (`C2_set_hook`,
+  `C2_breakpoint`, `C2_frame`, `C2_local`: breakpoints, stepping, the stack, locals).  The design:
+  - VS Code <- stdin/stdout -> `c2 -dap` (a relay, which VS Code starts) <- a localhost socket -> the script or
+    game (the server, in c2.h).  Both ends are c2: no Python, no Node.  The Debug Adapter Protocol, so Vim,
+    Emacs and Visual Studio can use the same relay.  A process of its own: it outlives a script's crash,
+    and shows its stack.
+  - The server: `C2_debug_listen(c2, 4711)`, off unless called, localhost only; in c2.h, left out with
+    `C2_NO_DEBUGGER` (to confirm: there, or in a c2_debug.h).  Its socket thread only reads messages, queues them
+    and sets a flag: it never touches the script.  The script's thread, paused in the hook, answers.  No
+    breakpoints set: the hook is off (-g alone: 1.4x to 5x, see Crash containment; a socket polled in a line
+    hook: 106x).
+  - The extension: a package.json, no code ("to debug .c2, run c2 -dap"), and .c2 coloured as C.  First
+    `c2 -vscode` copies it into VS Code's extensions folder (only when asked); the Marketplace later (a
+    publisher account).
+  - To add to the engine: (1) types in the -g frames, to open values (today a struct is `{...}`, an array its
+    address): the largest part; (2) Pause: the hook's flag is the script thread's own, the socket thread
+    needs a way to set it; (3) threads: a hook is one thread's, so a script's own threads see no
+    breakpoints (the main one first, said so).
+  - In stages, each usable: 1. launch, breakpoints, step, stack, simple locals, printf in VS Code's console;
+    2. structs, arrays, strings, maps opened, values edited; 3. attach to a running game, Pause, breakpoints
+    kept across hot reload, a host's callback to go on drawing while paused; 4. conditional breakpoints,
+    watch expressions (Eval, below), threads.
+  - To check: c2 on the PATH (or its place in a setting); Windows' firewall prompt (localhost shouldn't).
+  - Besides: native JIT frames for gdb would need MIR to emit DWARF/PDB (not soon; `c2 -C` output with
+    `#line` already works in gdb).
 - **[[math(fast)]]** (M): faster math functions where there are (SIMD over arrays, approximations with a
   stated error, the CPU's instructions); today it warns and uses the C library's.
 - **The runtime inside c2**: one file to ship, the runtime always matching the compiler.  A generated
@@ -212,14 +247,6 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   (`bk.type_only` across the whole unit) and a token log.  Cost: the front end only (~1/5 of a compile
   today; the runtime's part comes from the snapshot).
 
-- **printf's exact digits** (S-M) *(MR)*: c2's printf is stb_sprintf's (the same output on every
-  platform, faster than MSVC's).  It stops being exact past 17 significant digits (`%f` of 1.4e19:
-  ...130 where glibc and Windows' UCRT print ...128) and rounds a tie half up (`%g` of 1.015625: 1.01563;
-  glibc 1.01562, half to even).  Precisions past 15 already go to the system's printf.  The way: an
-  exact path in stb's float formatting (big-integer digits when the value has more than 17, ties to
-  even), as a patch over 3rd/stb_sprintf.h kept small, or the system's printf for `%f` of values past
-  1e17 too.  It changes what printf prints, on every platform: decide first.  (algo-c/maceps,
-  lacc/convert-unsigned-float are skipped for it.)
 - **Variable-length arrays past the first dimension** (L): `int a[][n]`, `int (*p)[n]`, `sizeof(int [n])`,
   `int arr[n][m]` (c2 takes a variable first dimension only).  Types whose size is known at run time:
   each dimension an expression evaluated once where the type is met, kept in a hidden local, and
@@ -236,6 +263,55 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   (errors point at the real line).  Expected cost ~10-20% of the front end, small next to MIR's codegen.
   Kept instead: destructuring and for-each write the C they stand for and read it (as a macro would);
   generics keep their bodies as text, read again per version (as templates are).
+- **A less trusted MIR** (L), for 1.0.5 *(MR)*: MIR miscompiled three times at `-O2` (3rd/mir-patches/0001 to 0003),
+  both in optional passes.  (1) A fuzzer for all of C² (-O0, -O2, -i, gcc), in CI on the three OSes; (2) value
+  numbering and loop motion in our own IR, then MIR's off, if the benchmarks hold (at `-O1` smallpt.c takes
+  12.1 s, not 5.6); (3) 3rd/mir* as our fork.
+- **What the imported tests found** (Dec/2026, tests/{rcc,tcc,cpp}/*.skip) *(MR)*, and is left.  Not reported: a struct, enum
+  or member defined twice, a function redeclared otherwise, `void` variables, static after non-static, duplicate
+  `_Generic` types.  Not taken: VLAs of two variable dimensions, `__label__`, zero-size arrays, `cleanup` in a function
+  with `goto`.  Ignored, with a warning: `packed`, `aligned`, `alias`, `mode`, `vector_size`, `musttail`.  `setjmp` /
+  `longjmp` are the host's, with a warning.
+- **Virtual memory for the runtime** *(MR)*, from gingerbill's "Memory Allocation Strategies", part 8 (gingerbill.org, 11/Dec/2026):
+  take addresses first (reserve), memory as it is used (commit).  By value for us:
+  - `arena_allocator(NULL, size)` (S): an arena that grows and never moves.  Ours has a buffer of a fixed size, the caller's.
+    Reserve `size` (a GB costs addresses only), commit 1 MB at a time; `arena_reset` may give the memory back after a peak.
+    The five calls (reserve, commit, decommit, release, protect; Windows and POSIX) go in heap.c2.
+  - `-gg`: guard pages (S/M): in `debug_allocator`, a block at the end of its pages and one without access after it: a write
+    past it stops at the instruction, in C libraries too (`memcpy`, SDL...), where our index checks don't see.
+  - Hot reload with a snapshot (M): the program's state in an arena at a fixed address, saved and restored as one block of
+    bytes, pointers and all (Handmade Hero's).  For development: files, sockets and function pointers aren't in it.
+  - An `array(T)` that never moves (S, after the first): its items' addresses stay good while it grows.
+  - Not for us, or not yet: tables indexed by a 32-bit id, a ring mapped twice, shared memory, mremap.
+- **OpenMP, the rest** (S each), if missed; `parallel for` is done in 1.0.4 *(MR)*.  `#pragma omp parallel { ... omp for ... }` (a
+  team that goes from loop to loop), `sections`, `task`; `omp_get_thread_num()` and its like from `<omp.h>`; `threadprivate`
+  (today it makes every loop of the file plain); `atomic` as one instruction, not a lock; `for (string s : names)` (a pointer, `for (auto *s : names)`, runs in parallel).
+- **Optimizations to add** (M each), for 1.0.5 *(MR)*: from reading github.com/dstogov/ir and MIR; the gain is c2's time with the
+  source changed by hand to what the pass would leave (x86-64, a loop over 4096 ints):
+  1-3. done in 1.0.4: fill and copy loops, `if (x) n++` without a branch, `/` and `%` by a constant.  Left of them: pointer
+     loops (`*p++ = 0`), small `?:` (min, max, cmov: MIR has none), 64-bit division (no high half of a product in MIR).
+     A branch whose result makes an address must stay (heapsort: 3x slower without);
+  4. a value only one branch uses, computed in it (sinking; ir's global code motion): 2.1x;
+  5. done in 1.0.4 (`ir_reduce`).  Left: the counter gone too, when only the loop's test needs it; unsigned counters;
+  6. x86's own instructions (MIR's patterns): `rol`, `add [mem], reg`;
+  7. done in 1.0.4 (`ir_unswitch`).
+  Then: an algebra table (ir has 1082 rules: `(x + 1) + 2`, `x & 255 & 15`...) and constant propagation through branches.
+  SSA form is there since 1.0.4 (`ir_ssa`), and with it 4 for what one branch uses, and part of the constants and the algebra
+  (`ssa_simplify`).  Next: 6, and MIR at its -O1 behind it: all of minilua compiled 16% sooner, but loops of doubles run
+  up to 3 times slower (particles), which has to be understood first.
+- **Other backends** (L), for 1.0.5 *(MR)*: MIR stays the default; others are compiled in with a make flag
+  (`make BACKENDS="ir qbe"`: `-DC2_BACKEND_IR`...) and picked with `c2 -backend ir`.  The seam is `ir_flush` /
+  `ir_out`: a function's IR, whole.  MIR keeps the data, imports, linking, thunks and `-i`; a backend gives a
+  function's code and the thunk points at it, and a function it can't do (long double, a struct's ABI) stays
+  MIR's.  Compared on: the test suites, the fuzzer (each backend against the others), tests/bench.py, time to
+  the first result, peak memory, size.  Looked at Dec/2026, none run with C² yet:
+  - github.com/dstogov/ir first: PHP's JIT since 8.4; C, MIT, in memory; x86-64 (SysV, Windows), arm64; its own
+    numbers: 0.96x of gcc -O2 on 18 programs, most of them ours.  SSA: our registers as its VARs (its mem2ssa).
+    No long double, structs by value in registers not done (its TODO), "not a stable product yet".
+  - QBE 1.3 second, for executables: text in, assembly out, so `as` and a linker (mingw's on Windows), no JIT;
+    x86-64, arm64, riscv64.  63% of gcc -O2 on CoreMark (its notes); no inlining (ours is before it).
+  - tinygen: objects with debug info, below.  Not now: Cranelift (Rust), LLVM (its library is 117 MB) and
+    libgccjit (`c2 -C` reaches both compilers), TPDE (C++, LLVM, no Windows), TinyCC (it takes C, not an IR; LGPL).
 - **Native executables with debug info** (L), Dec/2026 *(MR)*: object files (ELF, Mach-O, COFF) with DWARF /
   CodeView, so a C² program is debugged as itself (today: `c2 -C`, then a C compiler).  github.com/bbodi/tinygen
   does that (x86-64 and arm64; no JIT, so beside MIR, not instead of it); young yet (Dec/2026: no releases).
@@ -361,11 +437,9 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   `index`, `time`...): drop the obscure ones from the `.c2` prelude, and let a file-scope definition
   shadow a prelude declaration the file never uses; a test for `struct stat` and `stat()`.
 ### 5. Decided against, or on hold
-- **The allocators' stack and counters per thread** (M), on hold, Dec/2026 *(MR)*: C² programs run one thread
-  (no atomics, no C11 threads; `try`/`throw`, coroutines and the stale checks are one copy each too).  One
-  piece alone wouldn't make a threaded program safe: it goes with C² threads, if they come (the host's
-  thread-local block for the runtime's state, `__c2_thread()`, and atomic counters once a second thread
-  shows up).
+- **The allocators' stack and counters per thread** (M), done Dec/2026 with `<threads.h>` (1.0.4, see the
+  changelog): a stack per thread, the counters locked once a second thread starts.  Left: `intern.c2`'s
+  table is one thread's; an arena shared by threads is the program's to lock.
 - **The block's word in 8 bytes, not a 16-byte pad**, Dec/2026 *(MR)*: the pad holds two words, the owner
   (48 random bits, generation, slot) and the size asked for (`realloc`'s copy, `allocator_size`,
   `used`); one word can't hold both, and 16-aligned blocks need the 16 bytes anyway.  8 bytes a block

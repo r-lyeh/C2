@@ -5,13 +5,16 @@ been sent upstream.  When updating a library, keep these unless upstream has the
 
 | File | Change | Upstream |
 |---|---|---|
-| `mir.c` | the scanner's "numeric constant out of range" only for an overflow, not a subnormal float | ready: pull request 4 below |
-| `mir.h`, `mir.c`, `mir-interp.c`, `mir-gen-*.c` (all five targets) | `fsqrt` / `dsqrt`, square roots in one instruction | ready: pull request 5 below |
+| `mir.c` | the scanner's "numeric constant out of range" only for an overflow, not a subnormal float | ready: patch 0009 below |
+| `mir.h`, `mir.c`, `mir-interp.c`, `mir-gen-*.c` (all five targets) | `fsqrt` / `dsqrt`, square roots in one instruction | ready: patch 0013 below |
+| `mir-gen.c` | LICM moves only the loop's own instructions (one after the loop went before it, ahead of its input) | ready: patch 0003 below |
+| `mir.h`, `mir.c`, `mir-gen.c` | `MIR_func`'s `max_opt`: a function's own highest optimization level (`-g`: the runtime's and huge ones at -O1) | ours |
+| `mir-gen.c` | dead-store and dead-code elimination keep accesses whose nonalias is `__c2v...` (volatile ones, and `-g`'s frame) | ours, with the next |
+| `mir-gen.c` | GVN's `expr_eq`/`expr_hash` tell memory apart by its alias and nonalias (as `mem_expr_eq` does): c2's volatile accesses, each with a nonalias of its own, are never merged | ours for now: a candidate for upstream, with a `volatile` flag on memory instead of tags |
 | `mir.c`, `mir-gen.c` | build guards at the top (NDEBUG, gcc's `no-tree-sra`, char signed), `return NULL` after an assert | ours: c2's build |
 | `mir-x86_64.c` | Windows lazy-generation stub: address offsets, and stack alignment at the hook call | upstream since Dec/2026 (ccdb2e4): ours dropped |
 | `mir-gen-aarch64.c` | Apple `va_start` skips the named arguments passed on the stack | upstream since Dec/2026 (b61570d): ours dropped |
-| `stb_sprintf.h` | `INT_MIN` / `LLONG_MIN` negated as unsigned (signed overflow, miscompiled at `-O2`) | not yet: worth sending (nothings/stb) |
-| `stb_sprintf.h` | `nan` / `inf` (and `NAN` / `INF` for `%E` `%G`), a NaN without its sign | ours: C's spelling where stb prints `NaN` / `Inf` on purpose |
+| `stb_sprintf.h` | a NaN prints without its sign | ours: x86's default NaN is negative, ARM's positive |
 | `minicoro.h` | none: v0.2.0 as released | |
 | `zloc.h` | none (C² supplies the missing functions in `runtime/tlsf.c2`) | not yet: issue 3 below (peterigz/zloc) |
 
@@ -26,28 +29,63 @@ out of range" whenever `strtof` / `strtod` / `strtold` set `errno`, but they set
 result too (glibc), so a valid `9.9999461e-41f` (FLT_TRUE_MIN-range, c2's tests/c2/mathf.c2) was refused.
 Now only an overflow (±HUGE_VAL*) is; integers are unchanged.
 
-**stb_sprintf.h, `INT_MIN`**.  `n64 = -i64` (and `-i`) overflows for the minimum value,
-undefined behaviour that gcc `-O2` turned into a wrong result; `0 - (stbsp__uint64)i64` is the same value
-without it.
+**stb_sprintf.h, NaN**.  A NaN's sign bit (x86's default NaN is negative, ARM's positive) printed `-nan`
+on one and `nan` on the other: it prints `nan` on both.  Not a bug in stb.  (`INT_MIN` and C's `nan` and
+`inf` were ours too; 2.0 has them.)
 
-**stb_sprintf.h, `nan` and `inf`**.  C's printf spells them `nan`, `inf`, `NAN`, `INF`; stb
-writes `NaN` and `Inf`, and a NaN's sign bit (x86's default NaN is negative, ARM's positive) printed
-`-nan` on one and `nan` on the other.  This one stays ours: it is what C prints, not a bug in stb.
+## Pull requests to send: vnmakarov/mir
 
-## Pull requests 4 and 5 (ready to send): vnmakarov/mir
+Patches on upstream's master (c2ae8a86), in `3rd/mir-patches/`, numbered in the order to send them: the most important first.
+Each applies alone.
 
-Both as patches on upstream's master (61e3b7e), each with a test, in `3rd/mir-patches/`:
+**Wrong results, silently:**
 
-- `0001-scan-accept-subnormal-floating-constants.patch`: the scanner's "numeric constant out of range"
+- `0001-mir-gen-combine-must-not-move-an-alloca.patch`: wrong code at -O2, silent: an alloca moved between a call and its
+  arguments on the stack.
+- `0002-mir-gen-GVN-a-copy-of-a-call-s-result-is-not-the-cal.patch`: a call with two results has one value
+  number, and copies of both took it: `x - y` and `y - x` became one.  c-tests/mir/two-results-copied.mir:
+  0, and 8 at `-O2` without the fix (x86_64).
+- `0003-mir-gen-LICM-don-t-move-insns-from-after-the-loop.patch`: `loop_licm` took the users of an invariant
+  instruction as candidates without checking that they're in the loop.  c-tests/mir/licm-after-loop.mir: 0,
+  and -42 at `-O2` without the fix (x86_64).
+
+**Windows: wrong values, crashes of the program:**
+
+- `0004-x86_64-Windows-floating-point-arguments-of-interpret.patch`: on Windows, a function run by the interpreter and
+  called from C got garbage for a `float` or `double` among its first four parameters.  No test in it: MIR's are
+  called through its own main (C²'s is in tests/c2-reload, `[interp]`: it passes on Windows with the fix).
+- `0005-x86_64-Windows-touch-each-page-when-the-stack-grows-.patch`: more than a page of locals could be an access violation
+  on Windows, which grows a stack one guard page at a time (C²'s tests pass on Windows with it, Dec/2026).
+
+**The generator crashes, or refuses valid code:**
+
+- `0006-mir-gen-insns-before-a-call-go-to-the-BB-of-the-insn.patch`: a crash of the generator, a struct by value in a call
+  that is the first insn of its BB (x86_64, aarch64, riscv64).
+- `0007-mir-gen-GVN-don-t-remove-a-phi-which-is-its-own-oper.patch`: in a loop never reached, `r = phi (r)` was taken
+  for a copy and freed while used: a crash of the generator, now and then (AddressSanitizer: always; the program
+  is in the message).
+- `0008-mir-gen-copy_prop-extensions-which-use-each-other-in.patch`: the same kind of loop as 0007's: `r = ext (r)`, or two
+  that use each other: a crash, or combining them for ever.
+- `0009-scan-accept-subnormal-floating-constants.patch`: the scanner's "numeric constant out of range"
   only for an overflow.  mir-tests/scan-number-test.c: subnormal and underflowing constants scan, float
   and double overflows are still errors (3 of its checks fail without the fix).
-- `0002-Add-FSQRT-and-DSQRT.patch`: the instructions on all five targets (x86_64, aarch64, ppc64, riscv64,
+- `0010-aarch64-more-than-4095-bytes-of-arguments-on-the-sta.patch`: "fatal failure in matching insn" for a call with
+  that many (a big struct by value).
+
+**Speed:**
+
+- `0011-mir-gen-combine-base-index-scale-when-the-base-is-a-.patch`: `A[i]` of a global array took four instructions, not
+  one memory operand: 1.3 times slower than of a parameter.
+- `0012-x86_64-no-false-dependency-in-the-result-of-a-compar.patch`: `x = a < b` waited for the old
+  value of x: conditional sums 1.8 times slower.
+- `0013-Add-FSQRT-and-DSQRT.patch`: the instructions on all five targets (x86_64, aarch64, ppc64, riscv64,
   s390x), the interpreter, mir2c, MIR.md, and c-tests/mir/sqrt.mir (exact results, the same register in
   and out, a NaN for a negative argument).  Run on x86_64 (`-ei`, `-eg` at `-O0`/`-O3`, `-el`, `-eb`,
   mir2c's C); the other targets' encodings checked against llvm-mc's, not run.
 
 To send: fork vnmakarov/mir, `git am 3rd/mir-patches/000N-*.patch` on a branch each, push, open the pull
-request with the commit message as its description.  They're independent (either applies alone).
+request with the commit message as its description.  They're independent, but 0006 and
+0010 change neighbouring lines of mir-gen-aarch64.c: once one is merged, the other needs a rebase.
 
 ## Issue 3 (to send): peterigz/zloc, the bit scans on other compilers
 

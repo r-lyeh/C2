@@ -1,0 +1,43 @@
+// C²'s runtime on several threads: each its own try/throw, its own allocator stack (an arena pushed on one
+// thread isn't another's malloc), and strings and arrays made on every thread at once
+#include <stdio.h>
+#include <threads.h>
+#import "runtime"
+
+void deep(void *arg) {
+    int n = *(int *)arg;
+    string s = "x";
+    for (int i = 0; i < 100; i++) s = s + "y";
+    if (n % 2) throw(100 + n);
+}
+
+int work(void *arg) {
+    int id = (int)(long)arg, thrown = 0;
+    static char buf[4][4096];
+    allocator a = arena_allocator(buf[id], sizeof buf[id], "frame");
+    for (int round = 0; round < 2000; round++) {
+        int n = id + round;
+        thrown += try(deep, &n) != 0;
+        allocator_push(a);
+        char *p = malloc(64);                          // (this thread's arena: the others' mallocs aren't)
+        int mine = allocator_of(p) == a;
+        allocator_pop();
+        arena_reset(a);
+        if (!mine) return -1;
+        array(int) xs;
+        for (int i = 0; i < 50; i++) xs.push(i * id);
+        if ((int)xs.count() != 50) { array_free(xs); return -2; }
+        array_free(xs);
+    }
+    allocator_delete(a);
+    return thrown;
+}
+
+int main(void) {
+    thrd_t t[4];
+    for (int i = 0; i < 4; i++) thrd_create(&t[i], work, (void *)(long)i);
+    int total = 0;
+    for (int i = 0; i < 4; i++) { int r; thrd_join(t[i], &r); printf("thread %d: %d thrown\n", i, r); total += r; }
+    printf("main: allocator_top is heap %d, %d thrown\n", allocator_top() == heap, total);
+    return 0;
+}

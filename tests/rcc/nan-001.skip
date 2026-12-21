@@ -1,0 +1,1 @@
+c2: cannot resolve 4 external symbols: '__builtin_nan', '__builtin_nans', '__builtin_nanf', '__builtin_nansf'

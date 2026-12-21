@@ -167,6 +167,26 @@ static MIR_op_t new_hard_reg_mem_op (gen_ctx_t gen_ctx, MIR_insn_t anchor, MIR_t
   return op;
 }
 
+/* C²: add/sub take a 12-bit constant, or one of 4096s, and the form with a register reads sp as zero:
+   a bigger DISP to or from sp is added in two parts.  Insert res = base + disp before ANCHOR. */
+#define HIGH_DISP(d) ((d) & ~(int64_t) 0xfff)
+#define LOW_DISP(d) ((d) &0xfff)
+static void gen_add_disp (gen_ctx_t gen_ctx, MIR_insn_t anchor, MIR_reg_t res, MIR_reg_t base,
+                          int64_t disp) {
+  MIR_context_t ctx = gen_ctx->ctx;
+  if (HIGH_DISP (disp) != 0) {
+    gen_add_insn_before (gen_ctx, anchor,
+                         MIR_new_insn (ctx, MIR_ADD, _MIR_new_var_op (ctx, res),
+                                       _MIR_new_var_op (ctx, base),
+                                       MIR_new_int_op (ctx, HIGH_DISP (disp))));
+    base = res;
+  }
+  gen_add_insn_before (gen_ctx, anchor,
+                       MIR_new_insn (ctx, MIR_ADD, _MIR_new_var_op (ctx, res),
+                                     _MIR_new_var_op (ctx, base),
+                                     MIR_new_int_op (ctx, LOW_DISP (disp))));
+}
+
 static const char *BLK_MOV = "mir.blk_mov";
 static const char *BLK_MOV_P = "mir.blk_mov.p";
 
@@ -206,14 +226,8 @@ static void gen_blk_mov (gen_ctx_t gen_ctx, MIR_insn_t anchor, size_t to_disp,
   freg_op = _MIR_new_var_op (ctx, gen_new_temp_reg (gen_ctx, MIR_T_I64, func));
   new_insn = MIR_new_insn (ctx, MIR_MOV, freg_op, MIR_new_ref_op (ctx, func_import_item));
   gen_add_insn_before (gen_ctx, anchor, new_insn);
-  gen_add_insn_before (gen_ctx, anchor,
-                       MIR_new_insn (gen_ctx->ctx, MIR_ADD, _MIR_new_var_op (ctx, R0_HARD_REG),
-                                     _MIR_new_var_op (ctx, to_base_hard_reg),
-                                     MIR_new_int_op (ctx, to_disp)));
-  gen_add_insn_before (gen_ctx, anchor,
-                       MIR_new_insn (gen_ctx->ctx, MIR_ADD, _MIR_new_var_op (ctx, R1_HARD_REG),
-                                     _MIR_new_var_op (ctx, from_base_reg),
-                                     MIR_new_int_op (ctx, from_disp)));
+  gen_add_disp (gen_ctx, anchor, R0_HARD_REG, to_base_hard_reg, to_disp);
+  gen_add_disp (gen_ctx, anchor, R1_HARD_REG, from_base_reg, from_disp);
   gen_mov (gen_ctx, anchor, MIR_MOV, _MIR_new_var_op (ctx, R2_HARD_REG),
            MIR_new_int_op (ctx, qwords));
   ops[0] = MIR_new_ref_op (ctx, proto_item);
@@ -414,6 +428,13 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
                   != NULL); /* call_insn should not be 1st after simplification */
       new_insn = MIR_new_insn (gen_ctx->ctx, MIR_ADD, arg_op, _MIR_new_var_op (ctx, SP_HARD_REG),
                                MIR_new_int_op (ctx, blk_offset));
+      if (HIGH_DISP (blk_offset) != 0) { /* C²: in two parts */
+        new_insn->ops[2] = MIR_new_int_op (ctx, HIGH_DISP (blk_offset));
+        gen_add_insn_after (gen_ctx, curr_prev_call_insn, new_insn);
+        curr_prev_call_insn = new_insn;
+        new_insn = MIR_new_insn (gen_ctx->ctx, MIR_ADD, arg_op, arg_op,
+                                 MIR_new_int_op (ctx, LOW_DISP (blk_offset)));
+      }
       gen_add_insn_after (gen_ctx, curr_prev_call_insn, new_insn);
       gen_blk_mov (gen_ctx, new_insn, blk_offset, SP_HARD_REG, 0, blk_base_reg, qwords, 0);
       curr_prev_call_insn = new_insn;
@@ -459,7 +480,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
       if (insn1 != NULL) MIR_insert_insn_after (ctx, curr_func_item, curr_prev_call_insn, insn1);
       prev_insn = curr_prev_call_insn;
       next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
-      create_new_bb_insns (gen_ctx, prev_insn, next_insn, call_insn);
+      create_new_bb_insns (gen_ctx, prev_insn, next_insn, next_insn);
       call_insn->ops[i] = mem_op;
       mem_size += type == MIR_T_LD && __SIZEOF_LONG_DOUBLE__ == 16 ? 16 : 8;
       if (ext_insn != NULL) gen_add_insn_after (gen_ctx, curr_prev_call_insn, ext_insn);
@@ -502,16 +523,23 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
   }
   if (mem_size != 0) {                    /* allocate/deallocate stack for args passed on stack */
     mem_size = (mem_size + 15) / 16 * 16; /* make it of several 16 bytes */
-    new_insn = MIR_new_insn (ctx, MIR_SUB, _MIR_new_var_op (ctx, SP_HARD_REG),
-                             _MIR_new_var_op (ctx, SP_HARD_REG), MIR_new_int_op (ctx, mem_size));
-    MIR_insert_insn_after (ctx, curr_func_item, prev_call_insn, new_insn);
-    next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
-    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, call_insn);
-    new_insn = MIR_new_insn (ctx, MIR_ADD, _MIR_new_var_op (ctx, SP_HARD_REG),
-                             _MIR_new_var_op (ctx, SP_HARD_REG), MIR_new_int_op (ctx, mem_size));
-    MIR_insert_insn_after (ctx, curr_func_item, call_insn, new_insn);
-    next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
-    create_new_bb_insns (gen_ctx, call_insn, next_insn, call_insn);
+    /* C²: more than 4095 bytes in two parts (each a multiple of 16) */
+    int64_t parts[2] = {HIGH_DISP (mem_size), LOW_DISP (mem_size)};
+    MIR_insn_t after_prev = DLIST_NEXT (MIR_insn_t, prev_call_insn);
+    MIR_insn_t after_call = DLIST_NEXT (MIR_insn_t, call_insn);
+    for (int i = 0; i < 2; i++) {
+      if (parts[i] == 0) continue;
+      new_insn
+        = MIR_new_insn (ctx, MIR_SUB, _MIR_new_var_op (ctx, SP_HARD_REG),
+                        _MIR_new_var_op (ctx, SP_HARD_REG), MIR_new_int_op (ctx, parts[i]));
+      MIR_insert_insn_after (ctx, curr_func_item, prev_call_insn, new_insn);
+      new_insn
+        = MIR_new_insn (ctx, MIR_ADD, _MIR_new_var_op (ctx, SP_HARD_REG),
+                        _MIR_new_var_op (ctx, SP_HARD_REG), MIR_new_int_op (ctx, parts[i]));
+      MIR_insert_insn_after (ctx, curr_func_item, call_insn, new_insn);
+    }
+    create_new_bb_insns (gen_ctx, prev_call_insn, after_prev, after_prev);
+    create_new_bb_insns (gen_ctx, call_insn, after_call, call_insn);
   }
 }
 

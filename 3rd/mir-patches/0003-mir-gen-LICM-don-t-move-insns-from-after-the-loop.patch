@@ -1,0 +1,74 @@
+From f2fa9bcc935063b00cd947130deaffa7b9c4b0c5 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 08:34:58 +0100
+Subject: [PATCH] mir-gen: LICM: don't move insns from after the loop
+
+loop_licm adds the users of an invariant insn as candidates without
+checking that they are in the loop.  A user after the loop whose other
+input is defined after the loop too passes loop_invariant_p (that input's
+definition is in an enclosing loop node) and is moved to the preheader,
+before its input is computed.
+
+  loop: add inv, n, 5 ... blt loop, i, 8
+        mov j, i64:(p)
+        mul r, inv, j       # was moved before the loop at -O2
+
+Consider only the insns of the loop's own BBs.
+---
+ c-tests/mir/licm-after-loop.mir | 27 +++++++++++++++++++++++++++
+ mir-gen.c                       |  5 ++++-
+ 2 files changed, 31 insertions(+), 1 deletion(-)
+ create mode 100644 c-tests/mir/licm-after-loop.mir
+
+diff --git a/c-tests/mir/licm-after-loop.mir b/c-tests/mir/licm-after-loop.mir
+new file mode 100644
+index 00000000..07f14793
+--- /dev/null
++++ b/c-tests/mir/licm-after-loop.mir
+@@ -0,0 +1,27 @@
++# A value used after a loop, from one computed in it and one loaded after it, isn't the loop's to move
++m_licm:	module
++	export main
++seven:	i64 7
++f:	func i64, i64:n
++	local i64:i, i64:s, i64:inv, i64:j, i64:r
++	mov i, 0
++	mov s, 0
++loop:
++	add inv, n, 5
++	xor s, s, i
++	add s, s, inv
++	add i, i, 1
++	blt loop, i, 8
++	mov j, seven
++	mov j, i64:(j)
++	mul r, inv, j
++	ret r
++	endfunc
++p_f:	proto i64, i64:n
++main:	func i64
++	local i64:r
++	call p_f, f, r, 1
++	sub r, r, 42
++	ret r
++	endfunc
++	endmodule
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..c3f54bc0 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -5504,7 +5504,10 @@ static int loop_licm (gen_ctx_t gen_ctx, loop_node_t loop) {
+     insn = bb_insn->insn;
+     FOREACH_OUT_INSN_VAR (gen_ctx, iter, insn, var, op_num) {
+       for (se = insn->ops[op_num].data; se != NULL; se = se->next_use) {
+-        if (loop_invariant_p (gen_ctx, loop, se->use, loop_invariant_bb_insn_bitmap)
++        /* Only insns of the loop: an insn after the loop can also use values defined after the
++           loop and loop_invariant_p would consider them as defined before the loop: */
++        if (se->use->bb->loop_node->parent == loop
++            && loop_invariant_p (gen_ctx, loop, se->use, loop_invariant_bb_insn_bitmap)
+             && bitmap_set_bit_p (loop_invariant_bb_insn_bitmap, se->use->index))
+           VARR_PUSH (bb_insn_t, loop_invariant_bb_insns, se->use);
+       }
+-- 
+2.43.0
+

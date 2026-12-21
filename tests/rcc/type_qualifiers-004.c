@@ -1,0 +1,1 @@
+restrict void * x1;

@@ -1,0 +1,19 @@
+// flags: -gg
+// c2 -gg leaves alone what C² defines: integers wrap, a shift's count is taken mod 32 or 64; and a NULL
+// pointer that isn't read through (compared, passed, &p->x, sizeof)
+struct node { int v; node *next; int data[4]; int (*cb)(int); };
+int rotate(unsigned x, int n) { return (int)(x << n | x >> (32 - n)); }
+int twice(int x) { return x * 2; }
+int main() {
+    int h = 5381, big = 2147483647, n = 40;
+    for (char *s = "hello, world"; *s; s++) h = h * 33 + *s;
+    long long l = 9223372036854775807ll;
+    printf("%d %d %d %d %d\n", h, big + 1, -(big + 1), 1 << n, rotate(0x80000001u, 0));
+    l++;
+    printf("%lld %d\n", l, (int)(1ll << (n + 28)));
+    node *none = NULL, a = {.v = 1, .cb = twice};
+    int *p = NULL;
+    printf("%d %d %d\n", (int)((char *)&none->data - (char *)none), &p[0] == NULL, &*p == NULL);
+    printf("%d %d %d\n", (int)sizeof none->data, a.next == NULL, a.cb(4));
+    return 0;
+}

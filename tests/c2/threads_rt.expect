@@ -1,0 +1,5 @@
+thread 0: 1000 thrown
+thread 1: 1000 thrown
+thread 2: 1000 thrown
+thread 3: 1000 thrown
+main: allocator_top is heap 1, 4000 thrown

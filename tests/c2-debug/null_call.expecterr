@@ -1,0 +1,3 @@
+null_call.c:8: 'click' is NULL, and is called
+script crashed (SIGSEGV, a bad memory access); call stack, innermost first:
+  main() at null_call.c:8

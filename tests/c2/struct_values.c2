@@ -1,0 +1,68 @@
+// Structs by value: small functions inlined, fields in registers, stack slots shared.
+#include <stdio.h>
+#include <math.h>
+struct V3 { double x, y, z; };
+struct F3 { float x, y, z; };                      // 12 bytes: two fields in one 8-byte word, one alone
+struct Mix { float f; int i; unsigned u; float g; };
+struct Bits { union { double d; long long i; } a; int n; };
+struct Small { char c; short s; int i; double d; };
+struct Two { double a; int b; };
+[[operator+]] V3 V3_add(V3 a, V3 b) { return V3(a.x + b.x, a.y + b.y, a.z + b.z); }
+[[operator-]] V3 V3_sub(V3 a, V3 b) { return V3(a.x - b.x, a.y - b.y, a.z - b.z); }
+[[operator*]] V3 V3_scale(V3 a, double k) { return V3(a.x * k, a.y * k, a.z * k); }
+[[operator%]] V3 V3_cross(V3 a, V3 b) { return V3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+double V3_dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+V3 V3_norm(V3 a) { return a * (1 / sqrt(a.dot(a))); }
+V3 V3_flip(V3 a) { double t = a.x; a.x = a.z; a.z = t; return a; }     // writes its parameter: the caller's stays
+V3 V3_pick(V3 a, V3 b, int w) { if (w > 1) return a; if (w) return b; return V3(-1); }
+[[operator+]] F3 F3_add(F3 a, F3 b) { return F3(a.x + b.x, a.y + b.y, a.z + b.z); }
+[[operator*]] F3 F3_scale(F3 a, float k) { return F3(a.x * k, a.y * k, a.z * k); }
+Mix Mix_step(Mix m) { m.f += 0.5f; m.i -= 3; m.u -= 3; m.g = m.i; return m; }
+long long bits_of(double d) { Bits b; b.a.d = d; b.n = 1; return b.a.i; }
+Small Small_next(Small s) { s.c++; s.s *= 2; s.i = -s.i; s.d /= 2; return s; }
+Two Two_swap(Two t) { return Two((double)t.b, (int)t.a); }
+V3 global = V3(1, 1, 1);
+double V3_bump(V3 a, double k) { global.x += k; return a.x + global.x; }   // a: a copy, though global changes
+V3 store_then_read(V3 a, V3 *out) { out.x = 100; return a; }           // out may be the one a was copied from
+int twice(int *p) { return *p * 2; }
+void show(const char *what, V3 v) { printf("%s %g %g %g\n", what, v.x, v.y, v.z); }
+
+double deep(V3 a, V3 b, int n) {
+    if (!n) return a.dot(b);
+    V3 c = (a + b) * 0.5, d = (a - b) % c, e = c + d * 0.25 - a * 0.125;
+    V3 f = n % 2 ? c + e : e - c;
+    double r = deep(f.norm(), (c - f * 0.5).norm(), n - 1);
+    return r * 0.5 + (d + e).dot(f);
+}
+
+int main() {
+    V3 a = V3(1, 2, 3), b = V3(4, 5, 6);
+    show("sum", a + b * 2 - a);
+    show("cross", a % b);
+    show("norm", V3(3, 0, 4).norm());
+    show("flip", a.flip()); show("kept", a);
+    for (int i = 0; i < 3; i++) show("pick", a.pick(b, i));
+    V3 acc = V3();
+    for (int i = 1; i <= 100; i++) { V3 t = a * i; if (i % 3) acc = acc + t; else acc = acc - b; t.x = 9; }
+    show("loop", acc);
+    a = b, b = a + a; show("a", a); show("b", b);
+    V3 s = V3(1, 2, 3), t = V3(7, 8, 9);
+    for (int i = 0; i < 5; i++) { V3 x = s; s = t; t = x; }            // (swapped five times)
+    show("s", s); show("t", t);
+    V3 keep;                                                          // (set in the first round, read in the next)
+    for (int i = 0; i < 3; i++) { if (i) show("keep", keep); V3 u = V3(i, i, i) * 2; if (!i) keep = u + s; show("u", u); }
+    F3 f = F3(1, 2, 3); for (int i = 0; i < 4; i++) f = f * 2 + F3(0.5f, 0, -1);
+    printf("f3 %g %g %g\n", f.x, f.y, f.z);
+    Mix m = Mix(1, 2, 3, 4); for (int i = 0; i < 2; i++) m = Mix_step(m);
+    printf("mix %g %d %u %g\n", m.f, m.i, m.u, m.g);
+    printf("bits %llx %llx\n", bits_of(1.0), bits_of(-2.5));
+    Small q = Small(127, 20000, 5, 3); q = Small_next(Small_next(q));
+    printf("small %d %d %d %g\n", q.c, q.s, q.i, q.d);
+    Two w = Two_swap(Two(3.75, 8)); printf("two %g %d\n", w.a, w.b);
+    printf("bump %g\n", V3_bump(global, 5)); show("global", global);
+    V3 g = V3(1, 2, 3); g = store_then_read(g, &g); show("alias", g);
+    Two p = Two(2, 21); printf("taken %d\n", twice(&p.b));
+    V3 un = a.x > 100 ? a : b; un.y = 0; show("cond", un);
+    printf("deep %.6g\n", deep(V3(1, 2, 3), V3(3, 1, 2), 100));
+    return 0;
+}

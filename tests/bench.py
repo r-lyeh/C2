@@ -20,6 +20,7 @@ EXE = '.exe' if os.name == 'nt' else ''
 ROOT = os.path.dirname(HERE)                               # repo root: c2.exe, c2m.exe
 DEFAULT_DIR = os.path.join(HERE, 'benchmarks')             # MIR's c-benchmarks
 SKIP = {'oggenc', 'except'}   # oggenc: huge, needs input file; except: setjmp/longjmp
+if os.name == 'nt': SKIP.add('bzip2')   # its Unix headers
 
 
 def bench_args(path):
@@ -104,6 +105,14 @@ def run(cmd, cwd, timeout, count_to=None, how=None):
     return dt, out.replace(b'\r\n', b'\n'), (err or ('exit %d' % p.returncode)) if p.returncode else None
 
 
+def table(rows):
+    """markdown, its columns right-aligned, as text and once rendered"""
+    w = [max(3, max(len(r[i]) for r in rows)) for i in range(len(rows[0]))]
+    line = lambda cells: '| ' + ' | '.join(c.rjust(n) for c, n in zip(cells, w)) + ' |'
+    print('\n' + line(rows[0]) + '\n|' + '|'.join('-' * (n + 1) + ':' for n in w) + '|')
+    for r in rows[1:]: print(line(r))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('dir', nargs='?', default=DEFAULT_DIR)
@@ -139,11 +148,11 @@ def main():
 
     names = sorted(f[:-2] for f in os.listdir(a.dir) if f.endswith('.c') and f[:-2] not in SKIP and a.filter in f)
     runners = []   # (label, kind, command)
-    if a.c2: runners.append(('c2', 'jit', [a.c2]))
-    if a.c2m: runners.append(('c2m -eg', 'c2m', [a.c2m, '-I' + a.dir]))
-    for spec in a.cc:
+    for spec in a.cc:                                  # the table's columns: cc | cc -O1 | cc -O2 | c2 | cc / c2
         label, _, cmd = spec.partition('=')
         runners.append((label, 'native', cmd))
+    if a.c2m: runners.append(('c2m -eg', 'c2m', [a.c2m, '-I' + a.dir]))
+    if a.c2: runners.append(('c2', 'jit', [a.c2]))
     if not runners:
         sys.exit('no compilers: build c2 first (make.bat) or pass --cc')
 
@@ -188,17 +197,25 @@ def main():
             print('    %-10s %s' % (label, shown), flush=True)
 
     labels = [r[0] for r in runners]
-    ratio = len(labels) == 2                           # c2 and one compiler: the second's time / c2's
+    natives = [i for i, r in enumerate(runners) if r[1] == 'native']
+    ratio = 'c2' in labels and bool(natives)          # the best native compiler's time / c2's
+    firsts = set(labels[i].split()[0] for i in natives)
+    def best_native(vals, kind):                       # the fastest native result, if c2's and all are in
+        got = [vals[i] for i in natives]
+        c2 = vals[labels.index('c2')]
+        if not isinstance(c2, kind) or not c2 or not all(isinstance(v, kind) for v in got): return None
+        return min(got) / c2
     def row(name, vals):                               # seconds with "s", the fastest in bold, then the ratio
         nums = [v for v in vals if isinstance(v, float)]
         best = min(nums) if nums else None
         cells = [('**%.2fs**' if v == best else '%.2fs') % v if isinstance(v, float) else str(v)[:30] for v in vals]
         if ratio:
-            cells.append('%.2fx' % (vals[1] / vals[0]) if all(isinstance(v, float) and v for v in vals) else '')
-        print('| %s | %s |' % (name, ' | '.join(cells)))
-    head = labels + (['%s / %s' % (labels[1], labels[0])] if ratio else [])
-    print('\n| benchmark | ' + ' | '.join(head) + ' |')
-    print('|---|' + '---|' * len(head))
+            r = best_native(vals, float)
+            cells.append('%.2fx' % r if r else '')
+        rows.append([name] + cells)
+    head = labels + (['%s / c2' % (firsts.pop() if len(firsts) == 1 and len(natives) > 1 else
+                                   labels[natives[0]] if len(natives) == 1 else 'best')] if ratio else [])
+    rows = [['benchmark'] + head]
     totals = {l: 0.0 for l in labels}
     complete = {l: True for l in labels}
     for b in names:
@@ -210,16 +227,17 @@ def main():
             else: complete[l] = False
         row(b, vals)
     row('**%d benchmarks, total**' % len(names), [totals[l] if complete[l] else 'incomplete' for l in labels])
+    table(rows)
     if counts:                                         # the same, in instructions (billions): steadier
         def crow(name, vals):
             nums = [v for v in vals if isinstance(v, int)]
             best = min(nums) if nums else None
             cells = [('**%.3f**' if v == best else '%.3f') % (v / 1e9) if isinstance(v, int) else '' for v in vals]
             if ratio:
-                cells.append('%.2fx' % (vals[1] / vals[0]) if all(isinstance(v, int) and v for v in vals) else '')
-            print('| %s | %s |' % (name, ' | '.join(cells)))
-        print('\n| benchmark (G %s) | ' % unit + ' | '.join(head) + ' |')
-        print('|---|' + '---|' * len(head))
+                r = best_native(vals, int)
+                cells.append('%.2fx' % r if r else '')
+            rows.append([name] + cells)
+        rows = [['benchmark (G %s)' % unit] + head]
         ctot = {l: 0 for l in labels}
         for b in names:
             vals = [counts.get((b, l)) if isinstance(results.get((b, l)), float) else None for l in labels]
@@ -228,6 +246,7 @@ def main():
                 else: complete[l] = False
             crow(b, vals)
         crow('**%d benchmarks, total**' % len(names), [ctot[l] if complete[l] else None for l in labels])
+        table(rows)
     with open(os.path.join(HERE, 'bench_results.csv'), 'w') as f:
         f.write('benchmark,' + ','.join(labels) + ''.join(',%s %s' % (l, unit) for l in labels if counts) + '\n')
         for b in names:

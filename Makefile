@@ -5,10 +5,10 @@
 #   make example  build and run ./c2_example, the embedding example (example.c, with c2.h's C2_IMPLEMENTATION)
 #   make tour     walk through tour/ (one C² feature each): every demo shown and run; Enter, b(ack), q(uit)
 #   make test     run tests/test.py      make test ARGS="c2 c2-abi"   make test ARGS="-v -k NAME"
-#   make bench    run tests/bench.py against cc/clang -O2 when found   make bench ARGS=fib
+#   make bench    run tests/bench.py against cc, cc/clang -O2 when found   make bench ARGS=fib
 #                 (with perf, in instructions too)
-#   make fuzz     tests/fuzz.py: Csmith/YARPGen programs, c2 against cc   make fuzz ARGS="--csmith csmith -n 100"
-#   make tidy     remove build products
+#   make fuzz     tests/fuzz.py: random programs, c2 against cc   make fuzz ARGS="--time 600"
+#   make tidy     remove build products (or: make clean)
 
 CC     ?= cc
 CFLAGS ?= -O0 -g
@@ -58,7 +58,7 @@ clang release: c2
 test: c2
 	$(PYTHON) tests/test.py $(ARGS)
 
-BENCH_CC := $(if $(shell command -v cc),--cc "cc -O2=cc -O2 -w -o {exe} {src} -lm") \
+BENCH_CC := $(if $(shell command -v cc),--cc "cc=cc -w -o {exe} {src} -lm" --cc "cc -O1=cc -O1 -w -o {exe} {src} -lm" --cc "cc -O2=cc -O2 -w -o {exe} {src} -lm" --cc "cc -O3=cc -O3 -w -o {exe} {src} -lm") \
             $(if $(IS_CLANG),,$(if $(shell command -v clang),--cc "clang -O2=clang -O2 -w -o {exe} {src} -lm"))
 bench: c2
 	$(PYTHON) tests/bench.py $(BENCH_CC) $(ARGS)
@@ -66,7 +66,7 @@ bench: c2
 fuzz: c2
 	$(PYTHON) tests/fuzz.py $(ARGS)
 
-tidy:
+tidy clean:
 	rm -rf .build .build-clang c2 c2_example
 
-.PHONY: all clang release example tour test bench fuzz tidy
+.PHONY: all clang release example tour test bench fuzz tidy clean

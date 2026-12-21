@@ -4,6 +4,8 @@ rem   cbench.bat                 all benchmarks
 rem   cbench.bat -k nbody        one benchmark;  --repeat 3 for best of 3
 setlocal
 set CC_ARGS=
-where cl >/dev/null 2>/dev/null && set CC_ARGS=%CC_ARGS% --cc "cl /O2=cl /nologo /O2 /w /Fe{exe} {src}"
-where clang-cl >/dev/null 2>/dev/null && set CC_ARGS=%CC_ARGS% --cc "clang-cl /O2=clang-cl /O2 /w /Fe{exe} {src}"
+where cl >nul 2>nul && set CC_ARGS=%CC_ARGS% --cc "cl=cl /nologo /w /Fe{exe} {src}"
+where cl >nul 2>nul && set CC_ARGS=%CC_ARGS% --cc "cl /O1=cl /nologo /O1 /w /Fe{exe} {src}"
+where cl >nul 2>nul && set CC_ARGS=%CC_ARGS% --cc "cl /O2=cl /nologo /O2 /w /Fe{exe} {src}"
+where clang-cl >nul 2>nul && set CC_ARGS=%CC_ARGS% --cc "clang-cl /O2=clang-cl /O2 /w /Fe{exe} {src}"
 python "%~dp0bench.py" %CC_ARGS% %*

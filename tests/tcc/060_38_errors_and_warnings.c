@@ -1,0 +1,9 @@
+int hello(int);
+int main () {
+    int hello(int);
+    hello(123);
+    return 0;
+}
+int printf(const char*, ...);
+int hello(int a)
+{ printf("%s: a = %d\n", __FUNCTION__, a); return 0; }

@@ -1,4 +1,4 @@
-# C²'s tests on Windows, macOS and Linux: on each push and pull request, the usual suites (as `make test`);
+# C²'s tests on Linux and macOS (x64 and arm64) and Windows (x64; MIR has no arm64 for it): on each push and pull request, the usual suites (as `make test`);
 # once a week (and by hand: Actions > ci > Run workflow), every mode over every suite, and the fuzzer.
 name: ci
 
@@ -11,10 +11,16 @@ on:
 
 jobs:
   test:
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false            # one system's failure doesn't hide the others'
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { name: linux x64,     os: ubuntu-latest }
+          - { name: linux arm64,   os: ubuntu-24.04-arm }
+          - { name: macos arm64,   os: macos-latest }
+          - { name: macos x64,     os: macos-15-intel }
+          - { name: windows x64,   os: windows-latest }
     runs-on: ${{ matrix.os }}
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # #import "https://github.com/...": GitHub's API allows 60 requests an hour
@@ -41,7 +47,15 @@ jobs:
 
       - name: test, every mode
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: python tests/test.py --modes api,text,debug,interp,lazy,c,det,snap
+        run: python tests/test.py --modes api,text,debug,safe,interp,lazy,c,det,snap
+
+      - name: fuzz, 100 programs (always the same)
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        run: python tests/fuzz.py --seed 1 -n 100
+
+      - name: fuzz, 10 minutes of new programs
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python tests/fuzz.py --time 600
 
       - name: fuzz (Csmith, Linux)
         if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -52,3 +66,11 @@ jobs:
       - name: benchmarks (Linux)
         if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: python tests/bench.py --cc "cc -O2=cc -O2 -w -o {exe} {src} -lm"
+
+      - name: keep what the fuzzer found
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failures ${{ matrix.name }}
+          path: tests/fuzz-failures/
+          if-no-files-found: ignore

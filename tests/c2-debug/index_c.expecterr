@@ -1,0 +1,4 @@
+index_c.c:5: index 3, but the array has 3 items
+script crashed (SIGABRT, abort()); call stack, innermost first:
+  cell(x = 3, y = 0) at index_c.c:5
+  main() at index_c.c:8

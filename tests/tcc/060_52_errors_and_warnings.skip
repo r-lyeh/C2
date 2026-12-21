@@ -1,0 +1,1 @@
+c2 stops at another line: 060_52_errors_and_warnings.c:2: error: too many initializers for 'int[0]'

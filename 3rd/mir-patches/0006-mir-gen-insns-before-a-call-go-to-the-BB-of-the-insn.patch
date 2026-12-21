@@ -1,0 +1,91 @@
+From 0a76fc3b5079e622279bbaad8d86f056579f08ca Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 01:27:18 +0100
+Subject: [PATCH] mir-gen: insns before a call go to the BB of the insn they
+ precede
+
+machinize_call puts the copies of the arguments, and then the adjustment
+of sp, after the insn before the call.  When the call is the first insn
+of its BB and the BB before ends without a branch, gen_add_insn_after
+puts the copies into the BB before; the adjustment (and the stores of
+arguments on the stack) went to the BB of the call, where, their next
+insn being of another BB, they were appended: after the call.  The BB
+and the list of insns then disagree, and build_conflict_matrix ran past
+the start of the list (SIGSEGV).
+
+Seen with a struct of 48 bytes passed by value.
+---
+ mir-gen-aarch64.c | 4 ++--
+ mir-gen-riscv64.c | 4 ++--
+ mir-gen-x86_64.c  | 4 ++--
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/mir-gen-aarch64.c b/mir-gen-aarch64.c
+index ec9d447d..50e8f658 100644
+--- a/mir-gen-aarch64.c
++++ b/mir-gen-aarch64.c
+@@ -459,7 +459,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
+       if (insn1 != NULL) MIR_insert_insn_after (ctx, curr_func_item, curr_prev_call_insn, insn1);
+       prev_insn = curr_prev_call_insn;
+       next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
+-      create_new_bb_insns (gen_ctx, prev_insn, next_insn, call_insn);
++      create_new_bb_insns (gen_ctx, prev_insn, next_insn, next_insn);
+       call_insn->ops[i] = mem_op;
+       mem_size += type == MIR_T_LD && __SIZEOF_LONG_DOUBLE__ == 16 ? 16 : 8;
+       if (ext_insn != NULL) gen_add_insn_after (gen_ctx, curr_prev_call_insn, ext_insn);
+@@ -506,7 +506,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
+                              _MIR_new_var_op (ctx, SP_HARD_REG), MIR_new_int_op (ctx, mem_size));
+     MIR_insert_insn_after (ctx, curr_func_item, prev_call_insn, new_insn);
+     next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
+-    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, call_insn);
++    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, next_insn);
+     new_insn = MIR_new_insn (ctx, MIR_ADD, _MIR_new_var_op (ctx, SP_HARD_REG),
+                              _MIR_new_var_op (ctx, SP_HARD_REG), MIR_new_int_op (ctx, mem_size));
+     MIR_insert_insn_after (ctx, curr_func_item, call_insn, new_insn);
+diff --git a/mir-gen-riscv64.c b/mir-gen-riscv64.c
+index da970252..30e524b8 100644
+--- a/mir-gen-riscv64.c
++++ b/mir-gen-riscv64.c
+@@ -450,7 +450,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
+       MIR_insert_insn_after (ctx, curr_func_item, curr_prev_call_insn, new_insn);
+       prev_insn = DLIST_PREV (MIR_insn_t, new_insn);
+       next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
+-      create_new_bb_insns (gen_ctx, prev_insn, next_insn, call_insn);
++      create_new_bb_insns (gen_ctx, prev_insn, next_insn, next_insn);
+       call_insn->ops[i] = mem_op;
+       mem_size += type == MIR_T_LD ? 16 : 8;
+       if (ext_insn != NULL) gen_add_insn_after (gen_ctx, curr_prev_call_insn, ext_insn);
+@@ -498,7 +498,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
+     next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
+     new_insn = MIR_new_insn (ctx, MIR_MOV, temp_op, MIR_new_int_op (ctx, -(int64_t) mem_size));
+     MIR_insert_insn_after (ctx, curr_func_item, prev_call_insn, new_insn);
+-    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, call_insn);
++    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, next_insn);
+     temp_op = _MIR_new_var_op (ctx, gen_new_temp_reg (gen_ctx, MIR_T_I64, func));
+     new_insn = MIR_new_insn (ctx, MIR_MOV, temp_op, MIR_new_int_op (ctx, mem_size));
+     MIR_insert_insn_after (ctx, curr_func_item, call_insn, new_insn);
+diff --git a/mir-gen-x86_64.c b/mir-gen-x86_64.c
+index 7641faef..85c5c5bb 100644
+--- a/mir-gen-x86_64.c
++++ b/mir-gen-x86_64.c
+@@ -449,7 +449,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
+       MIR_insert_insn_after (ctx, curr_func_item, prev_call_insn, new_insn);
+       prev_insn = DLIST_PREV (MIR_insn_t, new_insn);
+       next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
+-      create_new_bb_insns (gen_ctx, prev_insn, next_insn, call_insn);
++      create_new_bb_insns (gen_ctx, prev_insn, next_insn, next_insn);
+       call_insn->ops[i] = mem_op;
+ #ifdef _WIN32
+       arg_stack_size += 8;
+@@ -516,7 +516,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
+                       _MIR_new_var_op (ctx, SP_HARD_REG), MIR_new_int_op (ctx, arg_stack_size));
+     MIR_insert_insn_after (ctx, curr_func_item, prev_call_insn, new_insn);
+     next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
+-    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, call_insn);
++    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, next_insn);
+     new_insn
+       = MIR_new_insn (ctx, MIR_ADD, _MIR_new_var_op (ctx, SP_HARD_REG),
+                       _MIR_new_var_op (ctx, SP_HARD_REG), MIR_new_int_op (ctx, arg_stack_size));
+-- 
+2.43.0
+

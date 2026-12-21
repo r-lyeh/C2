@@ -1441,6 +1441,7 @@ static MIR_item_t new_func_arr (MIR_context_t ctx, const char *name, size_t nres
   func->last_temp_num = 0;
   func->vararg_p = vararg_p != 0;
   func->expr_p = func->jret_p = FALSE;
+  func->max_opt = 0; /* C² */
   func->n_inlines = 0;
   func->machine_code = func->call_addr = NULL;
   func->first_lref = NULL;

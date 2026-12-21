@@ -1,0 +1,8 @@
+void test(void) {
+	typedef int x1;
+	extern int x2;
+	static int x3;
+//	_Thread_local int x4;
+	auto int x5;
+	register int x6;
+}

@@ -2,10 +2,12 @@
 @rem   make.bat               debug build:     /DNDEBUG /Zi (no optimization, symbols in c2.pdb)
 @rem   make.bat release       optimized build: /DNDEBUG /Zi /MT /O2
 @rem   make.bat clang         the same with clang-cl;  make.bat clang release, or release clang
-@rem   make.bat test [SUITE]  make.bat bench [NAME]  make.bat example  make.bat tour  make.bat tidy
+@rem   make.bat test [SUITE]  make.bat bench [NAME]  make.bat example  make.bat tour  make.bat tidy (or: clean)
 @rem (MIR needs NDEBUG either way: one of its internal checks fails on valid code.)
-@if "%1"=="test"  tests\test.bat   %2 %3 %4 %5 %6 %7 %8 %9
-@if "%1"=="bench" tests\cbench.bat %2 %3 %4 %5 %6 %7 %8 %9
+@rem (test, bench: the rest of the line as typed: %2 %3... would split --modes api,text at its commas)
+@if "%1"=="test"  for /f "tokens=1,*" %%a in ("%*") do tests\test.bat %%b
+@if "%1"=="bench" for /f "tokens=1,*" %%a in ("%*") do tests\cbench.bat %%b
+@if "%1"=="clean" call "%~f0" tidy & exit /b
 @if "%1"=="tidy"  rd /q /s .build .build-clang 2> nul
 @if "%1"=="tidy"  del *.exe *.obj *.pdb *.ilk 2> nul & exit /b
 @if "%1"=="example" call make.bat example.c && example & exit /b

@@ -1,0 +1,10 @@
+#define CONCAT_1(a, b) CONCAT_1_D(a, b)
+#define CONCAT_1_D(a, b) a ## b
+
+#define CONCAT_2(a, b) CONCAT_2_D(a, b)
+#define CONCAT_2_D(a, b) a ## b
+
+#define AB(c, x, y) CONCAT_ ## c(x, y)
+#define CONCAT CONCAT_1
+
+CONCAT(A, B(1, p, q))

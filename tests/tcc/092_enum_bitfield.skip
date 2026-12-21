@@ -1,0 +1,1 @@
+an enum as an unsigned bit-field: signed in c2, as in MSVC

@@ -1,0 +1,29 @@
+sum 8 10 12
+cross -3 6 -3
+norm 0.6 0 0.8
+flip 3 2 1
+kept 1 2 3
+pick -1 0 0
+pick 4 5 6
+pick 1 2 3
+loop 3235 6569 9903
+a 4 5 6
+b 8 10 12
+s 7 8 9
+t 1 2 3
+u 0 0 0
+keep 7 8 9
+u 2 2 2
+keep 7 8 9
+u 4 4 4
+f3 23.5 32 33
+mix 2 -4 4294967293 -4
+bits 3ff0000000000000 c004000000000000
+small -127 14464 5 0.75
+two 8 3
+bump 7
+global 6 1 1
+alias 1 2 3
+taken 42
+cond 8 0 12
+deep 22.6442

@@ -1,0 +1,26 @@
+// A 16-byte struct comes back in two registers: MIR took them, once copied, for one value (so x - y was y - x).
+#include <stdio.h>
+struct P { double x, y; };
+struct Q { long long a, b; };
+P make(double x, double y) { return P(x, y); }
+Q pair(long long a, long long b) { return Q(a, b); }
+P (*make_)(double, double) = make;                   // (through pointers: a call, not inlined)
+Q (*pair_)(long long, long long) = pair;
+double same(double v) { return v; }
+int main() {
+    P last = P(0, 0);
+    Q qlast = Q(0, 0);
+    for (int i = 0; i < 3; i++) {
+        P p = make_(5 + i, 2), r = p, s = p;
+        if (i == 9) printf(".");                         // (a branch: the copies stay)
+        double d = same(r.x - r.y), e = r.y - r.x;
+        printf("%g %g %d %g %g\n", d, e, r.x == s.y, last.x, last.y);
+        last = p;
+        Q q = pair_(7, 3 + i), t = q, u = q;
+        if (i == 9) printf(".");
+        long long g = t.a - t.b, h = t.b - t.a;
+        printf("%lld %lld %d %lld %lld\n", g, h, t.a * 3 == u.b * 3, qlast.a, qlast.b);
+        qlast = q;
+    }
+    return 0;
+}

@@ -1,0 +1,96 @@
+From 87aab0faed0fb0e44c42d1add079869bd82212a6 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 20:09:34 +0100
+Subject: [PATCH] x86_64 Windows: touch each page when the stack grows by more
+ than one
+
+Windows commits the stack of a thread through one guard page at its end:
+touching it commits it and makes the next page the guard.  A function
+which moves sp by more than a page and first writes at the far end skips
+the guard page: an access violation, unless something used that much
+stack before.  C compilers call __chkstk for it; generated code did
+nothing, for ALLOCA and for the frame of a function.
+
+ALLOCA now touches each page on the way down (a loop; a big constant is
+put in a register for it after the register allocation), and the prologue
+touches the pages of a frame of more than one.  Only with
+MIR_STACK_PROBES, which is defined on Windows.
+
+Seen as a failure on a Windows CI machine, with 100 KB arrays, which
+passes with this change; tested on Linux too, with MIR_STACK_PROBES defined and a stack with such a guard page,
+kept by a SIGSEGV handler.
+---
+ mir-gen-x86_64.c | 38 ++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 38 insertions(+)
+
+diff --git a/mir-gen-x86_64.c b/mir-gen-x86_64.c
+index 7641faef..4fe66536 100644
+--- a/mir-gen-x86_64.c
++++ b/mir-gen-x86_64.c
+@@ -8,6 +8,12 @@
+ 
+ static const MIR_reg_t FP_HARD_REG = BP_HARD_REG;
+ 
++/* Windows commits a stack through one guard page at its end: a function that moves sp by more
++   than a page touches each one on the way, as __chkstk does (defined elsewhere: for tests) */
++#if defined(_WIN32) && !defined(MIR_STACK_PROBES)
++#define MIR_STACK_PROBES 4096
++#endif
++
+ static inline MIR_reg_t target_nth_loc (MIR_reg_t loc, MIR_type_t type MIR_UNUSED, int n) {
+   return loc + n;
+ }
+@@ -1220,9 +1226,29 @@ static void target_make_prolog_epilog (gen_ctx_t gen_ctx, bitmap_t used_hard_reg
+   if (!keep_fp_p) stack_slots_size = (stack_slots_size + 15) / 16 * 16;
+   /* stack slots, and saved regs as multiple of 16 bytes: */
+   block_size = (stack_slots_size + saved_hard_regs_size + 15) / 16 * 16;
++#ifdef MIR_STACK_PROBES
++  for (MIR_insn_t insn = anchor; insn != NULL; insn = DLIST_NEXT (MIR_insn_t, insn))
++    if (insn->code == MIR_ALLOCA && insn->ops[1].mode != MIR_OP_VAR
++        && insn->ops[1].u.i >= MIR_STACK_PROBES / 2) {
++      /* a big constant: in a register, for the pattern which touches each page (here, where
++         nothing puts the constant back) */
++      MIR_op_t size_op = _MIR_new_var_op (ctx, TEMP_INT_HARD_REG2);
++      gen_mov (gen_ctx, insn, MIR_MOV, size_op, insn->ops[1]);
++      insn->ops[1] = size_op;
++    }
++  for (offset = MIR_STACK_PROBES; offset < (int64_t) (block_size + service_area_size);
++       offset += MIR_STACK_PROBES)
++    gen_mov (gen_ctx, anchor, MIR_MOV, _MIR_new_var_op (ctx, TEMP_INT_HARD_REG2),
++             _MIR_new_var_mem_op (ctx, MIR_T_I64, -offset, SP_HARD_REG, MIR_NON_VAR, 1));
++#endif
+   new_insn = MIR_new_insn (ctx, MIR_SUB, sp_reg_op, sp_reg_op,
+                            MIR_new_int_op (ctx, block_size + service_area_size));
+   gen_add_insn_before (gen_ctx, anchor, new_insn); /* sp -= block size + service_area_size */
++#ifdef MIR_STACK_PROBES
++  if (block_size + service_area_size >= MIR_STACK_PROBES / 4)
++    gen_mov (gen_ctx, anchor, MIR_MOV, _MIR_new_var_op (ctx, TEMP_INT_HARD_REG2),
++             _MIR_new_var_mem_op (ctx, MIR_T_I64, 0, SP_HARD_REG, MIR_NON_VAR, 1));
++#endif
+   bp_saved_reg_offset = block_size;
+ #ifdef MIR_NO_RED_ZONE_ABI
+   if (keep_fp_p) {
+@@ -1676,8 +1702,20 @@ static struct pattern patterns[] = {
+   {MIR_D2LD, "mld md", "DD /0 m1; DB /7 m0", 0}, /* fldl m1; fstp m0 */
+ 
+   /* lea r0, 15(r1); and r0, r0, -16; sub sp, r0; mov r0, sp: */
++#ifdef MIR_STACK_PROBES
++  /* lea r0,15(r1); and r0,-16; L: test (sp),sp; cmp r0,4096; jb D; sub sp,4096; sub r0,4096; jmp L;
++     D: sub sp,r0; test (sp),sp; mov r0,sp: */
++  {MIR_ALLOCA, "r r",
++   "Y 8D r0 adF; X 81 /4 R0 VFFFFFFF0;"
++   "48 85; 24 24; X 81 /7 R0 V00001000; 72 10; X 81 /5 H04 V00001000; X 81 /5 R0 V00001000; EB E3;"
++   "X 2B h04 R0; 48 85; 24 24; X 8B r0 H04",
++   0},
++  /* sub sp, i2; test (sp),sp; mov r0, sp */
++  {MIR_ALLOCA, "r i2", "X 81 /5 H04 I1; 48 85; 24 24; X 8B r0 H04", 0},
++#else
+   {MIR_ALLOCA, "r r", "Y 8D r0 adF; X 81 /4 R0 VFFFFFFF0; X 2B h04 R0; X 8B r0 H04", 0},
+   {MIR_ALLOCA, "r i2", "X 81 /5 H04 I1; X 8B r0 H04", 0}, /* sub sp, i2; mov r0, sp */
++#endif
+ 
+   {MIR_BSTART, "r", "X 8B r0 H4", 0}, /* r0 = sp */
+   {MIR_BEND, "r", "X 8B h4 R0", 0},   /* sp = r0 */
+-- 
+2.43.0
+

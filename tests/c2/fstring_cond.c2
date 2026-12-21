@@ -1,0 +1,8 @@
+// f-strings: a ?:'s own ':' isn't the format's
+int main() {
+    bool wide = true;
+    int n = 2;
+    puts(f"{wide ? 5125 : 5123} {!wide ? 1.5 : 2.25:6.2f}| {n == 1 ? 10 : n == 2 ? 20 : 30:04d}");
+    puts(f"{n} item{n == 1 ? \"\" : \"s\"} {(wide ? 1 : 2):3d}| {n:x}");
+    return 0;
+}

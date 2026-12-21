@@ -210,8 +210,8 @@ Output:
 The preprocessor learned new tricks too: `#embed` pastes a file's bytes into an initializer,
 `__VA_OPT__(x)` produces `x` only when a variadic macro got arguments, and `#elifdef` / `#elifndef`
 shorten `#elif defined(...)`. A `.c2` (or `.h2`) file has `__C2__` defined, to the language's version
-(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`103`:
-1.0.3), so a header shared with other compilers can tell them apart:
+(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`104`:
+1.0.4), so a header shared with other compilers can tell them apart:
 
 ```c
 // file: embed_me.txt
@@ -332,8 +332,7 @@ Include guards keep working (a header sees its own guard). Plain `.h` files beha
 ### Whose headers
 
 The C standard's headers (`<stdio.h>`, `<string.h>`, `<stdint.h>`...) are C²'s own, built in and
-mapped onto its C library: they are never read from disk, whatever `-I` says, and the few it doesn't
-have (`<threads.h>`, `<stdatomic.h>`...) are left out quietly. Any other `<header>` is a library's,
+mapped onto its C library: they are never read from disk, whatever `-I` says. Any other `<header>` is a library's,
 read as a C compiler reads it: from the `-I` folders, then the folders in `CPATH` and `C_INCLUDE_PATH`
 (and `INCLUDE` on Windows), then the system's (`/usr/local/include`, `/usr/include`...). Not found is an
 error. So `#include <SDL3/SDL.h>` or `#include <zlib.h>` works when the library's headers are
@@ -743,6 +742,56 @@ total plus `v`. Integers wrap, so the order of the additions changes nothing:
 long sum(long n) { if (n == 0) return 0; return n + sum(n - 1); }   // a loop: no stack
 int fib(int n) { if (n < 2) return n; return fib(n - 1) + fib(n - 2); }   // one call of the two
 ```
+
+### A loop on every core
+
+`#pragma omp parallel for` before a `for` shares its iterations among threads, one per core. It is the
+useful part of [OpenMP](https://www.openmp.org), always on: no flag, no header, and the same code
+compiles with gcc and clang (`-fopenmp`), where the loop is C's:
+
+```c
+int primes_below(int n) {
+    int count = 0;
+    #pragma omp parallel for reduction(+:count)
+    for (int i = 2; i < n; i++) {
+        bool prime = true;
+        for (int d = 2; d * d <= i && prime; d++) if (i % d == 0) prime = false;
+        count += prime;
+    }
+    return count;
+}
+int main() {
+    printf("%d\n", primes_below(20000));
+
+    array(double) xs = {1, 4, 9, 16};
+    #pragma omp parallel for
+    for (auto *x : xs) *x = sqrt(*x);
+    for (double x : xs) printf("%g ", x);
+    printf("\n");
+}
+```
+
+Output:
+
+```text
+2262
+1 2 3 4 
+```
+
+The iterations run in any order, several at once, so each must stand on its own. What is declared
+inside the body is each iteration's; what is outside is shared. Writing to one shared variable from every
+iteration needs a clause, or a lock:
+
+- `reduction(+:count)`: each thread counts in a copy, and the copies are added up at the end. Also `*`, `&`,
+  `|`, `^`, `&&`, `||`, `min`, `max`.
+- `private(t)`: a copy for each thread; `firstprivate(t)` starts it with `t`'s value, `lastprivate(t)` keeps the last
+  iteration's.
+- `num_threads(4)`, `if(n > 1000)`: how many threads, and whether it's worth it.
+- `#pragma omp critical` before a statement: one thread at a time in it; `#pragma omp atomic`, the same for a `n++`.
+
+The threads are kept between loops: starting a loop takes microseconds. A loop that can't be shared
+(its header isn't `i = a; i < b; i += c`, or a `return` or `break` leaves it) runs on one thread, with the same
+result, and `c2 -v` says why. A parallel loop inside another is a plain one. With `-det`, everything is.
 
 ### Overloading
 
@@ -1861,8 +1910,8 @@ Ada: 3 lives, 87.5 hp, 300 pts, grade A, {braces}
 
 `{expr}` picks the conversion from the type: a `string` or `char *` as text, a `char` as a character,
 other integers as numbers, floats with `%g`, pointers with `%p`. `{expr:spec}` adds printf's flags,
-width, precision and conversion. `{{` and `}}` are literal braces; a `?:` goes in parentheses, and a
-string inside is written `\"`. An f-string is a call to `string_fmt` (printf formatting), so it's a
+width, precision and conversion. `{{` and `}}` are literal braces; a `?:` can go in as it is
+(`{n == 1 ? 10 : 20:04d}`), and a string inside is written `\"`. An f-string is a call to `string_fmt` (printf formatting), so it's a
 temporary: freed after its statement unless you keep it.
 
 ## 12. Arrays, maps and sets
@@ -2789,6 +2838,29 @@ script crashed (SIGABRT, abort()); call stack, innermost first:
   main() at crash.c2:4
       s = {...}
 ```
+
+**Checked indexes.** `c2 -gg` is `-g` and more: an index past the end stops there, instead of reading or
+writing whatever is next. It checks an `array(T)` against its count, and a C array against the length
+its type gives (`int a[3]`, a struct's member, a variable-length array):
+
+```text
+$ c2 -gg game.c2
+game.c2:4: index 2, but 'bag' has 2 items
+script crashed (SIGABRT, abort()); call stack, innermost first:
+  item(h = 0x7ffc4169c5b0, slot = 2) at game.c2:4
+  main() at game.c2:9
+```
+
+A plain pointer (`int *p`, an array passed to a function) has no length to check. `&a[3]`, one past the
+end, is fine to name, and so is a struct's last `T tail[1]` holding more than it says.
+
+It also names a `NULL` pointer before the crash (`game.c2:9: 'target' is NULL`), or a `NULL` function
+pointer that is called. And in a `.c` file, where C leaves them undefined, it stops at a signed overflow
+(`area.c:4: 60000 * 40000 doesn't fit in 32 bits (signed overflow)`) and at a shift by a negative count or
+by all the bits or more. Not in C², which defines both: integers wrap, and a count is taken mod 32 or 64
+(`-det` gives a `.c` file those rules too).
+
+A host turns it on with `C2_set_debug(c2, 2)`.
 
 Each frame shows its parameters, and below them the local variables in scope, with their values when
 the program crashed: numbers, `true`/`false`, characters, pointers (`NULL` when null). Structs and

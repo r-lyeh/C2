@@ -71,7 +71,7 @@ small IR, optimizes it there, and hands it to MIR, Vladimir Makarov's code gener
 ``` mermaid
 flowchart TD
     A["C / C² source"] --> B["Preprocessor, parser<br/>and semantic analysis"]
-    B --> G["C²'s own IR, per function<br/>copy propagation, common subexpressions, dead code,<br/>loop-invariant code, 64-bit loop counters,<br/>small loops unrolled, recursion compiled into itself"]
+    B --> G["C²'s own IR, per function optimizer"]
     G --> C["MIR intermediate representation<br/>MIR's optimizer and register allocator"]
     C --> D["JIT<br/>native code, generated as functions are first called"]
     C --> E["Interpreter<br/>where generating code isn't allowed"]
@@ -95,8 +95,8 @@ Most of C² removes repetition rather than adding concepts:
 - Struct methods as plain functions named `T_f`, so no vtables and no hidden costs.
 - Struct constructors as calls, and operators as attributed functions.
 - Struct destructors and copies (`[[free]]`, `[[copy]]`), and other operators (`[]`, `++`, ...).
+- Struct inheritance without a second object model: a first member `super` lends its fields and methods.
 - Struct swizzles (`v.zyx`).
-- Inheritance without a second object model: a first member `Account super` lends its fields and methods (`s.deposit(1)` is `Account_deposit(&s.super, 1)`).
 - Generic functions: `bool heavier(T *a, S *b)`, a version per set of argument types, plain C underneath.
 - Tuples, `(int, string) parse(const char *s)`, and taking a struct apart: `auto (n, msg) = parse("42");`.
 - For-each over everything `for (x : things)`, with half-open ranges `for (int i : 0..10..2)`.
@@ -166,7 +166,8 @@ honest both ways: what C² adds to C, and what C++ has that C² doesn't.
 | `constexpr` / `consteval` functions | ❌ | ❌ | ✔️11 / 20 |
 | references (`int &r`) | ❌ | ≈ `.` on a pointer reads as one (`p.x`, `p.f()`), and `x.f()` passes `&x` | ✔️98 |
 | move semantics | ❌ | partly: a stored container moves, `pop()` moves out, `let (a, b) = f()` moves members out | ✔️11 |
-| `long double`, `_Complex`, `_BitInt`, `_Atomic` | ✔️ | ❌ (`long double` is `double`) | ✔️ (`std::complex`, `std::atomic`) |
+| `long double`, `_Complex`, `_BitInt` | ✔️ | ❌ (`long double` is `double`) | ✔️ (`std::complex`) |
+| `_Atomic`, `stdatomic.h` | ✔️11 | ✔️ (seq_cst, objects of up to 8 bytes) | ✔️11 (`std::atomic`) |
 | struct names as types (no `typedef`) | ❌ | ✔️ | ✔️98 |
 | tuples, `(int, string) f()`, `r.0` | ❌ | ✔️ (structs underneath; named too, `(int n, string msg)`) | ✔️11 (`std::tuple`; `std::pair` 98) |
 | taking a struct apart, `let (a, b) = f();` | ❌ | ✔️ (and `(a, b) = (b, a)`) | ✔️17 (structured bindings) |
@@ -211,7 +212,8 @@ honest both ways: what C² adds to C, and what C++ has that C² doesn't.
 | reflection | ❌ | ✔️ every type, at run time | ❌ (C++26, compile time) |
 | save/load JSON5 and XML, `x.save(path)` | ❌ | ✔️ | ❌ |
 | `x.hash()` on any value | ❌ | ✔️ | ❌ (`std::hash` per type) |
-| threads and atomics | ✔️11 (`threads.h`, `stdatomic.h`) | ❌ (the host's) | ✔️11 |
+| threads, thread-locals | ✔️11 (`threads.h`, `_Thread_local`) | ✔️ (the same) | ✔️11 |
+| a loop on every core, `#pragma omp parallel for` | ❌ (OpenMP, a flag) | ✔️ always on | ❌ (OpenMP; `std::execution::par` 17) |
 | the same `printf` output on every platform | ❌ (each C library's) | ✔️ (stb_sprintf) | ❌ |
 | call stacks at run time, `stacktrace()` | ❌ | ✔️ (with `-g`) | ✔️23 (`std::stacktrace`) |
 | run code from text, `eval("heal(hero, 20)")` | ❌ | ✔️ | ❌ |
@@ -270,8 +272,10 @@ C² compiles most of C89, C95, C99, C11, and a few C23/C2Y features; listed as f
 - C11: `_Static_assert`, `_Generic`, `_Alignof`, `_Noreturn` (`stdnoreturn.h`), `stdalign.h`
 - C11: `_Alignas` on struct members (accepted on variables, but ignored there)
 - C11: anonymous `struct` / `union` members; `u8"..."` strings
-- C11: `u"..."` / `U"..."` strings and `u'x'` / `U'x'` characters (16-bit, 32-bit), `uchar.h` (`char16_t`, `char32_t`, and C23's `char8_t`; its conversions are the C library's)
-- C11: `_Thread_local` is accepted, with one copy shared by every thread
+- C11: `u"..."` / `U"..."` strings and `u'x'` / `U'x'` characters (16-bit, 32-bit), `uchar.h` (`char16_t`, `char32_t`, and C23's `char8_t`; its conversions are C²'s own, UTF-8 on every OS)
+- C11: `threads.h` (threads, mutexes, condition variables, `tss_*`, `call_once`: pthreads or Win32 underneath) and `_Thread_local` (each thread's own copy, from the first value); the runtime is safe on several threads (each its own allocator stack and try/throw; the allocators' counters locked once a second thread starts). Not in `-i`, which interprets on one thread
+- OpenMP: `#pragma omp parallel for`, no flag needed (`private`, `firstprivate`, `lastprivate`, `reduction`, `num_threads`, `if`; the scheduling is C²'s own), `critical`, `atomic`; every other `#pragma omp` is ignored, the code running on one thread. No `omp_...()` functions, and `_OPENMP` isn't defined
+- C89: `volatile`: every read and write made, in order
 - C23: preprocessor: `#embed` (with `limit`, `prefix`, `suffix`, `if_empty`), `__has_include()`, `__has_embed()`, `#warning`
 - C23: digit separators (`1'000'000`), binary literals (`0b101`)
 - C23: `bool` / `true` / `false` as keywords; `#elifdef` / `#elifndef`; `__VA_OPT__`
@@ -295,7 +299,7 @@ C² compiles most of C89, C95, C99, C11, and a few C23/C2Y features; listed as f
 - C99: pointers to variable-length arrays (`int (*p)[n]`); only the outermost dimension may be variable
 - C99: non-ASCII identifiers (UCNs or UTF-8 in names)
 - C11: `aligned_alloc`
-- C11: `_Atomic` (`stdatomic.h`), `threads.h`
+- C11: an `_Atomic` struct or union (its members are plain); memory orders weaker than seq_cst (taken as seq_cst)
 - C23: `_BitInt`; taking the address of an integer `constexpr`
 - C23: `u8"..."` is an array of `char`, not of `char8_t` (`u8'x'` is `unsigned char`, as C23 says)
 
@@ -318,10 +322,11 @@ C² compiles most of C89, C95, C99, C11, and a few C23/C2Y features; listed as f
 - Structs passed through `...` to C functions (`printf("%g", s)`) follow the platform ABI.
 - The `printf` family (`printf fprintf sprintf snprintf` and their `v` forms) is
   [stb_sprintf](https://github.com/nothings/stb_sprintf)'s, so a program prints the same on every
-  platform: `%p` is 16 hex digits without `0x`, `%'d` groups thousands, and the last digit of `%g`/`%e`
-  may round differently from glibc's.  Wide text (`%ls`, `%lc`) goes to the system's.  `c2 -b` output
-  does the same when `stb_sprintf.h` is on its include path.  Build with `-DC2_NO_STB_SPRINTF` for the
-  system's.
+  platform: the digits are glibc's, ties to even; `%p` is `0x1234` (`(nullptr)` for null), `%'d` groups
+  thousands, and wide text (`%ls`, `%lc`) is UTF-8 whatever the locale.  More than 17 digits (`%.20f`)
+  go to the system's; `%f` prints zeros after its 18th significant digit (from 1e12 or so).  `c2 -b`
+  output does the same when `stb_sprintf.h` is on its include path.  Build with `-DC2_NO_STB_SPRINTF`
+  for the system's.
 - Hooks: when a script defines `void __on_enter(const char *func, const char *file, int line)` and/or
   `__on_leave(...)` (or the host provides them with `C2_add_symbol`), every other function calls them on
   entry and before each return: profilers, script call stacks, tracing.  Without them nothing is emitted.
@@ -346,7 +351,7 @@ make release          # build C² for release: optimized without debug symbols
 make clang            # build C² with clang / clang-cl: make clang release, or make release clang
 make test [SUITE...]  # all test-suites, or only those: make test c2 c2-abi  (-v: why; -k NAME: matching tests)
 make bench [NAME]     # the benchmarks, or the ones matching NAME: make bench fib
-make fuzz ARGS="--csmith PATH -n 100"   # random programs (Csmith or YARPGen): c2's output against cc's
+make fuzz             # 200 random programs, c2's output against cc's: make fuzz ARGS="--time 3600" (an hour)
                       # (Linux/macOS: make test ARGS="c2 -v", make bench ARGS=fib)
 make example          # build and run the embedding example (example.c)
 make tour             # run every demo in tour/, one feature each
@@ -357,7 +362,7 @@ Manually, with any of these options:
 
 ```
 cl /O2 /DNDEBUG /MT c2.c 3rd\mir.c 3rd\mir-gen.c                                     # Windows (cl or clang-cl)
-cc -O2 -DNDEBUG -fno-tree-sra c2.c 3rd/mir.c 3rd/mir-gen.c -lm -ldl -lpthread -o c2  # Linux, macOS
+cc -O2 -DNDEBUG -fsigned-char -fno-tree-sra c2.c 3rd/mir.c 3rd/mir-gen.c -lm -ldl -lpthread -o c2  # Linux, macOS
 cmake -S docs -B .build-cmake && cmake --build .build-cmake --config Release         # CMake (generic)
 ```
 
@@ -401,16 +406,48 @@ options: -Idir, -Dname[=value]
 
 | Target (MIR backend) | OS | Status |
 |---|---|---|
-| x86-64 | Windows | tested |
-| x86-64 | Linux | tested |
-| x86-64 | macOS | should work (same SysV ABI as Linux), untested |
+| x64 | Windows | tested |
+| x64 | Linux | tested |
+| x64 | macOS | tested (in the CI since 1.0.4) |
+| ARM64 | Windows | not supported (yet)
 | ARM64 | macOS (Apple Silicon) | tested |
-| ARM64 | Linux | its `va_list` layout and `__aarch64__` are in, untested |
+| ARM64 | Linux | tested (an emulator; in the CI since 1.0.4) |
 | ppc64le | Linux | needs its `va_list` layout and predefined macros |
 | s390x | Linux | needs its `va_list` layout, predefined macros and big-endian `__BYTE_ORDER__` |
 | riscv64 | Linux | needs its `va_list` layout and predefined macros |
+| WebAssembly | Many | not supported (yet)
+| 32-bit CPUs | Many | not supported (C² assumes 64-bit pointers).
 
-Not MIR targets: WebAssembly, ARM64 on Windows, 32-bit CPUs (C² assumes 64-bit pointers).
+</details>
+
+<details><summary><b>Benchmarks</b></summary><br/>
+
+`make bench [name]`; C² is timed compiling and running, gcc only running.  The last column divides the
+best of the four gcc times by C²'s: above 1.00x C² is faster.  Best of three runs (`array`, which waits for memory: the
+median of six; `gcc -O3` rearranges its two loops, and hardly waits).
+
+|   Benchmark (Linux x86-64, Dec/2026) |     gcc |   gcc -O1 |   gcc -O2 |    gcc -O3 |        C² | gcc / C² |
+|-------------------------------------:|--------:|----------:|----------:|-----------:|----------:|---------:|
+|                                array |   5.91s |     2.06s |     1.86s |  **0.51s** |     1.70s |    0.30x |
+|                         binary-trees |   3.04s |     2.74s |     2.30s |      2.34s | **2.01s** |    1.14x |
+|                                  fib |   2.62s |     1.53s | **0.52s** |      0.59s |     1.02s |    0.51x |
+|                      funnkuch-reduce |   2.35s | **2.01s** |     2.14s |      2.43s |     2.08s |    0.97x |
+|                                 hash |   4.93s |     4.18s |     4.39s |      4.25s | **3.95s** |    1.06x |
+|                                hash2 |   7.14s |     3.83s |     3.75s |  **3.46s** |     4.66s |    0.74x |
+|                             heapsort |   9.09s |    10.90s |     6.70s |      6.68s | **6.10s** |    1.10x |
+|                                lists |   6.85s |     3.27s |     3.01s |  **2.78s** |     3.56s |    0.78x |
+|                           mandelbrot |   5.48s |     2.61s |     2.53s |  **2.52s** |     2.80s |    0.90x |
+|                               matrix |  16.38s |     5.73s | **2.50s** |  **2.50s** |     2.85s |    0.88x |
+|                          method-call |   3.28s |     3.01s | **2.84s** |      3.20s |     3.99s |    0.71x |
+|                                nbody |   7.43s |     2.25s | **2.23s** |      2.46s |     2.37s |    0.94x |
+|            particles (struct locals) |  10.57s | **1.66s** |     1.75s |      1.75s |     2.14s |    0.78x |
+|                                sieve |  10.43s |     2.12s | **1.74s** |  **1.74s** |     2.66s |    0.65x |
+|           smallpt (structs by value) |  13.60s |     5.39s |     4.41s |  **4.07s** |     5.59s |    0.73x |
+|                        spectral-norm |   8.46s | **4.18s** |     4.19s |  **4.18s** |     4.80s |    0.87x |
+|                               strcat |   5.03s | **4.15s** |     4.42s |      4.41s |     5.12s |    0.81x |
+| minilua (Lua 5.1 running mandelbrot) |   3.52s | **2.64s** |     2.69s |      2.83s |     2.99s |    0.88x |
+|                                bzip2 |   2.56s |     1.44s | **1.39s** |      1.42s |     1.69s |    0.82x |
+|             **19 benchmarks, total** | 128.67s |    65.70s |    55.36s | **54.12s** |    62.08s |    0.87x |
 
 </details>
 
@@ -425,48 +462,26 @@ in order; a test whose `.expecterr` has an error is meant not to compile.  Our o
 |---|---|---|---|---|
 | `c2-tour` | 68 | 100% | 100% | the [tour/ demos](../tour/): each must compile and exit with 0 (the 3 SDL3 ones are skipped) |
 | `c2-book` | 98 | 100% | 100% | the [book's examples](LANGUAGE.md) and the [quick reference's](QUICKREF.md): each must print what it shows; and both documents through `c2 --each` |
-| `tests/c2` | 242 | 100% | 100% | C² features and runtime (`// shape:` lines: the code's size, its checks, its loops; `NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal; `pkg_local.py`: `c2 pkg` on a GitHub of files; `c2 --self-test`) |
-| `tests/c2-errors` | 121 | 100% | 100% | C² compile errors and warnings |
+| `tests/c2` | 278 | 100% | 100% | C² features and runtime (`// shape:` lines: the code's size, its checks, its loops; `NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal; `pkg_local.py`: `c2 pkg` on a GitHub of files; `c2 --self-test`) |
+| `tests/c2-errors` | 122 | 100% | 100% | C² compile errors and warnings |
 | `tests/c2-abi` | 548 checks (460 on Windows) | 100% | 100% | host ⇄ script calls, typed host symbols, `C2_load`, a script compiled ahead of time |
-| `tests/c2-reload` | 389 checks | 100% | 100% | hot reload and crash containment, in JIT, interpreter and lazy modes; threads |
-| `tests/c2-debug` | 5 | 100% | 100% | `-g` crash reports: the call stack printed must be the expected one |
+| `tests/c2-reload` | 398 checks | 100% | 100% | hot reload and crash containment, in JIT, interpreter and lazy modes; threads |
+| `tests/c2-debug` | 13 | 100% | 100% | `-g` crash reports: the call stack printed must be the expected one |
 | `tests/andrewchambers_c` | 67 | 100% | 100% | |
 | `tests/lacc` | 266 | 100% | 100% | C89 to C11 and GCC's keywords; 8 skipped (`NAME.skip`): variable-length arrays past the first dimension, printf's `%p`, undefined conversions |
 | `tests/8cc` | 30 of 37 (25 on Windows) | 100% | 100% | each a `testmain()` with its own checks; 7 skipped (`NAME.skip`): GCC extensions c2 doesn't take, implicit int, x87's long double |
 | `tests/qcc` | 31 of 32 | 100% | 100% | |
 | `tests/picoc` | 20 of 22 (19 on Windows) | 100% | 100% | its tests that are C (not scripts) |
-| `tests/algo-c` | 120 of 122 (96 on Windows, 101 on macOS) | 100% | 100% | Okumura's algorithms in C, output against GCC's; other systems' `rand()` and `long` skipped there |
+| `tests/algo-c` | 121 of 123 (96 on Windows, 102 on macOS, 101 on Intel's) | 100% | 100% | Okumura's algorithms in C, output against GCC's; other systems' `rand()` and `long` skipped there |
+| `tests/rcc` | 112 of 177 | 100% | 100% | Dmitry Stogov's rcc: declarations, initializers, VLAs, and 68 programs to reject; 65 skipped (`NAME.skip`): GNU extensions, `musttail`, checks c2 doesn't make |
+| `tests/tcc` | 131 of 200 (130 on Windows) | 100% | 100% | TinyCC's (LGPL, only read by the runner), kept by rcc; 69 skipped (`NAME.skip`) |
+| `tests/cpp` | 58 of 63 | 100% | 100% | the preprocessor, `c2 -E`: rcc's, TinyCC's and Paul Mensonides' |
 | `tests/c2m` | 106 of 124 | 100% | 100% | 18 skipped, each with a `NAME.skip` saying why: c2m-only builtins (`__builtin_prop_*`, `__builtin_jcall`), setjmp across JIT frames, `%Lf`; a test's other files: `NAME.files` |
 
-`make fuzz` runs [Csmith](https://github.com/csmith-project/csmith) and
-[YARPGen](https://github.com/intel/yarpgen) programs through the JIT, the interpreter and `c2 -C`, each
-compared with the C compiler's output.
-
-</details>
-
-<details><summary><b>Benchmarks</b></summary><br/>
-
-`make bench [name]`; C² is timed compiling and running, gcc only running.  Above 1.00x C² is faster.
-
-| Benchmark (Linux x86-64, Dec/2026) | C² | gcc -O2 | gcc / C² |
-|---|---|---|---|
-| array | **2.12s** | 2.38s | 1.12x |
-| binary-trees | **1.98s** | 2.02s | 1.02x |
-| fib | 1.02s | **0.53s** | 0.52x |
-| funnkuch-reduce | 2.21s | **2.16s** | 0.98x |
-| hash | 4.13s | **4.10s** | 0.99x |
-| hash2 | 4.35s | **3.82s** | 0.88x |
-| heapsort | **6.56s** | 6.68s | 1.02x |
-| lists | 3.72s | **3.01s** | 0.81x |
-| mandelbrot | 2.94s | **2.56s** | 0.87x |
-| matrix | 3.00s | **2.53s** | 0.84x |
-| method-call | 4.05s | **2.95s** | 0.73x |
-| nbody | 2.77s | **2.29s** | 0.83x |
-| particles (struct locals) | 2.84s | **1.78s** | 0.63x |
-| sieve | 3.19s | **1.75s** | 0.55x |
-| spectral-norm | 4.89s | **4.20s** | 0.86x |
-| strcat | 5.45s | **4.74s** | 0.87x |
-| **16 benchmarks, total** | 55.23s | **47.49s** | 0.86x |
+`make fuzz` (on Windows, `python tests\fuzz.py`) writes random C programs (`tests/fuzzgen.py`) and runs each at `-O0`, `-O1` and `-O2`, with `-g`,
+`-gg`, `-i`, `-det` and through `c2 -C`, against the C compiler's output.  A difference is cut down to the few lines that
+show it, in `tests/fuzz-failures/`.  `--csmith` and `--yarpgen` take [Csmith](https://github.com/csmith-project/csmith)'s and
+[YARPGen](https://github.com/intel/yarpgen)'s programs instead.
 
 </details>
 
@@ -474,7 +489,6 @@ compared with the C compiler's output.
 
 - 64-bit only
 - No `long double`: just `double`
-- No atomics or C11 threads
 - Threads: a C² context is used by one thread at a time; several threads may compile at once, each with its own
 - One translation unit per compile: no object files; `#import` modules instead
 - Its own standard C headers: other libraries' headers are read; some may not parse
@@ -485,7 +499,7 @@ compared with the C compiler's output.
   trust, packages included: an `#import "https://..."` downloads code that runs when the program does.
 - No `setjmp` / `longjmp` (`<setjmp.h>` gives the type only); `_Alignas` on a variable is ignored (struct
   members only)
-- Integers' overflow and out-of-bounds indexes aren't checked (as in C); stale containers are, partly
+- Out-of-bounds indexes (arrays, not plain pointers), NULL pointers and, in C files, signed overflow are checked with `c2 -gg` only; stale containers with `-g`, partly
 
 </details>
 

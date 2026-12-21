@@ -1,0 +1,19 @@
+#define P(n,v) printf("%-5s: %d ; %d\n", __FUNCTION__, n, v)
+int bar();
+int printf(const char*, ...);
+int main ()
+{
+    int xxx = 2;
+    {
+        extern int xxx[
+        ];
+        P(1, xxx[0]);
+        xxx[0] += 2;
+    }
+    P(2, xxx);
+    bar(123);
+    return 0;
+}
+int xxx[1] = {1};
+int bar() { P(3, xxx[0]); return 0; }
+

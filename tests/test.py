@@ -14,7 +14,7 @@ Each test is a .c file (C) or a .c2 file (C with the C² extensions).  Expected 
 Every test is run once per mode: api (`c2 t.c`) and text (`c2 -T t.c`) by default; also
 interp (`c2 -i t.c`), lazy (`c2 -lazy t.c`) and c (`c2 -C -b t.c`: one file, the runtime in it, compiled by --cc, and run).
 """
-import argparse, glob, os, re, subprocess, sys, tempfile, time
+import argparse, glob, os, platform, re, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True                         # (importing pkg_local, repl_tty: no tests/__pycache__)
 
 HERE = os.path.dirname(os.path.abspath(__file__))   # tests/
@@ -23,7 +23,7 @@ TOUR = os.path.join(ROOT, 'tour')                   # tour/: suite c2-tour (each
 BOOKS = [(os.path.join(ROOT, 'docs', 'LANGUAGE.md'), 'example'),   # their examples: suite c2-book (each must print
          (os.path.join(ROOT, 'docs', 'QUICKREF.md'), 'quickref')]   # what it shows): the book, the quick reference
 SUITE_ORDER = ['c2', 'c2-errors', 'c2-debug', 'c2-tour', 'c2-book', 'c2-abi', 'c2-reload',   # ours first, then the others
-               'c2m', 'lacc', 'andrewchambers_c', '8cc', 'qcc', 'picoc', 'algo-c']
+               'c2m', 'lacc', 'andrewchambers_c', '8cc', 'qcc', 'picoc', 'algo-c', 'rcc', 'tcc', 'cpp']
 
 def suite_of(t, base):
     """the suite a test belongs to: its first directory below the path it was found from"""
@@ -35,10 +35,12 @@ def suite_of(t, base):
 def skipped(t):
     """a test whose first lines say `make test: skipped` (it needs a library, a display...), or with a
     NAME.skip file next to it (third-party tests we don't edit: the file says why); NAME.skip-macos,
-    -windows, -linux: on that system only"""
+    -windows, -linux: on that system only; NAME.skip-macos-x64, -linux-arm64...: and that processor only"""
     if os.path.exists(t + '.skip') or os.path.exists(os.path.splitext(t)[0] + '.skip'): return True
     osn = 'windows' if os.name == 'nt' else 'macos' if sys.platform == 'darwin' else 'linux'
-    if os.path.exists(os.path.splitext(t)[0] + '.skip-' + osn): return True   # NAME.skip-macos: on that OS only
+    cpu = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
+    for on in (osn, osn + '-' + cpu):
+        if os.path.exists(os.path.splitext(t)[0] + '.skip-' + on): return True
     try:
         with open(t, encoding='utf-8', errors='replace') as f: return any('make test: skipped' in f.readline() for _ in range(5))
     except OSError: return False
@@ -82,6 +84,7 @@ def find_tests(paths, flt):
     for p in paths:
         if os.path.isdir(p):
             for root, dirs, files in os.walk(p):
+                if 'fuzz-failures' in dirs: dirs.remove('fuzz-failures')   # (tests/fuzz.py's findings)
                 dirs[:] = [d for d in dirs if d not in ('benchmarks', 'c2-abi', 'c2-reload', 'inc')]   # bench.py; run_abi below; helpers
                 out += [(suite_of(os.path.join(root, f), p), os.path.join(root, f))
                         for f in files if (f.endswith(('.c', '.c2', '.repl')) or (f.endswith('.md') and   # NAME.md: a literate program
@@ -126,12 +129,12 @@ def main():
                     help='tests, folders, or suite names (c2, c2-errors, c2-abi, c2-reload, c2-debug, c2-tour, c2-book, lacc...)')
     ap.add_argument('--c2', default=os.path.join(ROOT, 'c2.exe' if os.name == 'nt' else 'c2'),
                     help='compiler to test (default: ../c2[.exe])')
-    ap.add_argument('--modes', default='api,text,debug', help='api text interp lazy c debug det snap (debug: c2 -g, keeping a call stack; det: c2 -det; snap: c2 --twice, a host\'s second compile)')
+    ap.add_argument('--modes', default='api,text,debug', help='api text interp lazy c debug safe det snap (debug: c2 -g, keeping a call stack; safe: c2 -gg, indexes checked; det: c2 -det; snap: c2 --twice, a host\'s second compile)')
     ap.add_argument('--timeout', type=float, default=30)
     ap.add_argument('--cc', default='cl /nologo /O1 /w /Fe{exe} {src}' if os.name == 'nt' else 'cc -O1 -fstrict-aliasing -w -o {exe} {src} -lm',
                     help='C compiler for the c mode: {src} and {exe} are replaced')
     ap.add_argument('--abi-cc', default='cl /nologo /O1 /DNDEBUG /MT /w /Fe{exe} {src}' if os.name == 'nt'
-                    else 'cc -O1 -DNDEBUG %s-w -o {exe} {src} -lm -ldl -lpthread' % ('' if sys.platform == 'darwin' else '-fno-tree-sra '),
+                    else 'cc -O1 -DNDEBUG %s-w -o {exe} {src} -lm -ldl -lpthread' % ('' if sys.platform == 'darwin' else '-fno-tree-sra -fsigned-char '),
                     help='C compiler for the abi host program: {src} and {exe} are replaced')
     ap.add_argument('--abi-lib-cc', default='cl /nologo /O1 /MT /LD /w /Fe{exe} {src}' if os.name == 'nt'
                     else 'cc -O1 -shared -fPIC -w -o {exe} {src}',
@@ -153,8 +156,8 @@ def main():
     a.paths = [os.path.join(HERE, p) if os.path.isdir(os.path.join(HERE, p)) and not os.path.isdir(p)
                and not p.endswith(('.c', '.c2')) else p for p in a.paths]
     a.paths = [TOUR if p in ('tour', 'c2-tour') and not os.path.isdir(p) else p for p in a.paths]   # tour/: must run
-    flags = {'api': [], 'text': ['-T'], 'interp': ['-i'], 'lazy': ['-lazy'], 'debug': ['-g'], 'det': ['-det'],
-             'snap': ['--twice']}   # debug: c2 -g; det: c2 -det; snap: compiled twice, the second from the runtime's snapshot
+    flags = {'api': [], 'text': ['-T'], 'interp': ['-i'], 'lazy': ['-lazy'], 'debug': ['-g'], 'safe': ['-gg'], 'det': ['-det'],
+             'snap': ['--twice']}   # debug: c2 -g; safe: c2 -gg; det: c2 -det; snap: compiled twice, the second from the runtime's snapshot
     tmp = tempfile.mkdtemp(prefix='c2_c_')
     modes = ['debug' if m == 'g' else m for m in a.modes.split(',')]
     abi_dir, reload_dir = os.path.join(HERE, 'c2-abi'), os.path.join(HERE, 'c2-reload')
@@ -194,7 +197,7 @@ def main():
         for t in [t for su, t in tests if su == s]:
             run_test(a, t, modes, flags, tmp, failed)
         n_fail = len(failed) - sf
-        n_total = len([t for su, t in tests if su == s]) * len(modes)
+        n_total = len([t for su, t in tests if su == s]) * (1 if s == 'cpp' else len(modes))
         if s == 'c2' and os.name != 'nt' and not a.filter:   # the REPL at a terminal: its keys, history, prelude
             import repl_tty
             for name, ok, why in repl_tty.run(a.c2):
@@ -230,6 +233,26 @@ def main():
         print('one suite: make test SUITE (Linux/macOS: make test ARGS=SUITE), with SUITE one of %s;  '
               'one test: -k NAME' % ' '.join(SUITE_ORDER))
     return 1 if failed else 0
+
+def run_cpp(a, t, more, want_out, want_err):
+    """c2 -E, the file's own text (what c2 declares before it is under a <built-in> marker), spaces aside"""
+    try:
+        p = subprocess.run([a.c2, '-E'] + more + [os.path.basename(t)], cwd=os.path.dirname(t) or '.', capture_output=True, timeout=a.timeout)
+    except subprocess.TimeoutExpired:
+        return 'timeout'
+    err = p.stderr.decode(errors='replace')
+    if want_err is not None: return match_err(err, want_err)
+    if p.returncode or ' error: ' in err: return (err.strip().split('\n') or ['exit code %d' % p.returncode])[0]
+    own, on = [], False
+    for l in p.stdout.decode(errors='replace').splitlines():
+        m = re.match(r'# \d+ "(.*)"', l)
+        if m: on = m.group(1) != '<built-in>'
+        elif on: own.append(l)
+    squeeze = lambda x: re.sub(r'\s+', '', x)
+    got, want = squeeze(''.join(own)), squeeze((want_out or b'').decode(errors='replace'))
+    if got == want: return None
+    k = next(i for i in range(max(len(got), len(want))) if got[i:i+1] != want[i:i+1])
+    return 'c2 -E differs: got "%s", expected "%s"' % (got[max(0, k-10):k+20], want[max(0, k-10):k+20])
 
 def run_abi(a, tmp, failed):
     """tests/c2-abi: a host program built by the platform's C compiler (abi.c, embedding C²) calls
@@ -376,7 +399,7 @@ def check_shape(a, t, tflags, more, failed):
     except OSError:
         return
     if not wants: return
-    g = subprocess.run([a.c2, '-S'] + [f for f in tflags if f.startswith(('-I', '-D')) or f in ('-det', '-noruntime', '-g')]
+    g = subprocess.run([a.c2, '-S'] + [f for f in tflags if f.startswith(('-I', '-D')) or f in ('-det', '-noruntime', '-g', '-gg')]
                        + [os.path.basename(t)] + more, cwd=os.path.dirname(t) or '.', capture_output=True, timeout=a.timeout)
     if g.returncode != 0:
         failed.append((t, 'shape', 'c2 -S: ' + g.stderr.decode(errors='replace').strip().split('\n')[0])); return
@@ -449,11 +472,15 @@ def run_test(a, t, modes, flags, tmp, failed):
     must_fail = want_err is not None and any('error' in w for w in want_err)
     repl = t.endswith('.repl')                         # NAME.repl: typed at c2's prompt (c2 without a file)
     if not repl and not must_fail: check_shape(a, t, tflags, more, failed)   # "// shape: ..." lines: the code's
+    if os.path.basename(os.path.dirname(os.path.abspath(t))) == 'cpp':   # tests/cpp: its text after c2 -E, once
+        why = run_cpp(a, t, more, want_out, want_err)
+        if why: failed.append((t, 'cpp', why))
+        return
     for m in modes:
         if repl and m in ('c', 'text'): continue        # (-T: the file's own path, no REPL)
         if m == 'interp' and no_i: continue
         if os.path.exists(os.path.splitext(t)[0] + '.skip-' + m): continue   # NAME.skip-debug...: not in that mode (it says why)
-        if m == 'c' and ('-g' in tflags or '-sandbox' in tflags or no_c): continue   # (-g's call stack is the JIT's; c2 -C has #line;
+        if m == 'c' and ('-g' in tflags or '-gg' in tflags or '-sandbox' in tflags or no_c): continue   # (-g's call stack is the JIT's; c2 -C has #line;
                                                         #  -C output links through c2_rt, which isn't sandboxed)
         cmd = [a.c2] + flags.get(m, []) + [f for f in tflags if f not in flags.get(m, [])] + ([] if repl else [os.path.basename(t)] + more)
         compile_msgs = ''                              # c mode: what c2 -C said
@@ -481,13 +508,13 @@ def run_test(a, t, modes, flags, tmp, failed):
                     failed.append((t, m, 'cc: ' + next((l for l in msg if 'error' in l), msg[0] if msg else '?')))
                     continue
                 cmd = [exe]
-            p = subprocess.run(cmd, cwd=os.path.dirname(t) or '.', capture_output=True, timeout=a.timeout,
+            p = subprocess.run(cmd, cwd=os.path.dirname(t) or '.', capture_output=True, timeout=a.timeout * (4 if repl else 1),   # (each line compiles)
                                input=open(t, 'rb').read() if repl else None)
             rc = p.returncode & 0xFF                       # Windows exit codes are 32-bit
             out = p.stdout.replace(b'\r\n', b'\n')
             why = None
             errtext = compile_msgs + p.stderr.decode(errors='replace')
-            errlines = [l for l in errtext.splitlines() if 'error' in l]
+            errlines = [l for l in errtext.splitlines() if 'error' in l.replace(os.path.basename(t), '')]
             if want_err is not None:
                 why = match_err(errtext, want_err)
             if why:

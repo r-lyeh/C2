@@ -1,0 +1,3 @@
+script crashed (SIGSEGV, a bad memory access); call stack, innermost first:
+  main() at locals_loop.c:15
+sum = 22, p = NULL, total = 64, down = -11, wraps = 8, i = 6

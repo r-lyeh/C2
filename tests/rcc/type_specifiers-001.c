@@ -1,0 +1,11 @@
+//void x1;
+char x2;
+short x3;
+int x4;
+long x5;
+float x6;
+double x7;
+signed x8;
+unsigned x9;
+_Bool x10;
+_Complex x11;

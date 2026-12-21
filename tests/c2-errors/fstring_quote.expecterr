@@ -1,0 +1,1 @@
+:1: error: f-string: the string ends inside a '{': write \" for a quote in there (f"{ok ? \"yes\" : \"no\"}"), or {{ for a brace

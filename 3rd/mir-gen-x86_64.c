@@ -8,6 +8,12 @@
 
 static const MIR_reg_t FP_HARD_REG = BP_HARD_REG;
 
+/* C²: Windows commits a stack through one guard page at its end: a function that moves sp by more
+   than a page touches each one on the way, as __chkstk does (defined elsewhere: for tests) */
+#if defined(_WIN32) && !defined(MIR_STACK_PROBES)
+#define MIR_STACK_PROBES 4096
+#endif
+
 static inline MIR_reg_t target_nth_loc (MIR_reg_t loc, MIR_type_t type MIR_UNUSED, int n) {
   return loc + n;
 }
@@ -303,7 +309,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
         load_insn = MIR_new_insn (ctx, MIR_MOV, temp_op, mem_op);
         gen_add_insn_after (gen_ctx, prev_call_insn, load_insn);
         arg_op = temp_op;
-      } else if (size > 0 && size <= 2 * 8) { /* upto 2 moves */
+      } else if (size > 0 && size <= 8 * 8) { /* C²: upto 8 moves (was 2): a call of memcpy costs more */
         disp = 0;
         first_p = TRUE;
         temp_op = _MIR_new_var_op (ctx, gen_new_temp_reg (gen_ctx, MIR_T_I64, func));
@@ -449,7 +455,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
       MIR_insert_insn_after (ctx, curr_func_item, prev_call_insn, new_insn);
       prev_insn = DLIST_PREV (MIR_insn_t, new_insn);
       next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
-      create_new_bb_insns (gen_ctx, prev_insn, next_insn, call_insn);
+      create_new_bb_insns (gen_ctx, prev_insn, next_insn, next_insn);
       call_insn->ops[i] = mem_op;
 #ifdef _WIN32
       arg_stack_size += 8;
@@ -516,7 +522,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
                       _MIR_new_var_op (ctx, SP_HARD_REG), MIR_new_int_op (ctx, arg_stack_size));
     MIR_insert_insn_after (ctx, curr_func_item, prev_call_insn, new_insn);
     next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
-    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, call_insn);
+    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, next_insn);
     new_insn
       = MIR_new_insn (ctx, MIR_ADD, _MIR_new_var_op (ctx, SP_HARD_REG),
                       _MIR_new_var_op (ctx, SP_HARD_REG), MIR_new_int_op (ctx, arg_stack_size));
@@ -1073,9 +1079,8 @@ static void target_machinize (gen_ctx_t gen_ctx) {
     case MIR_DLE:
     case MIR_DGT:
     case MIR_DGE: {
-      new_insn = MIR_new_insn (ctx, MIR_UEXT8, insn->ops[0], insn->ops[0]);
-      gen_add_insn_after (gen_ctx, insn, new_insn);
-      /* Following conditional branches are changed to correctly process unordered numbers: */
+      /* (setx's patterns zero the upper bits of the result.)
+         Following conditional branches are changed to correctly process unordered numbers: */
       switch (code) {
       case MIR_FLT:
         SWAP (insn->ops[1], insn->ops[2], temp_op);
@@ -1220,9 +1225,29 @@ static void target_make_prolog_epilog (gen_ctx_t gen_ctx, bitmap_t used_hard_reg
   if (!keep_fp_p) stack_slots_size = (stack_slots_size + 15) / 16 * 16;
   /* stack slots, and saved regs as multiple of 16 bytes: */
   block_size = (stack_slots_size + saved_hard_regs_size + 15) / 16 * 16;
+#ifdef MIR_STACK_PROBES
+  for (MIR_insn_t insn = anchor; insn != NULL; insn = DLIST_NEXT (MIR_insn_t, insn))
+    if (insn->code == MIR_ALLOCA && insn->ops[1].mode != MIR_OP_VAR
+        && insn->ops[1].u.i >= MIR_STACK_PROBES / 2) {
+      /* a big constant: in a register, for the pattern which touches each page (here, where
+         nothing puts the constant back) */
+      MIR_op_t size_op = _MIR_new_var_op (ctx, TEMP_INT_HARD_REG2);
+      gen_mov (gen_ctx, insn, MIR_MOV, size_op, insn->ops[1]);
+      insn->ops[1] = size_op;
+    }
+  for (offset = MIR_STACK_PROBES; offset < (int64_t) (block_size + service_area_size);
+       offset += MIR_STACK_PROBES)
+    gen_mov (gen_ctx, anchor, MIR_MOV, _MIR_new_var_op (ctx, TEMP_INT_HARD_REG2),
+             _MIR_new_var_mem_op (ctx, MIR_T_I64, -offset, SP_HARD_REG, MIR_NON_VAR, 1));
+#endif
   new_insn = MIR_new_insn (ctx, MIR_SUB, sp_reg_op, sp_reg_op,
                            MIR_new_int_op (ctx, block_size + service_area_size));
   gen_add_insn_before (gen_ctx, anchor, new_insn); /* sp -= block size + service_area_size */
+#ifdef MIR_STACK_PROBES
+  if (block_size + service_area_size >= MIR_STACK_PROBES / 4)
+    gen_mov (gen_ctx, anchor, MIR_MOV, _MIR_new_var_op (ctx, TEMP_INT_HARD_REG2),
+             _MIR_new_var_mem_op (ctx, MIR_T_I64, 0, SP_HARD_REG, MIR_NON_VAR, 1));
+#endif
   bp_saved_reg_offset = block_size;
 #ifdef MIR_NO_RED_ZONE_ABI
   if (keep_fp_p) {
@@ -1448,22 +1473,23 @@ struct pattern {
     {ICODE, "r 0 i0", "Y " I8_OP_CODE " R0 i2"},  /* sh r0,i2 */ \
     {ICODE, "m2 0 i0", "Y " I8_OP_CODE " m0 i2"}, /* sh m0,i2 */
 
-/* cmp ...; setx r0: */
+/* cmp ...; mov r0,0; setx r0.  The mov (it keeps the flags) makes the upper bits zero, and
+   breaks the dependency of setx, which writes 8 bits only, on the old value of r0: */
 #define CMP(ICODE, SETX)                                                      \
-  {ICODE, "r r r", "X 3B r1 R2; Y " SETX " S0", 0},        /* cmp r1,r2;...*/ \
-    {ICODE, "r r m3", "X 3B r1 m2; Y " SETX " S0", 0},     /* cmp r1,m2;...*/ \
-    {ICODE, "r r i0", "X 83 /7 R1 i2; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
-    {ICODE, "r r i2", "X 81 /7 R1 I2; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
-    {ICODE, "r m3 i0", "X 83 /7 m1 i2; Y " SETX " S0", 0}, /* cmp m1,i2;...*/ \
-    {ICODE, "r m3 i2", "X 81 /7 m1 I2; Y " SETX " S0", 0}, /* cmp m1,i2;...*/
+  {ICODE, "r r r", "X 3B r1 R2; Y C7 /0 R0 V0; Y " SETX " S0", 0},        /* cmp r1,r2;...*/ \
+    {ICODE, "r r m3", "X 3B r1 m2; Y C7 /0 R0 V0; Y " SETX " S0", 0},     /* cmp r1,m2;...*/ \
+    {ICODE, "r r i0", "X 83 /7 R1 i2; Y C7 /0 R0 V0; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
+    {ICODE, "r r i2", "X 81 /7 R1 I2; Y C7 /0 R0 V0; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
+    {ICODE, "r m3 i0", "X 83 /7 m1 i2; Y C7 /0 R0 V0; Y " SETX " S0", 0}, /* cmp m1,i2;...*/ \
+    {ICODE, "r m3 i2", "X 81 /7 m1 I2; Y C7 /0 R0 V0; Y " SETX " S0", 0}, /* cmp m1,i2;...*/
 
 #define CMPS(ICODE, SETX)                                                     \
-  {ICODE, "r r r", "Y 3B r1 R2; Y " SETX " S0", 0},        /* cmp r1,r2;...*/ \
-    {ICODE, "r r m2", "Y 3B r1 m2; Y " SETX " S0", 0},     /* cmp r1,m2;...*/ \
-    {ICODE, "r r i0", "Y 83 /7 R1 i2; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
-    {ICODE, "r r i2", "Y 81 /7 R1 I2; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
-    {ICODE, "r m2 i0", "Y 83 /7 m1 i2; Y " SETX " S0", 0}, /* cmp m1,i2;...*/ \
-    {ICODE, "r m2 i2", "Y 81 /7 m1 I2; Y " SETX " S0", 0}, /* cmp m1,i2;...*/
+  {ICODE, "r r r", "Y 3B r1 R2; Y C7 /0 R0 V0; Y " SETX " S0", 0},        /* cmp r1,r2;...*/ \
+    {ICODE, "r r m2", "Y 3B r1 m2; Y C7 /0 R0 V0; Y " SETX " S0", 0},     /* cmp r1,m2;...*/ \
+    {ICODE, "r r i0", "Y 83 /7 R1 i2; Y C7 /0 R0 V0; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
+    {ICODE, "r r i2", "Y 81 /7 R1 I2; Y C7 /0 R0 V0; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
+    {ICODE, "r m2 i0", "Y 83 /7 m1 i2; Y C7 /0 R0 V0; Y " SETX " S0", 0}, /* cmp m1,i2;...*/ \
+    {ICODE, "r m2 i2", "Y 81 /7 m1 I2; Y C7 /0 R0 V0; Y " SETX " S0", 0}, /* cmp m1,i2;...*/
 
 #define FEQ(ICODE, V, SET_OPCODE)                                                            \
   /*xor %eax,%eax;ucomiss r1,{r,m2};mov V,%edx;set[n]p r0;cmovne %rdx,%rax; mov %rax,r0:  */ \
@@ -1676,8 +1702,20 @@ static struct pattern patterns[] = {
   {MIR_D2LD, "mld md", "DD /0 m1; DB /7 m0", 0}, /* fldl m1; fstp m0 */
 
   /* lea r0, 15(r1); and r0, r0, -16; sub sp, r0; mov r0, sp: */
+#ifdef MIR_STACK_PROBES
+  /* lea r0,15(r1); and r0,-16; L: test (sp),sp; cmp r0,4096; jb D; sub sp,4096; sub r0,4096; jmp L;
+     D: sub sp,r0; test (sp),sp; mov r0,sp: */
+  {MIR_ALLOCA, "r r",
+   "Y 8D r0 adF; X 81 /4 R0 VFFFFFFF0;"
+   "48 85; 24 24; X 81 /7 R0 V00001000; 72 10; X 81 /5 H04 V00001000; X 81 /5 R0 V00001000; EB E3;"
+   "X 2B h04 R0; 48 85; 24 24; X 8B r0 H04",
+   0},
+  /* sub sp, i2; test (sp),sp; mov r0, sp */
+  {MIR_ALLOCA, "r i2", "X 81 /5 H04 I1; 48 85; 24 24; X 8B r0 H04", 0},
+#else
   {MIR_ALLOCA, "r r", "Y 8D r0 adF; X 81 /4 R0 VFFFFFFF0; X 2B h04 R0; X 8B r0 H04", 0},
   {MIR_ALLOCA, "r i2", "X 81 /5 H04 I1; X 8B r0 H04", 0}, /* sub sp, i2; mov r0, sp */
+#endif
 
   {MIR_BSTART, "r", "X 8B r0 H4", 0}, /* r0 = sp */
   {MIR_BEND, "r", "X 8B h4 R0", 0},   /* sp = r0 */

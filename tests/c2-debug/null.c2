@@ -1,0 +1,9 @@
+// flags: -gg
+// c2 -gg: a NULL pointer read through is named, then crashes as it does without
+struct hero { int hp; hero *target; };
+int aim(hero *h) { return h.target.hp; }
+int main() {
+    hero bo = {75}, al = {50, &bo};
+    printf("%d\n", aim(&al));
+    printf("%d\n", aim(&bo));
+}
