@@ -1,0 +1,1 @@
+cleanup (or defer) in a function that uses goto or labels: not supported (an error)

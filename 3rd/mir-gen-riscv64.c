@@ -450,7 +450,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
       MIR_insert_insn_after (ctx, curr_func_item, curr_prev_call_insn, new_insn);
       prev_insn = DLIST_PREV (MIR_insn_t, new_insn);
       next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
-      create_new_bb_insns (gen_ctx, prev_insn, next_insn, call_insn);
+      create_new_bb_insns (gen_ctx, prev_insn, next_insn, next_insn);
       call_insn->ops[i] = mem_op;
       mem_size += type == MIR_T_LD ? 16 : 8;
       if (ext_insn != NULL) gen_add_insn_after (gen_ctx, curr_prev_call_insn, ext_insn);
@@ -498,7 +498,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
     next_insn = DLIST_NEXT (MIR_insn_t, new_insn);
     new_insn = MIR_new_insn (ctx, MIR_MOV, temp_op, MIR_new_int_op (ctx, -(int64_t) mem_size));
     MIR_insert_insn_after (ctx, curr_func_item, prev_call_insn, new_insn);
-    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, call_insn);
+    create_new_bb_insns (gen_ctx, prev_call_insn, next_insn, next_insn);
     temp_op = _MIR_new_var_op (ctx, gen_new_temp_reg (gen_ctx, MIR_T_I64, func));
     new_insn = MIR_new_insn (ctx, MIR_MOV, temp_op, MIR_new_int_op (ctx, mem_size));
     MIR_insert_insn_after (ctx, curr_func_item, call_insn, new_insn);

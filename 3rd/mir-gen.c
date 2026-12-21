@@ -3233,6 +3233,8 @@ static int cmp_res64_p (MIR_insn_code_t cmp_code) {
 }
 
 static void copy_prop (gen_ctx_t gen_ctx) {
+  bb_insn_t last_ext = NULL;
+  int ext_times = 0;
   MIR_context_t ctx = gen_ctx->ctx;
   MIR_func_t func = curr_func_item->u.func;
   MIR_insn_t insn, def_insn, new_insn, mov_insn;
@@ -3313,6 +3315,15 @@ static void copy_prop (gen_ctx_t gen_ctx) {
       w = get_ext_params (insn->code, &sign_p);
       if (w == 0 || insn->ops[1].mode != MIR_OP_VAR) continue;
       se = insn->ops[1].data;
+      /* C²: in a loop never reached extensions can use each other in a cycle: r = ext (r), or
+         a = ext (b), b = ext (a), which would be combined for ever: */
+      if (se->def == bb_insn) continue;
+      if (last_ext != bb_insn) {
+        last_ext = bb_insn;
+        ext_times = 0;
+      } else if (++ext_times > 64) {
+        continue;
+      }
       def_insn = se->def->insn;
       if (cmp_res64_p (def_insn->code)) {
         DEBUG (2, {
@@ -3675,8 +3686,12 @@ static int expr_eq (expr_t e1, expr_t e2, void *arg) {
             || multi_out_insn_p (ssa_edge1->def->insn) || multi_out_insn_p (ssa_edge2->def->insn)))
       return FALSE;
     if (insn1->ops[i].mode == MIR_OP_VAR_MEM && insn2->ops[i].mode == MIR_OP_VAR_MEM
-        && canonic_mem_type (insn1->ops[i].u.var_mem.type)
-             != canonic_mem_type (insn2->ops[i].u.var_mem.type))
+        && (canonic_mem_type (insn1->ops[i].u.var_mem.type)
+              != canonic_mem_type (insn2->ops[i].u.var_mem.type)
+            /* C²: memory told apart by its aliases is not the same expression (a volatile access
+               has a nonalias of its own: never merged with another), as for mem_expr_eq */
+            || insn1->ops[i].u.var_mem.alias != insn2->ops[i].u.var_mem.alias
+            || insn1->ops[i].u.var_mem.nonalias != insn2->ops[i].u.var_mem.nonalias))
       return FALSE;
   }
   return TRUE;
@@ -3704,6 +3719,8 @@ static htab_hash_t expr_hash (expr_t e, void *arg) {
         gen_assert (e->insn->ops[i].u.var_mem.disp == 0);
         h = (htab_hash_t) mir_hash_step (h, (uint64_t) canonic_mem_type (
                                               e->insn->ops[i].u.var_mem.type));
+        h = (htab_hash_t) mir_hash_step (h, (uint64_t) e->insn->ops[i].u.var_mem.alias); /* C² */
+        h = (htab_hash_t) mir_hash_step (h, (uint64_t) e->insn->ops[i].u.var_mem.nonalias);
       }
     }
   }
@@ -4087,7 +4104,8 @@ static int gvn_phi_val (bb_insn_t phi, int64_t *val) {
     /* Update phi value: */
     gen_assert (nop < phi_insn->nops);
     if (same_p) {
-      if ((se = phi_insn->ops[nop].data) == NULL || (def_bb_insn = se->def) == NULL) {
+      if ((se = phi_insn->ops[nop].data) == NULL || (def_bb_insn = se->def) == NULL
+          || multi_out_insn_p (def_bb_insn->insn)) { /* C²: (two results of one call are two values) */
         same_p = FALSE;
       } else if (nop == 1) {
         const_p = def_bb_insn->gvn_val_const_p;
@@ -4446,6 +4464,7 @@ static void gvn_modify (gen_ctx_t gen_ctx) {
         const_p = gvn_phi_val (bb_insn, &val);
         if (const_p) break;
         if (insn->nops == 2 && insn->ops[0].mode == MIR_OP_VAR && insn->ops[1].mode == MIR_OP_VAR
+            && ((ssa_edge_t) insn->ops[1].data)->def != bb_insn /* C²: p = phi (p), in a loop never reached */
             && MIR_reg_hard_reg_name (ctx, insn->ops[0].u.var - MAX_HARD_REG, func) == NULL
             && MIR_reg_hard_reg_name (ctx, insn->ops[1].u.var - MAX_HARD_REG, func) == NULL) {
           remove_copy (gen_ctx, insn);
@@ -4881,6 +4900,8 @@ static void gvn_modify (gen_ctx_t gen_ctx) {
       if (move_p (insn)) {
         def_bb_insn = ((ssa_edge_t) insn->ops[1].data)->def;
         copy_gvn_info (bb_insn, def_bb_insn);
+        if (multi_out_insn_p (def_bb_insn->insn)) /* C²: which of the call's results?  A value of its own */
+          bb_insn->gvn_val = bb_insn->index;
       } else if (!MIR_overflow_insn_code_p (insn->code)) {
         /* r=e; ...; x=e => r=e; t=r; ...; x=e; x=t */
         if (!find_expr (gen_ctx, insn, &e)) {
@@ -5070,6 +5091,13 @@ static void update_call_mem_live (gen_ctx_t gen_ctx, bitmap_t mem_live, MIR_insn
   }
 }
 
+/* C²: a volatile access (c2 gives it a nonalias named __c2v...): a store is kept, dead or not, and so is a
+   load whose value nothing uses */
+static int volatile_mem_p (gen_ctx_t gen_ctx, MIR_op_t *op) {
+  return (op->mode == MIR_OP_VAR_MEM && op->u.var_mem.nonalias != 0
+          && strncmp (MIR_alias_name (gen_ctx->ctx, op->u.var_mem.nonalias), "__c2v", 5) == 0);
+}
+
 static int alloca_mem_intersect_p (gen_ctx_t gen_ctx, uint32_t nloc1, MIR_type_t type1,
                                    uint32_t nloc2, MIR_type_t type2) {
   MIR_context_t ctx = gen_ctx->ctx;
@@ -5197,7 +5225,7 @@ static void dse (gen_ctx_t gen_ctx) {
       if (!move_code_p (insn->code)) continue;
       if (insn->ops[0].mode == MIR_OP_VAR_MEM) { /* store */
         if ((nloc = insn->ops[0].u.var_mem.nloc) != 0) {
-          if (!bitmap_clear_bit_p (live, nloc)) {
+          if (!bitmap_clear_bit_p (live, nloc) && !volatile_mem_p (gen_ctx, &insn->ops[0])) { /* C² */
             DEBUG (2, {
               fprintf (debug_file, "Removing dead store ");
               print_bb_insn (gen_ctx, bb_insn, FALSE);
@@ -5255,6 +5283,7 @@ static int ssa_dead_insn_p (gen_ctx_t gen_ctx, bb_insn_t bb_insn) {
           && (insn->ops[0].u.var == FP_HARD_REG || insn->ops[0].u.var == SP_HARD_REG)))
     return FALSE;
   if (fake_insn_p (bb_insn)) return FALSE;
+  if (move_code_p (insn->code) && volatile_mem_p (gen_ctx, &insn->ops[1])) return FALSE; /* C² */
   FOREACH_OUT_INSN_VAR (gen_ctx, iter, insn, var, op_num) {
     output_exists_p = TRUE;
     if (insn->ops[op_num].mode == MIR_OP_VAR_MEM || (ssa_edge = insn->ops[op_num].data) != NULL)
@@ -5517,7 +5546,10 @@ static int loop_licm (gen_ctx_t gen_ctx, loop_node_t loop) {
     insn = bb_insn->insn;
     FOREACH_OUT_INSN_VAR (gen_ctx, iter, insn, var, op_num) {
       for (se = insn->ops[op_num].data; se != NULL; se = se->next_use) {
-        if (loop_invariant_p (gen_ctx, loop, se->use, loop_invariant_bb_insn_bitmap)
+        /* C²: only the loop's own insns: one after the loop can use what is defined after it too, which
+           loop_invariant_p takes for a definition before the loop */
+        if (se->use->bb->loop_node->parent == loop
+            && loop_invariant_p (gen_ctx, loop, se->use, loop_invariant_bb_insn_bitmap)
             && bitmap_set_bit_p (loop_invariant_bb_insn_bitmap, se->use->index))
           VARR_PUSH (bb_insn_t, loop_invariant_bb_insns, se->use);
       }
@@ -5785,8 +5817,15 @@ static int update_addr_p (gen_ctx_t gen_ctx, bb_t from_bb, MIR_op_t *mem_op_ref,
     temp_addr_info = *addr_info;
     temp_stop_index_p = stop_index_p;
     if (!stop_base_p) {
-      if (var_plus_const (gen_ctx, addr_info->base->data, from_bb, &addr_info->base, &c)) {
+      int plus_const_p
+        = var_plus_const (gen_ctx, addr_info->base->data, from_bb, &addr_info->base, &c);
+      if (plus_const_p) {
         addr_info->disp += c;
+        /* The constant can be too big for a displacement, e.g. the address of a global array:
+           then it is still a base for an index: */
+        if (!(plus_const_p = addr_info_ok_p (gen_ctx, addr_info))) *addr_info = temp_addr_info;
+      }
+      if (plus_const_p) {
       } else if (addr_info->scale == 1
                  && var_mult_const (gen_ctx, addr_info->base->data, from_bb, &addr_info->base,
                                     &c)) {
@@ -8936,7 +8975,9 @@ static int combine_substitute (gen_ctx_t gen_ctx, bb_insn_t *bb_insn_ref, long *
        r0 = r2 op r3; ...; ... = r0  =>  ...; ... = r2 op r3 */
     var = insn->ops[1].u.var;
     if ((def_insn = get_uptodate_def_insn (gen_ctx, var)) == NULL
-        || MIR_call_code_p (def_insn->code))
+        || MIR_call_code_p (def_insn->code)
+        /* They change or read sp: not to be moved over the arguments of a call put on the stack: */
+        || def_insn->code == MIR_ALLOCA || def_insn->code == MIR_BSTART)
       return FALSE;
     target_get_early_clobbered_hard_regs (def_insn, &early_clobbered_hard_reg1,
                                           &early_clobbered_hard_reg2);
@@ -9318,6 +9359,7 @@ static void dead_code_elimination (gen_ctx_t gen_ctx) {
       if (dead_p && !MIR_call_code_p (insn->code) && insn->code != MIR_RET && insn->code != MIR_JRET
           && insn->code != MIR_ALLOCA && insn->code != MIR_BSTART && insn->code != MIR_BEND
           && insn->code != MIR_VA_START && insn->code != MIR_VA_ARG && insn->code != MIR_VA_END
+          && !(move_code_p (insn->code) && volatile_mem_p (gen_ctx, &insn->ops[1])) /* C² */
           && !(MIR_overflow_insn_code_p (insn->code)
                && reachable_bo_exists_p (DLIST_NEXT (bb_insn_t, bb_insn)))
           && !(insn->ops[0].mode == MIR_OP_VAR
@@ -9378,7 +9420,7 @@ static void *print_and_execute_wrapper (gen_ctx_t gen_ctx, MIR_item_t called_fun
 
 static const int collect_bb_stat_p = FALSE;
 
-static void *generate_func_code (MIR_context_t ctx, MIR_item_t func_item, int machine_code_p) {
+static void *generate_func_code_1 (MIR_context_t ctx, MIR_item_t func_item, int machine_code_p) {
   gen_ctx_t gen_ctx = *gen_ctx_loc (ctx);
   uint8_t *code;
   void *machine_code = NULL;
@@ -9606,6 +9648,18 @@ static void *generate_func_code (MIR_context_t ctx, MIR_item_t func_item, int ma
   /* ??? We should use atomic here but c2mir does not implement them yet.  */
   func_item->u.func->machine_code = machine_code;
   return func_item->addr;
+}
+
+/* C²: a function's own limit (MIR_func's max_opt), under the generator's level */
+static void *generate_func_code (MIR_context_t ctx, MIR_item_t func_item, int machine_code_p) {
+  gen_ctx_t gen_ctx = *gen_ctx_loc (ctx);
+  unsigned int level = optimize_level, max = (unsigned int) func_item->u.func->max_opt;
+  void *res;
+
+  if (max != 0 && level > max - 1) optimize_level = max - 1;
+  res = generate_func_code_1 (ctx, func_item, machine_code_p);
+  optimize_level = level;
+  return res;
 }
 
 void *MIR_gen (MIR_context_t ctx, MIR_item_t func_item) {

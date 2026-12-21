@@ -1,0 +1,1 @@
+needs <pthread.h>, and glibc's symbol versions

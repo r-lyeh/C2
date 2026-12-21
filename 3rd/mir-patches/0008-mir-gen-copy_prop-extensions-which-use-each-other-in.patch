@@ -1,0 +1,63 @@
+From 0aeeb53201a685f188e845afd63ecaefd4a263cb Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 20:09:33 +0100
+Subject: [PATCH] mir-gen: copy_prop: extensions which use each other in a
+ cycle
+
+In a loop which became unreachable, GVN's removal of phis can leave
+r = ext (r), or a = ext (b), b = ext (a).  copy_prop combined
+ext (ext (x)): for the first it read an SSA edge it had just freed (a
+crash), for the second it went on for ever.
+
+A C program which shows it (the case is unreachable; the loop is there
+until GVN's end):
+
+  static volatile int zero;
+  struct s { int m; };
+  struct s f (void) {
+    struct s r = {0};
+    switch (256u) {
+    case 5: {
+      int n = zero + 20;
+      for (int i = 2; i < n; i += 3) r.m = (int) r.m;
+    } }
+    return r;
+  }
+
+Found by random programs for C2 (a C front end on MIR).
+---
+ mir-gen.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..cba569ee 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -3220,6 +3220,8 @@ static int cmp_res64_p (MIR_insn_code_t cmp_code) {
+ }
+ 
+ static void copy_prop (gen_ctx_t gen_ctx) {
++  bb_insn_t last_ext = NULL;
++  int ext_times = 0;
+   MIR_context_t ctx = gen_ctx->ctx;
+   MIR_func_t func = curr_func_item->u.func;
+   MIR_insn_t insn, def_insn, new_insn, mov_insn;
+@@ -3300,6 +3302,15 @@ static void copy_prop (gen_ctx_t gen_ctx) {
+       w = get_ext_params (insn->code, &sign_p);
+       if (w == 0 || insn->ops[1].mode != MIR_OP_VAR) continue;
+       se = insn->ops[1].data;
++      /* in a loop never reached extensions can use each other in a cycle: r = ext (r), or
++         a = ext (b), b = ext (a), which would be combined for ever: */
++      if (se->def == bb_insn) continue;
++      if (last_ext != bb_insn) {
++        last_ext = bb_insn;
++        ext_times = 0;
++      } else if (++ext_times > 64) {
++        continue;
++      }
+       def_insn = se->def->insn;
+       if (cmp_res64_p (def_insn->code)) {
+         DEBUG (2, {
+-- 
+2.43.0
+

@@ -368,6 +368,15 @@ static void many_arenas(void) {
 /* C2_functions (a host calling a .c program's functions by name), C2_diagnostics (errors as records),
    C2_set_hook / C2_breakpoint / C2_frame / C2_local (a debugger) */
 static int hook_breaks, hook_calls, hook_hp;
+static int host_peek(void) {                           /* called by the script: its caller's locals, read and written */
+    C2Local l;
+    C2FrameInfo fr;
+    int seen = -1;
+    if (C2_frame(0, &fr))
+        for (int i = 0; i < fr.nlocals; i++)
+            if (C2_local(0, i, &l) && !strcmp(l.name, "gold")) seen = *(int *)l.at, *(int *)l.at += 1000;
+    return seen;
+}
 static void dbg_hook(int ev, void *ud) {
     (void)ud;
     C2FrameInfo fr;
@@ -409,6 +418,16 @@ static void host_api(void) {
     CHECK(n == 1 && d[0].severity == 2 && d[0].line == 2 && d[0].column == 13 && !strcmp(d[0].file, "game.c2") &&
           strstr(d[0].message, "undefined_name"), "C2_diagnostics: %d, %s:%d:%d %s", n, n ? d[0].file : "", n ? d[0].line : 0, n ? d[0].column : 0, n ? d[0].message : "");
     C2_set_debug(c2, 1);
+    C2_add_symbol(c2, "host_peek", (void *)host_peek);
+    CHECK(compile_("int host_peek(void);\n"
+                   "int shop(int gold, short tax, double rate) {\n"
+                   "    int seen = 0;\n"
+                   "    for (int i = 0; i < 3; i++) { gold -= tax; rate *= 2; seen += host_peek(); }\n"
+                   "    return gold * 10 + (seen == 90 + 1080 + 2070) + (int)rate;\n"
+                   "}\n") && FN(int (*)(int, short, double), "shop")(100, 10, 0.25) == 3070 * 10 + 1 + 2,
+          "a local kept in a register under -g: a host sees it, and its change is seen");
+    CHECK(compile_("double mix(double a, int b, float c, double d, double e, float f) { return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000; }\n") &&
+          FN(double (*)(double, int, float, double, double, float), "mix")(1, 2, 3, 4, 5, 6) == 654321, "a host's doubles and floats, between integers");
     CHECK(compile_("int damage(int hp, int hit) {\n"
                    "    return hp - hit;\n"
                    "}\n"
@@ -428,6 +447,19 @@ static void host_api(void) {
     CHECK(hook_breaks == 3 && hook_calls == 4 && hook_hp == 100 && hp == 90,
           "breakpoints %d, calls %d, hp seen %d, hp set to 120 then 3 hits: %d", hook_breaks, hook_calls, hook_hp, hp);
     CHECK(FN(int (*)(void), "fight")() == 70 && hook_breaks == 3, "no hook: runs as before");
+    C2_breakpoint("script.c2", 7, 1);                  /* (lines 7 and 4103 share a bit of the host's line map; */
+    C2_breakpoint("script.c2", 4103, 1);               /* another file's 7 isn't this one's) */
+    C2_breakpoint("other.c2", 9, 1);
+    C2_breakpoint("script.c2", 4103, 0);
+    C2_set_hook(dbg_hook, C2_HOOK_BREAK, NULL);
+    hook_breaks = 10;                                  /* (past the first: hp is left alone) */
+    FN(int (*)(void), "fight")();
+    int kept = hook_breaks - 10;
+    C2_breakpoint("script.c2", 7, 0);
+    FN(int (*)(void), "fight")();
+    C2_set_hook(NULL, 0, NULL);
+    C2_breakpoint("other.c2", 9, 0);
+    CHECK(kept == 3 && hook_breaks == 13, "one of two breakpoints on a bit removed: %d hits, then %d", kept, hook_breaks - 10 - kept);
     C2_delete(c2);
     c2 = saved;
 }

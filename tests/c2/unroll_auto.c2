@@ -1,6 +1,6 @@
 // small loops unrolled by default (-O2): trip counts not a multiple of 4, breaks, continues, loops
 // left early, nested loops, and the inner loop's code checked
-// shape: sum's inner loop has at least 12 instructions
+// shape: sum has at least 10 add      (the body four times, and the loop for the rounds left)
 #include <stdio.h>
 
 long sum(int *a, int n) {

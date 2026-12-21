@@ -1,0 +1,1 @@
+pi: int g and d overflow, by design (gcc -fsanitize=signed-integer-overflow says the same): c2 -gg stops there

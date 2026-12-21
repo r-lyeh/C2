@@ -1,0 +1,3 @@
+overflow.c:4: 60000 * 40000 doesn't fit in 32 bits (signed overflow)
+script crashed (SIGABRT, abort()); call stack, innermost first:
+  area(w = 60000, h = 40000) at overflow.c:4

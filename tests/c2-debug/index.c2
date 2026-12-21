@@ -1,0 +1,10 @@
+// flags: -gg
+// c2 -gg: an index past an array(T)'s count stops, with the line, the array's name and the call stack
+struct hero { int hp; array(int) bag; };
+int item(hero *h, int slot) { return h.bag[slot]; }
+int main() {
+    hero h = {75};
+    h.bag.push(7), h.bag.push(8);
+    printf("%d\n", item(&h, 1));
+    printf("%d\n", item(&h, 2));
+}

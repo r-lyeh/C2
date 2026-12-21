@@ -1,0 +1,5 @@
+atomic 200000, locked 200000, results 204038, main's own: 100 main
+queue: 500500 (500500)
+tss: 100, destructors 4, call_once 1
+thrd_exit 7, detached woke 1, recursive 0, held: busy then timed out 1
+current 1

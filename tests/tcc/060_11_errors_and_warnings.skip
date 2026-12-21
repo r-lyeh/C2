@@ -1,0 +1,1 @@
+c2 stops at another line: 060_11_errors_and_warnings.c:47: error: conversion from 'const char *' to 'char *' discards const

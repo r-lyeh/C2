@@ -1,0 +1,1 @@
+c2 drops `__attribute__((...))` it has no use for, `__noreturn__` here, in the preprocessor already

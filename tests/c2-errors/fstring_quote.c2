@@ -1,0 +1,1 @@
+int main() { int y = 1; puts(f"{y ? "yes" : "no"}"); return 0; }

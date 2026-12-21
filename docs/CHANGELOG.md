@@ -5,6 +5,205 @@ Newest first.  Proposals marked *(MR)* came from MR.
 ### Dec/2026
 
 **Fixes**
+- 1.0.4: `#pragma omp parallel for` runs a loop on all cores *(MR)*, in C and C², always on: no flag (`-fopenmp` and
+  `#include <omp.h>` are accepted, and change nothing; `_OPENMP` isn't defined).  Clauses: `private`, `firstprivate`,
+  `lastprivate`, `reduction` (`+ - * & | ^ && || min max`; globals too), `num_threads`, `if`; `schedule`, `shared`,
+  `default`, `collapse`... are accepted.  `critical` and `atomic` too.  C²'s own loops as well: `for (int i : 0..n)`,
+  `for (auto x : xs)`, `for (auto *e : map)`.  A `throw` in the body stops the loop and goes on after it.  A loop it can't
+  split (a `return` or `break` out of it...) runs as before, on one thread; `c2 -v` says why.  Same with `-g`, `-gg`, `-C`;
+  on two cores spectral-norm, with its pragmas on, takes 0.23 s, not 0.44; starting a loop takes 3 microseconds.
+  One thread with `-det`, `-i` and in the sandbox.  `OMP_NUM_THREADS` is obeyed.  tests/c2/omp.c, omp_more.c, omp_c2.c2.
+- 1.0.4: the optimizer works on SSA form *(MR)* (`ir_ssa`; -O2, not with `-g`, `-C` or `-i`): values found again, constants
+  and branches known, loads after stores, stores no one reads, code out of loops and into the branch that uses it, all in
+  one place instead of six passes.  A little faster for now (particles 7%, nbody, lists and minilua 2%, most the same):
+  it's the ground for the next ones (IDEAS.md).  Compiling takes 4% longer.  tests/c2/ssa.c.
+- 1.0.4: arrays in loops *(MR)*: an element that isn't 1, 2, 4 or 8 bytes is walked by a pointer, not found by a
+  multiplication each time (strength reduction, `ir_reduce`): `p[i].x` of 12 bytes 1.5 times faster, of 56, 1.3; `a[y * w + x]`
+  and `G[y][x - 1]` computed as 64 bits, without a sign extension each round: 1.4; what doesn't change in a small loop (a row's
+  address, `n - 1`) held in a register while there are some.  And a global array's `A[i]` is one memory operand again: MIR
+  gave up on it (3rd/mir-patches/0011): 1.3; nbody 11% faster.  tests/c2/index_loops.c.
+- 1.0.4: a test that a loop can't change (`if (flag)`, `if (mode == 2)`) is asked once, before it, and the loop made twice
+  (`ir_unswitch`, *(MR)*; innermost loops of up to 60 instructions): a loop with a mode 1.7 times faster; one that clears or
+  copies by a flag is a `memset` and a `memmove`.  Compiling takes what it took.  tests/c2/unswitch.c.
+- 1.0.4: the result of a comparison (`n += x > t`, and `if (x > t) s += x;` without its branch) no longer waits for the
+  register's old value (x86-64: 3rd/mir-patches/0012): 1.5 and 1.8 times faster.  On data a branch can guess, the
+  branchless sum is still up to 2 times slower than the branch (it was 4), and up to 7 times faster when it can't.
+- 1.0.4: printf is stb_sprintf 2.0's (Jeff Roberts; its new repository, 3rd/README.md).  The digits are glibc's now, ties
+  to even: of 6 million random values 247000 printed differently, now 6, where glibc is the wrong one (`%g` of 1.015625 is
+  1.01562, not 1.01563).  Faster: `%f` 2 times, `%.17g` 3, `%s` 2.  Wide text (`%ls`, `%lc`) is UTF-8 whatever the locale (it
+  needed `setlocale`, and printed nothing without it).  Fixed: `%hhd` of 300 is 44, not 300.  Changed: `%p` prints `0x1234`, not 16
+  digits, and `(nullptr)`; a null string `(null)`, not `null`.  tests/c2/printf_exact.c.
+- smallpt.c2 uses `#pragma omp parallel for`, as the original does, not threads of its own: the same image.
+- Benchmarks: measured again, all 19: 0.87x of the best of four gcc times (0.85x before).  `__C2C__` is `104` (1.0.4).
+- 1.0.4: constant expressions in static initializers, enums and array sizes had no types (all 64 bits, signed): `static unsigned x =
+  (0u - 1) / 2;` was 0, `-1 > 0u` false, `(float)0.1` not rounded, `static double d = 18446744073709551615ull;` -1.  They're
+  computed in C's types now, as at run time.  And a constant 64-bit integer to `float` is rounded once.  In all versions until
+  now; found by the fuzzer, then checked on 24000 random initializers against gcc.  tests/c2/const_types.c, int_to_float.c.
+- The fuzzer takes 0 and -0 as the same: gcc makes `0 - (double)x` -0.
+- 1.0.4: wrong code at -O2 for a call that takes a struct by value on the stack and returns another, when registers are short:
+  the callee read the wrong bytes (MIR moved an alloca over the argument: 3rd/mir-patches/0001).  In all versions until now;
+  found by the fuzzer.  tests/c2/struct_arg_alloca.c.
+- 1.0.4: with `-g`, the compiler could crash on a call with a struct by value after a test of a constant (`if (11 ? f(s) : x)`):
+  MIR lost the order of its instructions (3rd/mir-patches/0006).  Found by the fuzzer.  tests/c2/struct_arg_block.c.
+- Tests: `NAME.skip-macos-x64` (`-linux-arm64`...) skips a test on one system and processor: algo-c/fft on Intel Macs, whose
+  `sin()` differs from Linux's in the last bit, and so the sign of a zero *(MR)*.
+- 1.0.4: Windows: a function with more than a page of locals (4 KB), or a variable-length array, could crash when nothing had
+  used that much stack before: Windows grows a stack one page at a time, and MIR's code jumped over it.  Each page is
+  touched now, as C compilers do (3rd/mir-patches/0005).  Seen on the CI, in tests/c2/vla_exits.c.  tests/c2/big_frames.c.
+- 1.0.4: ARM64: a call with more than 4095 bytes of arguments by value was an internal error with `-g` ("fatal failure in
+  matching insn", 3rd/mir-patches/0010).  Seen on macOS *(MR)*.
+- 1.0.4: macOS: system headers (`<pthread.h>`, `<sys/mman.h>`...) are found in the SDK of Xcode or of its command line tools,
+  the one `xcode-select` chose, or `$SDKROOT`: macOS has no /usr/include *(MR)*.  What C² has its own version of
+  (`<unistd.h>`, `<sys/stat.h>`) stays C²'s.  And a warning when building c2 is gone.
+- 1.0.4: the compiler crashed on, or never finished, some loops in a `switch` case that can't be reached (the fuzzer again;
+  3rd/mir-patches/0008).
+- 1.0.4: Linux on ARM64 is tested: under an emulator, and by the CI, which now runs on five systems *(MR)*: Linux and macOS on
+  x64 and ARM64, Windows on x64; and the fuzzer in each: 100 programs a push, ten minutes a week.
+- `make clean` is `make tidy` *(MR)*.  `make bench` and the README's table: gcc -O3 too *(MR)*.
+- 1.0.4: `(unsigned short)c` and `(unsigned)c`, c of a smaller signed type, kept the sign: -31 stayed -31 in a wider
+  integer, not 65505 (in every mode, and so in all versions until now; also without a cast: `unsigned u = c;
+  long long x = u;`).  Found by the new fuzzer, as the next.  tests/c2/conversions.c: the 512 ways through three types.
+- 1.0.4: the compiler could crash on a loop that is never entered (`for (i = 0; i < n; i++)` with n known to be 0): MIR freed a
+  variable's value still in use.  Fixed in 3rd/mir-gen.c; 3rd/mir-patches/0007.  tests/c2/unreachable_loop.c.
+- 1.0.4: two reads outside a buffer in the compiler, seen with AddressSanitizer: before a declaration made for an
+  `[[allocator(...)]]`, and in `c2 -C`.  Neither was seen to do harm.
+- 1.0.4: `make fuzz` writes its own programs *(MR)*, `tests/fuzzgen.py`: loops, conditions, structs by value,
+  mixed types, recursion, `switch`, `goto`..., with no undefined behavior, run in eight ways against the C compiler,
+  several at once; what differs is cut down to a few lines.  `--time 3600`: for an hour.  Csmith's and YARPGen's: as before.
+- Benchmarks: measured again, all 19; bench.py's tables are right-aligned *(MR)*.
+- 1.0.4: speed: three optimizations *(MR)*, x86-64 and arm64, not with `-i`, `-C` or (the first two) `-g`:
+  loops that fill or copy an array are a `memset` or `memmove` from 64 bytes on (`ir_blockloops`; a copy onto its
+  own source further on stays a loop), `if (x > t) s += x;` has no branch (`ir_nobranch`: 2.5 times faster when it can't
+  be guessed), and `/` and `%` by a constant are a multiplication and a shift (`ir_divconst`, 32 bits; `%` by a
+  power of two at 64 too: 3 times faster).  sieve 3.49 to 2.71 s, particles 2.40 to 2.33; the rest as they were.
+  An `if` whose result makes an address stays a branch: without its guess heapsort took 3 times longer.
+  tests/c2/fill_loops.c, branchless.c, div_constants.c.
+- 1.0.4: what the tests of `rcc` and `tcc` found, fixed *(MR)*:
+  - `__attribute__((cleanup(f)))`, `((constructor))` and `((destructor))` do what they say; `packed`, `aligned`, `alias`,
+    `mode`, `vector_size`, `ifunc` and `musttail`, still ignored, are a warning in the program's own files;
+  - a variable-length array gives its stack back at `break`, `continue` and `goto` (a loop with one grew the stack);
+  - a call through `int (*f)()` passes what it's given (it was an internal error);
+  - preprocessor: `##` in a macro without parameters, `#pragma push_macro` / `pop_macro` (`_Pragma`, `__pragma` too),
+    `defined` made by a macro, an apostrophe in text `#if 0` skips;
+  - new errors: a parameter's name twice (a macro's too), `static` with `extern`, two `default` in a `_Generic`;
+    `static_assert`'s is on its own line; `setjmp` / `longjmp`: a warning that says what to expect.
+  tests/c2/gnu_attributes.c, vla_exits.c, unprototyped.c, macro_corners.c.
+- 1.0.4: Windows, `-i`: a host calling a script's function with a `float` or `double` among its first four
+  arguments gave it garbage (MIR's shim kept the integer registers only) *(MR)*.  A check in tests/c2-reload; a
+  patch for upstream (3rd/mir-patches/0004).
+- Tests: a REPL session has four times the time limit (each line compiles; Windows, `-g`), and tcc/106_versym
+  is skipped on Windows (pthread.h).
+- 1.0.4: more tests, from Dmitry Stogov's repositories *(MR)*: `tests/rcc`, `tests/tcc` (TinyCC's) and `tests/cpp` (the
+  preprocessor: rcc's, TinyCC's, Paul Mensonides') from github.com/dstogov/rcc, 301 of 440 run; `minilua` and
+  `bzip2` in tests/benchmarks from github.com/dstogov/c-benchmarks (0.88x and 0.81x of gcc's best).  Each folder has its
+  license and credits, each test not run a `NAME.skip` saying why.  Left there: gzip, oggenc, gcc (GPL,
+  67 MB with their input) and rcc's vector tests (GNU C's `vector_size`).  What they found: docs/IDEAS.md.
+- 1.0.4: `<signal.h>` has POSIX's signals on Linux and macOS (`SIGBUS`, `SIGPIPE`, `SIGCHLD`...), `<stdio.h>` `fdopen` (bzip2).
+- 1.0.4: `smallpt.c2`, a port of Kevin Beason's path tracer *(MR)*: operators, methods, threads for OpenMP;
+  the C++ version's picture, byte for byte.  It asked for the next four.
+- 1.0.4: speed: structs by value *(MR)*.  `a + b * k` on a struct of three doubles was two calls, each copying
+  its structs through the stack.  A small function that takes or returns a struct is now part of its caller
+  (`ir_inline_leaf`: MIR stops inlining once the caller has grown by half), a struct whose address goes
+  nowhere has a register for each field (`ir_sra`, `ir_forward`), and a `?:` or a condition on floats is one
+  branch (`ir_fuse`).  smallpt 3.0 times faster in C (16.9 to 5.6 s; 0.79x of gcc -O2), 1.5 in C²
+  (tests/benchmarks/smallpt.c, a 17th benchmark).  tests/c2/struct_values.c2.
+- 1.0.4: stack: struct temporaries not in use at the same time share their place (`ir_share_slots`), with
+  `-g` too: a call of smallpt's radiance() took 4.3 KB (5.1 with `-g`), now 0.4 (1.6).  1200 deep, `c2 -g`
+  ran out on Windows *(MR)*.
+- 1.0.4: threads have 8 MB of stack on every OS (macOS gave them 512 KB), and a stack overflow on one is
+  reported, with its call stack: it ended the program in silence.  tests/c2/thread_stack.c2,
+  tests/c2-debug/thread_overflow.c2.
+- 1.0.4: MIR took the two results of one call (a 16-byte struct's), once copied, for one value: `p.x - p.y` was
+  `p.y - p.x`.  Found by the new passes' fuzzing; fixed in 3rd/mir-gen.c, with a patch and a test for
+  upstream (3rd/mir-patches/0002), which has it still.  tests/c2/two_results.c2.
+- 1.0.4: a struct of up to 64 bytes goes on the stack for a call by moves, not `memcpy` (x86-64: it was 16).
+- 1.0.4: `c2 -gg`, the rest *(MR)*: a NULL pointer read or written through is named (`game.c2:9: 'target' is NULL`),
+  then crashes as before (SIGSEGV: `C2_guard` sees the same), a NULL function pointer called too; and in .c
+  files, a signed overflow (`+ - *`, `++`, `-x`) and a shift by a negative count, or by all the bits or more,
+  stop.  Not in .c2 files, nor with `-det`: there integers wrap and counts are taken mod 32 or 64, by
+  definition.  tests/c2-debug/null.c2, null_call.c, overflow.c, shift.c; tests/c2/safe_rules.c2, safe_rules_c.c.
+  tests/qcc/example-pi.c overflows by design: skipped in that mode.
+- 1.0.4: `-g` (and `-gg`) faster: loops 1.2 to 2.3 times (array 10.4 to 4.4 s, matrix 21.3 to 13.8, heapsort 8.4
+  to 6.3).  A local lived in memory, where a crash report or a debugger finds it, so each `s += a[i]` waited
+  for the last one's store; now it has a register too (`ir_dbg_regs`: a read is the register, a write both, and
+  after a call, which may have changed it there, it's read again), its slot is in the debug frame (one address
+  for all), a bare `{` has no hook of its own, and MIR's -O2 is used (its dead-store pass dropped the frame's
+  stores: they are tagged, as volatile ones are).  Not for the runtime's functions, nor one over 2500
+  instructions, which stay at -O1 (MIR_func's max_opt, a C² field): compiling with `-g` takes what it took.
+- 1.0.4: MIR moved an instruction from after a loop to before it, ahead of a value it needs (its loop-invariant
+  pass took the users of an invariant without asking whether they're in the loop): fixed in 3rd/mir-gen.c,
+  with a patch and a test for upstream (3rd/mir-patches/0003), which has it still.  Found with `-g`; no
+  program without it was seen to break.
+- 1.0.4: `volatile`: a read whose value isn't used (`(void)*reg;`) is kept too (MIR's dead-code passes ask).
+- 1.0.4: `a.count()`, `a.push(x)`... of an `array(P)`, map or set are the container's even when P has a field of
+  that name (it was "called object of type 'int *' is not a function").  tests/c2/container_field_names.c2.
+- 1.0.4: `c2 -gg` (`C2_set_debug(c2, 2)`) *(MR)*: `-g`, and indexes checked: `a[i]` past an `array(T)`'s count, or
+  past a C array whose length its type says, stops with the line, the index, the length and the call stack
+  (`game.c2:4: index 2, but 'bag' has 2 items`).  Not a plain pointer (its length isn't known); `&a[n]` and a
+  struct's last `T tail[1]` are let be.  0 to 25% over `-g`.  The whole test suite passes with it (`--modes
+  safe`); tests/c2-debug/index.c2, index_c.c, tests/c2/safe_index.c2.
+- Benchmarks: gcc | gcc -O1 | gcc -O2 | C² | gcc / C² *(MR)* (bench.py, make bench, cbench.bat: cl's /O1 too),
+  and the README's section moved between Platforms and Tests.
+- 1.0.4: nested functions: one called from another beside or around it (`int b(int x) { return a(x) * 2; }`
+  after `a`), as they are in scope there (it was an implicit declaration, then a link error); and in an
+  imported module, one calls the module's private functions (it was refused as if from outside).  They are
+  compiled after their enclosing function, and now keep its scope and module.  tests/c2/nested_scope.c2.
+- 1.0.4: f-strings: a `?:` needs no parentheses (`f"{wide ? 5125 : 5123}"`, `{n == 1 ? 10 : 20:04d}`): its ':'
+  was taken for the format's.  A string's quotes not written `\"` inside `{ }` end the f-string: the error
+  says so.  tests/c2/fstring_cond.c2, c2-errors/fstring_quote.c2.
+- 1.0.4: speed *(MR)*: floating-point constants in a loop are made once, before it (`ir_fp_consts`: a machine
+  has no float immediates, so each `x * 0.01` loaded its address, then it; the outermost loop without
+  calls, as many as leave registers for its code): particles 2.80 to 2.16 s.  Counted loops unrolled four
+  times test once per four rounds (`ir_counted`: near = n - 3c; the rounds left run as before): over plain
+  loops, `a[i] = a[i] * k + c` 47% faster, a maximum 37%, a byte copy 25%.  Neither for `c2 -C` (the C
+  compiler's own).  tests/c2/unroll_counted.c.
+- 1.0.4: breakpoints cost the same however many are set *(MR)*: every line was compared with each of them;
+  now a bit per line (modulo 4096) says which lines may have one.  A loop of small statements, none hit:
+  20 breakpoints 200 ms to 55 ms, as with one (18 ms with -g and no hook, 13 ms without -g).
+- 1.0.4: `<uchar.h>`'s conversions (`mbrtoc16`, `c32rtomb`...) are C²'s own: they were the C library's, and
+  macOS's has none of them (`cannot resolve external symbol 'c32rtomb'`, on CI).  The narrow side is UTF-8
+  on every OS, whatever the locale (glibc's followed `setlocale`).  tests/c2/uchar.c: halves, unfinished
+  characters, bad UTF-8, the same as glibc's in a UTF-8 locale.
+- 1.0.4: a `c2_rt.c` written on one OS (`c2 -b`) compiles on another: its text is macros made strings, so
+  `errno`, `stderr` and `ETIMEDOUT` had become the writing machine's (`__errno_location()`, 110).
+- 1.0.4: threads *(MR)*: `<threads.h>` and a real `_Thread_local`, both missing (the header was left out;
+  `_Thread_local` was one copy shared by every thread).  `thrd_*`, `mtx_*` (a mutex is recursive on its own;
+  a timed lock polls), `cnd_*`, `tss_*` (destructors when a thread ends), `call_once`: the host's, over
+  pthreads or Win32 (declared by hand, no `<windows.h>`), the same text in the `c2 -C` runtime.  A thread
+  runs the program's JIT code; `-i` (MIR's interpreter) says threads need the JIT, and `-lazy` generates the
+  whole program first when it starts threads (MIR's lazy generator is one thread's).  `_Thread_local`
+  (`thread_local`, `__thread`): each thread's copy is made at its first use from the variable, which keeps
+  the first value; a function that uses one asks the host for this thread's copy once, at its entry
+  (`__c2_tlv`, a table by address: MIR has no thread-local storage).  The runtime: each thread its own
+  allocator stack (`allocator_push` on one thread isn't another's malloc; one thread: malloc reads no
+  thread-local), the allocators' counters and slots under a lock from the first `thrd_create`, try/throw and
+  coroutines per thread in `-C` too (they were in c2 already).  A look-ahead past a declaration could make
+  the next one's `_Thread_local` (or `inline`) its own: the lexer's snapshots keep them now.
+  tests/c2/threads.c (the same output as gcc's), threads_rt.c2.
+- 1.0.4: atomics *(MR)*: `_Atomic` (a qualifier, `_Atomic int n`, and a type, `_Atomic(int *)`) and
+  `<stdatomic.h>`, both of which were missing (`_Atomic` didn't parse; the header was left out).  An
+  atomic object's loads, stores, `++`/`--` and `op=` are calls of `__c2_atomic`, the host's (c2_rt's for
+  -C), which does them with the C compiler's atomics (`__atomic_*`, MSVC's `_Interlocked*`): `+= -= &= |=
+  ^=` and `++`/`--` of integers and pointers are one fetch_op, the rest (`*=`, `<<=`, floats) a
+  compare-exchange loop.  The header: the `atomic_*` types, `atomic_load`/`store`/`exchange`/
+  `fetch_add`... (and `_explicit`), `atomic_compare_exchange_strong`/`weak`, `atomic_flag`, fences.
+  Every order is seq_cst; objects of 1, 2, 4 or 8 bytes (an `_Atomic` struct's members are plain); a
+  register local stays plain (no other thread sees it).  Error messages print `volatile` and `_Atomic`
+  (a volatile type printed as `const`).  tests/c2/atomic.c, the same output as gcc's.
+- Benchmarks: a plain `gcc` column (no -O2) beside `gcc -O2` *(MR)*: C² | gcc | gcc -O2 | gcc / C², where
+  the ratio takes the better gcc time (tests/bench.py: the fastest `--cc` compiler; make bench adds `cc`,
+  cbench.bat `cl`, which also finds cl and clang-cl again: it tested for them with `>/dev/null`).
+- 1.0.4: `volatile` works *(MR)*.  It was ignored, as a word (the lexer dropped it), so its reads and
+  writes were ordinary ones: `*p + *p` through a `volatile int *p` read once, at -O2 by MIR's optimizer
+  (always) and now by C²'s too, and a spin on a flag set by a signal handler or another thread could
+  read a stale value.  Now a qualifier, beside `const` (a type level's `cq`: 1 const, 2 volatile), through
+  pointers (`int * volatile`), typedefs, casts, members of a volatile struct; its loads and stores are
+  marked in C²'s IR (no common subexpression, not moved out of a loop, a read kept unread), each with a
+  MIR nonalias tag of its own (`i32:(p)::__c2v7`), and MIR's GVN no longer takes memory with different
+  aliases for one expression (a C² change to mir-gen.c, beside mem_expr_eq's own); c2 -C writes them as
+  `volatile`.  Left (done since, above): MIR's dead-code pass may still drop a volatile read whose value isn't used
+  (`(void)*reg;`).  tests/c2/volatile.c (shape: two reads, the flag read each time round; a signal
+  handler's flag).
 - The README checked against what c2 does *(MR)*: inheritance in "What C² adds" and the comparison
   table (virtual functions still not); `u"..."` / `U"..."` moved to supported (they came with the new
   suites); `<uchar.h>` built in (`char16_t`, `char32_t`, C23's `char8_t`, the C library's `mbrtoc16`...

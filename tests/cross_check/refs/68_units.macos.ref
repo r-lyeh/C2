@@ -37,12 +37,14 @@ typedef uint16_t C2_ALIAS c2_m_u16; typedef int32_t C2_ALIAS c2_m_i32; typedef u
 typedef int64_t C2_ALIAS c2_m_i64; typedef float C2_ALIAS c2_m_f32; typedef double C2_ALIAS c2_m_f64;
 /* names the C library has too (or may: __x, _X), renamed */
 #define __m3_heap_slots c2_u___m3_heap_slots
+#define __m3_heap_lock_ c2_u___m3_heap_lock_
 #define __m3_heap_magic c2_u___m3_heap_magic
 #define __m3_heap_narenas c2_u___m3_heap_narenas
 #define __m3_heap_report c2_u___m3_heap_report
 #define __m3_heap_thunk c2_u___m3_heap_thunk
 #define __m3_heap_stack c2_u___m3_heap_stack
 #define __m3_heap_top c2_u___m3_heap_top
+#define __m3_heap_pushes c2_u___m3_heap_pushes
 #define __m3_heap_base c2_u___m3_heap_base
 #define __m3_heap_base_done c2_u___m3_heap_base_done
 #define __m3_heap_bound c2_u___m3_heap_bound
@@ -98,12 +100,14 @@ static void *c2_i_puts;
 int64_t __c2_utf8(int64_t, int64_t);
 int64_t __c2_utf8_back(int64_t, int64_t);
 extern union u___m3_heap_slots __m3_heap_slots;
+extern union u___m3_heap_lock_ __m3_heap_lock_;
 extern union u___m3_heap_magic __m3_heap_magic;
 extern union u___m3_heap_narenas __m3_heap_narenas;
 extern union u___m3_heap_report __m3_heap_report;
 extern union u___m3_heap_thunk __m3_heap_thunk;
 extern union u___m3_heap_stack __m3_heap_stack;
 extern union u___m3_heap_top __m3_heap_top;
+extern union u___m3_heap_pushes __m3_heap_pushes;
 extern union u___m3_heap_base __m3_heap_base;
 extern union u___m3_heap_base_done __m3_heap_base_done;
 extern union u___c2_arena_resets __c2_arena_resets;
@@ -162,12 +166,14 @@ double fahrenheit(__blk2_8);
 int64_t kelvin_gt(__blk2_8, __blk2_8);
 
 union u___m3_heap_slots { uint8_t b[4096]; int64_t a_; double d_; } __m3_heap_slots;
+union u___m3_heap_lock_ { uint8_t b[4]; int64_t a_; double d_; } __m3_heap_lock_;
 union u___m3_heap_magic { uint8_t b[8]; int64_t a_; double d_; } __m3_heap_magic;
 union u___m3_heap_narenas { uint8_t b[4]; int64_t a_; double d_; } __m3_heap_narenas;
 union u___m3_heap_report { uint8_t b[1024]; int64_t a_; double d_; } __m3_heap_report;
 union u___m3_heap_thunk { uint8_t b[512]; int64_t a_; double d_; } __m3_heap_thunk;
 union u___m3_heap_stack { uint8_t b[256]; int64_t a_; double d_; } __m3_heap_stack;
 union u___m3_heap_top { uint8_t b[4]; int64_t a_; double d_; } __m3_heap_top;
+union u___m3_heap_pushes { uint8_t b[4]; int64_t a_; double d_; } __m3_heap_pushes;
 union u___m3_heap_base { uint8_t b[8]; int64_t a_; double d_; } __m3_heap_base;
 union u___m3_heap_base_done { uint8_t b[1]; int64_t a_; double d_; } __m3_heap_base_done;
 union u___c2_arena_resets { uint8_t b[4]; int64_t a_; double d_; } __c2_arena_resets;

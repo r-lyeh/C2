@@ -1,0 +1,50 @@
+From 7a783f6323b972891fcb19d184e5a50c22f928db Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 15:31:07 +0100
+Subject: [PATCH] x86_64 Windows: floating point arguments of interpreted
+ functions
+
+The shim of an interpreted function called from C reads its arguments
+with va_arg from the home area, where save_pat stores rcx, rdx, r8 and
+r9.  In the Windows x64 convention only the caller of a variadic
+function duplicates a floating point argument in the integer register;
+called as
+
+  double f (int a, short b, double c)
+
+c is in xmm2 alone, and the interpreter read what r8 held.  The shim
+now stores xmm<i> in the home area for each of the first four
+parameters that is a float or a double.
+
+Found by a test of C2 (a C front end on MIR) on Windows, which passes
+with this change.
+---
+ mir-x86_64.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/mir-x86_64.c b/mir-x86_64.c
+index 1e1dcd65..14ae36f3 100644
+--- a/mir-x86_64.c
++++ b/mir-x86_64.c
+@@ -658,6 +658,18 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
+   push_insns (code, push_rbx, sizeof (push_rbx));
+ #endif
+   push_insns (code, save_pat, sizeof (save_pat));
++#ifdef _WIN32
++  /* save_pat stores the integer registers only, but the caller of a function that is not
++     variadic passes a floating point argument in its xmm register alone */
++  for (uint32_t i = 0; i < func_item->u.func->nargs && i < 4; i++) {
++    MIR_type_t type = VARR_GET (MIR_var_t, func_item->u.func->vars, i).type;
++    uint8_t movsd_save[] = {0xf2, 0x0f, 0x11, 0x44, 0x24, 0x08}; /* movsd %xmm<i>,8*(i+1)(%rsp) */
++    if (type != MIR_T_F && type != MIR_T_D) continue;
++    movsd_save[3] |= i << 3;
++    movsd_save[5] = (uint8_t) (8 * (i + 1));
++    push_insns (code, movsd_save, sizeof (movsd_save));
++  }
++#endif
+   addr = push_insns (code, prepare_pat, sizeof (prepare_pat));
+   imm = nres * 16;
+ #ifdef _WIN32
+-- 
+2.43.0
+

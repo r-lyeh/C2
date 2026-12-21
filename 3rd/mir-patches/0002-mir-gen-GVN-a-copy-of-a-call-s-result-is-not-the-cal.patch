@@ -1,0 +1,84 @@
+From 74b3801a9b9ac97913fb69c91d884fff2b342cf1 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 10:54:47 +0100
+Subject: [PATCH] mir-gen: GVN: a copy of a call's result is not the call's
+ other result
+
+A call with several results has one value number.  expr_eq checks for it
+where such a result is used directly, but a move from it (and a phi of
+two of them) took the call's number, so copies of its two results were
+the same value: x - y and y - x became one expression, x == y true.
+
+Give such a move or phi a value number of its own.
+---
+ c-tests/mir/two-results-copied.mir | 34 ++++++++++++++++++++++++++++++
+ mir-gen.c                          |  5 ++++-
+ 2 files changed, 38 insertions(+), 1 deletion(-)
+ create mode 100644 c-tests/mir/two-results-copied.mir
+
+diff --git a/c-tests/mir/two-results-copied.mir b/c-tests/mir/two-results-copied.mir
+new file mode 100644
+index 00000000..15d91233
+--- /dev/null
++++ b/c-tests/mir/two-results-copied.mir
+@@ -0,0 +1,34 @@
++# The two results of one call, copied, are two values: a - b isn't b - a
++m_two:	module
++	export main
++two:	func i64, i64, i64:n
++	add n, n, 0
++	ret 7, n
++endfunc
++p_two:	proto i64, i64, i64:n
++f:	func i64, i64:n, i64:fp_
++	local i64:x, i64:y, i64:a, i64:b, i64:c, i64:d, i64:e, i64:g
++	call p_two, fp_, x, y, n
++	mov a, x
++	mov b, y
++	mov c, x
++	mov d, y
++	bne skip, n, 100
++	add n, n, 1
++skip:
++	sub e, a, b
++	sub g, d, c
++	mul e, e, 10
++	add e, e, g
++	add e, e, n
++	ret e
++endfunc
++p_f:	proto i64, i64:n, i64:fp_
++main:	func i64
++	local i64:r, i64:p
++	mov p, two
++	call p_f, f, r, 3, p
++	sub r, r, 39
++	ret r
++endfunc
++endmodule
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..79940ec9 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -4074,7 +4074,8 @@ static int gvn_phi_val (bb_insn_t phi, int64_t *val) {
+     /* Update phi value: */
+     gen_assert (nop < phi_insn->nops);
+     if (same_p) {
+-      if ((se = phi_insn->ops[nop].data) == NULL || (def_bb_insn = se->def) == NULL) {
++      if ((se = phi_insn->ops[nop].data) == NULL || (def_bb_insn = se->def) == NULL
++          || multi_out_insn_p (def_bb_insn->insn)) {
+         same_p = FALSE;
+       } else if (nop == 1) {
+         const_p = def_bb_insn->gvn_val_const_p;
+@@ -4868,6 +4869,8 @@ static void gvn_modify (gen_ctx_t gen_ctx) {
+       if (move_p (insn)) {
+         def_bb_insn = ((ssa_edge_t) insn->ops[1].data)->def;
+         copy_gvn_info (bb_insn, def_bb_insn);
++        /* we can not be sure what result of a multi-output insn is copied: */
++        if (multi_out_insn_p (def_bb_insn->insn)) bb_insn->gvn_val = bb_insn->index;
+       } else if (!MIR_overflow_insn_code_p (insn->code)) {
+         /* r=e; ...; x=e => r=e; t=r; ...; x=e; x=t */
+         if (!find_expr (gen_ctx, insn, &e)) {
+-- 
+2.43.0
+

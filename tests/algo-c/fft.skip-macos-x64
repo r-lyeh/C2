@@ -1,0 +1,1 @@
+Apple's sin() and cos() on Intel differ in the last bits: a -0.000 where Linux prints 0.000

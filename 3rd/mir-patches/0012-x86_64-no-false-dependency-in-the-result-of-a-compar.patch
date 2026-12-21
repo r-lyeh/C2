@@ -1,0 +1,74 @@
+From 8efde4deab630f09d67c5b7915af66051f81c548 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 12:00:36 +0100
+Subject: [PATCH] x86_64: no false dependency in the result of a comparison
+
+setx writes 8 bits of its register, so it waits for the register's old
+value; the movzx after it comes too late.  In a loop such as
+
+  s += -(a[i] >= 0) & a[i];
+
+each iteration waited for the one before.  The register is now set to 0
+between cmp and setx (mov keeps the flags), and the movzx is not needed:
+the loop above is 1.8 times faster, s += a[i] >= 0 1.5 times.  The
+patterns of floating point comparisons zero it already.
+---
+ mir-gen-x86_64.c | 32 ++++++++++++++++----------------
+ 1 file changed, 16 insertions(+), 16 deletions(-)
+
+diff --git a/mir-gen-x86_64.c b/mir-gen-x86_64.c
+index 7641faef..9589b5e2 100644
+--- a/mir-gen-x86_64.c
++++ b/mir-gen-x86_64.c
+@@ -1073,9 +1073,8 @@ static void target_machinize (gen_ctx_t gen_ctx) {
+     case MIR_DLE:
+     case MIR_DGT:
+     case MIR_DGE: {
+-      new_insn = MIR_new_insn (ctx, MIR_UEXT8, insn->ops[0], insn->ops[0]);
+-      gen_add_insn_after (gen_ctx, insn, new_insn);
+-      /* Following conditional branches are changed to correctly process unordered numbers: */
++      /* (setx's patterns zero the upper bits of the result.)
++         Following conditional branches are changed to correctly process unordered numbers: */
+       switch (code) {
+       case MIR_FLT:
+         SWAP (insn->ops[1], insn->ops[2], temp_op);
+@@ -1448,22 +1447,23 @@ struct pattern {
+     {ICODE, "r 0 i0", "Y " I8_OP_CODE " R0 i2"},  /* sh r0,i2 */ \
+     {ICODE, "m2 0 i0", "Y " I8_OP_CODE " m0 i2"}, /* sh m0,i2 */
+ 
+-/* cmp ...; setx r0: */
++/* cmp ...; mov r0,0; setx r0.  The mov (it keeps the flags) makes the upper bits zero, and
++   breaks the dependency of setx, which writes 8 bits only, on the old value of r0: */
+ #define CMP(ICODE, SETX)                                                      \
+-  {ICODE, "r r r", "X 3B r1 R2; Y " SETX " S0", 0},        /* cmp r1,r2;...*/ \
+-    {ICODE, "r r m3", "X 3B r1 m2; Y " SETX " S0", 0},     /* cmp r1,m2;...*/ \
+-    {ICODE, "r r i0", "X 83 /7 R1 i2; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
+-    {ICODE, "r r i2", "X 81 /7 R1 I2; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
+-    {ICODE, "r m3 i0", "X 83 /7 m1 i2; Y " SETX " S0", 0}, /* cmp m1,i2;...*/ \
+-    {ICODE, "r m3 i2", "X 81 /7 m1 I2; Y " SETX " S0", 0}, /* cmp m1,i2;...*/
++  {ICODE, "r r r", "X 3B r1 R2; Y C7 /0 R0 V0; Y " SETX " S0", 0},        /* cmp r1,r2;...*/ \
++    {ICODE, "r r m3", "X 3B r1 m2; Y C7 /0 R0 V0; Y " SETX " S0", 0},     /* cmp r1,m2;...*/ \
++    {ICODE, "r r i0", "X 83 /7 R1 i2; Y C7 /0 R0 V0; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
++    {ICODE, "r r i2", "X 81 /7 R1 I2; Y C7 /0 R0 V0; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
++    {ICODE, "r m3 i0", "X 83 /7 m1 i2; Y C7 /0 R0 V0; Y " SETX " S0", 0}, /* cmp m1,i2;...*/ \
++    {ICODE, "r m3 i2", "X 81 /7 m1 I2; Y C7 /0 R0 V0; Y " SETX " S0", 0}, /* cmp m1,i2;...*/
+ 
+ #define CMPS(ICODE, SETX)                                                     \
+-  {ICODE, "r r r", "Y 3B r1 R2; Y " SETX " S0", 0},        /* cmp r1,r2;...*/ \
+-    {ICODE, "r r m2", "Y 3B r1 m2; Y " SETX " S0", 0},     /* cmp r1,m2;...*/ \
+-    {ICODE, "r r i0", "Y 83 /7 R1 i2; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
+-    {ICODE, "r r i2", "Y 81 /7 R1 I2; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
+-    {ICODE, "r m2 i0", "Y 83 /7 m1 i2; Y " SETX " S0", 0}, /* cmp m1,i2;...*/ \
+-    {ICODE, "r m2 i2", "Y 81 /7 m1 I2; Y " SETX " S0", 0}, /* cmp m1,i2;...*/
++  {ICODE, "r r r", "Y 3B r1 R2; Y C7 /0 R0 V0; Y " SETX " S0", 0},        /* cmp r1,r2;...*/ \
++    {ICODE, "r r m2", "Y 3B r1 m2; Y C7 /0 R0 V0; Y " SETX " S0", 0},     /* cmp r1,m2;...*/ \
++    {ICODE, "r r i0", "Y 83 /7 R1 i2; Y C7 /0 R0 V0; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
++    {ICODE, "r r i2", "Y 81 /7 R1 I2; Y C7 /0 R0 V0; Y " SETX " S0", 0},  /* cmp r1,i2;...*/ \
++    {ICODE, "r m2 i0", "Y 83 /7 m1 i2; Y C7 /0 R0 V0; Y " SETX " S0", 0}, /* cmp m1,i2;...*/ \
++    {ICODE, "r m2 i2", "Y 81 /7 m1 I2; Y C7 /0 R0 V0; Y " SETX " S0", 0}, /* cmp m1,i2;...*/
+ 
+ #define FEQ(ICODE, V, SET_OPCODE)                                                            \
+   /*xor %eax,%eax;ucomiss r1,{r,m2};mov V,%edx;set[n]p r0;cmovne %rdx,%rax; mov %rax,r0:  */ \
+-- 
+2.43.0
+

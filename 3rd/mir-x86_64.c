@@ -658,6 +658,18 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
   push_insns (code, push_rbx, sizeof (push_rbx));
 #endif
   push_insns (code, save_pat, sizeof (save_pat));
+#ifdef _WIN32
+  /* C²: save_pat stores the integer registers only, but the caller of a function that is not
+     variadic passes a floating point argument in its xmm register alone */
+  for (uint32_t i = 0; i < func_item->u.func->nargs && i < 4; i++) {
+    MIR_type_t type = VARR_GET (MIR_var_t, func_item->u.func->vars, i).type;
+    uint8_t movsd_save[] = {0xf2, 0x0f, 0x11, 0x44, 0x24, 0x08}; /* movsd %xmm<i>,8*(i+1)(%rsp) */
+    if (type != MIR_T_F && type != MIR_T_D) continue;
+    movsd_save[3] |= i << 3;
+    movsd_save[5] = (uint8_t) (8 * (i + 1));
+    push_insns (code, movsd_save, sizeof (movsd_save));
+  }
+#endif
   addr = push_insns (code, prepare_pat, sizeof (prepare_pat));
   imm = nres * 16;
 #ifdef _WIN32

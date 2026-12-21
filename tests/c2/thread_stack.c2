@@ -1,0 +1,19 @@
+// A thread has 8 MB of stack on every OS, as main() does (macOS's own default is 512 KB).
+#include <stdio.h>
+#include <threads.h>
+int down(int n) {                                      // 3000 levels of over 1 KB: more than 3 MB
+    char pad[1024];
+    for (int i = 0; i < 1024; i += 256) pad[i] = (char)(n + i);
+    if (!n) return 0;
+    int r = down(n - 1);
+    return (r ^ pad[n & 768]) + 1;
+}
+int work(void *arg) { return down(3000); }
+int main() {
+    thrd_t t;
+    int r;
+    if (thrd_create(&t, work, NULL) != thrd_success) return 1;
+    thrd_join(t, &r);
+    printf("%d\n", r == down(3000));
+    return 0;
+}

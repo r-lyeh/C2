@@ -1,0 +1,4 @@
+null.c2:4: 'target' is NULL
+script crashed (SIGSEGV, a bad memory access); call stack, innermost first:
+) at null.c2:4
+  main() at null.c2:8

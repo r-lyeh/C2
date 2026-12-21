@@ -1,0 +1,20 @@
+#define B
+0
+#ifdef A
+1
+# ifdef B
+2
+# else
+3
+# endif
+4
+#else
+5
+# ifdef B
+6
+# else
+7
+# endif
+8
+#endif
+9

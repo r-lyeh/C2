@@ -1,0 +1,42 @@
+From 3554bdc504eb995f045bb6dc6e92d900609d9c86 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 16:56:11 +0100
+Subject: [PATCH] mir-gen: GVN: don't remove a phi which is its own operand
+
+When a loop becomes unreachable after a branch transformation, its
+header loses the entry edge, and a phi can be left with one operand:
+its own result.  gvn_modify took it for a copy: remove_copy moved the
+uses of the result to the definition of the operand, i.e. to the phi
+itself, and then freed the phi.  The remaining uses in the loop kept
+edges to freed memory, which copy_prop read (a crash, or not, depending
+on what the allocator did with it).
+
+A C program which shows it, with AddressSanitizer:
+
+  double f (unsigned char p) {
+    int n = 0;
+    for (unsigned long i = 0; i < (unsigned long) n; i++)
+      if (!1) p ^= 1;
+    return p;
+  }
+
+Found by random programs for C2 (a C front end on MIR).
+---
+ mir-gen.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..c45ac708 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -4433,6 +4433,7 @@ static void gvn_modify (gen_ctx_t gen_ctx) {
+         const_p = gvn_phi_val (bb_insn, &val);
+         if (const_p) break;
+         if (insn->nops == 2 && insn->ops[0].mode == MIR_OP_VAR && insn->ops[1].mode == MIR_OP_VAR
++            && ((ssa_edge_t) insn->ops[1].data)->def != bb_insn /* r = phi (r) in unreachable loop */
+             && MIR_reg_hard_reg_name (ctx, insn->ops[0].u.var - MAX_HARD_REG, func) == NULL
+             && MIR_reg_hard_reg_name (ctx, insn->ops[1].u.var - MAX_HARD_REG, func) == NULL) {
+           remove_copy (gen_ctx, insn);
+-- 
+2.43.0
+

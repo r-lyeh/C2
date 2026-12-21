@@ -1,0 +1,18 @@
+// what a nested function sees: the nested functions beside and around it (the innermost of a name, a
+// parameter first), and, in a module, the module's private names
+#import "inc/nested_mod"
+int main() {
+    int a(int x) { return x + 1; }
+    int b(int x) { return a(x) * 2; }
+    int c(int a) { return a * 10; }                       // its parameter, not the function
+    int d(int x) { int in(int y) { return a(y) + b(y); } return in(x) + a(x); }
+    printf("%d %d %d\n", b(3), c(4), d(3));
+    {
+        int a(int x) { return -x; }
+        int e(int x) { return a(x) + b(x); }              // this block's a, the outer b (and its a)
+        printf("%d\n", e(3));
+    }
+    int n = listed(4);
+    printf(" (%d)\n", n);
+    return 0;
+}

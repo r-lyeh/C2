@@ -1,0 +1,4 @@
+index.c2:4: index 2, but 'bag' has 2 items
+script crashed (SIGABRT, abort()); call stack, innermost first:
+, slot = 2) at index.c2:4
+  main() at index.c2:9

@@ -1597,7 +1597,7 @@ static int c2_main(int argc, char **argv) {
     C2_crash_handler(1);                               /* a crash says where (the function; with -g the line and the stack) */
     C2_set_lazy(cc, 1);                                /* the c2 tool: each function compiled at its first call */
     C2_runtime(cc, 2);                                 /* and the runtime's modules as the program uses them (not the REPL's) */
-    int help = 0, want_stats = 0, want_each = 0, twice = 0;   /* twice: --twice (tests: the runtime's snapshot) */
+    int help = 0, want_stats = 0, want_each = 0, twice = 0, safe = 0;   /* twice: --twice (tests: the runtime's snapshot) */
     const char *target = NULL;                         /* --target windows|macos|linux|all (c2 -C) */
     int want_rt = 0;                                   /* -b */
     int argi = 1;                                      /* (half the time to start a program; -eager: all first) */
@@ -1622,9 +1622,11 @@ static int c2_main(int argc, char **argv) {
         else if (strcmp(a, "-i") == 0) C2_use_interpreter(cc, 1);
         else if (a[0] == '-' && a[1] == 'O' && a[2] >= '0' && a[2] <= '3' && !a[3]) C2_set_opt_level(cc, a[2] - '0');
         else if (strcmp(a, "-lazy") == 0) C2_set_lazy(cc, 1);
+        else if (strcmp(a, "-fopenmp") == 0) { }       /* (#pragma omp parallel for: always on) */
         else if (strcmp(a, "-eager") == 0) C2_set_lazy(cc, 0);   /* every function compiled before main runs */
         else if (strcmp(a, "-sandbox") == 0) C2_sandbox(cc, 1);
-        else if (strcmp(a, "-g") == 0) C2_set_debug(cc, 1);
+        else if (strcmp(a, "-g") == 0) { if (!safe) C2_set_debug(cc, 1); }
+        else if (strcmp(a, "-gg") == 0) C2_set_debug(cc, 2), safe = 1;
         else if (!strcmp(a, "--stats") || !strcmp(a, "-stats")) want_stats |= 1;
         else if (!strcmp(a, "--stats-code")) want_stats |= 2;
         else if (!strcmp(a, "--stats-data")) want_stats |= 4;
@@ -1679,6 +1681,8 @@ static int c2_main(int argc, char **argv) {
                         "  -noruntime a .c2 program without the runtime   --no-prelude the REPL without ~/.config/c2/prelude.c2\n"
                         "  -sandbox no deleting, renaming or writing files, starting programs or loading libraries (C2_sandbox)\n"
                         "  -g keep a script call stack: crashes print it (with -C: #line, for a C debugger)\n"
+                        "  -gg as -g, and check indexes: a[i] past the end of an array(T), or of an array of known length,\n"
+                        "     stops; a NULL pointer is named; in .c files, a signed overflow or a bad shift stops\n"
                         "  -v, --verbose: errors show their line, the #include chain, and where a missing header was looked for\n"
                         "  --stats: when the program ends, a report of the compile (time, lines, functions, data, symbols)\n"
                         "           and of the run: memory, files, console, sockets, main() calls, time, exit code\n"

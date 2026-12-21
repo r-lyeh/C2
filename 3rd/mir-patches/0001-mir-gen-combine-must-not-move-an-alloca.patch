@@ -1,0 +1,34 @@
+From 202c5ff9c74193ace4723e10d4fd0ab63270e6af Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 09:49:30 +0100
+Subject: [PATCH] mir-gen: combine must not move an alloca
+
+combine_substitute changes "alloca r0, n; ...; mov r1, r0" to
+"...; alloca r1, n".  When the mov loads an argument of a call which has
+another argument on the stack (a struct by value), the alloca got between
+"sub sp, n; mov (sp), ..." and the call: sp was lowered again and the
+callee read its arguments from the wrong place.  Silent wrong code at
+-O2, seen on x86_64 when registers are short.  bstart, which reads sp, is
+left alone too.
+---
+ mir-gen.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..f3f9325c 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -8935,7 +8935,9 @@ static int combine_substitute (gen_ctx_t gen_ctx, bb_insn_t *bb_insn_ref, long *
+        r0 = r2 op r3; ...; ... = r0  =>  ...; ... = r2 op r3 */
+     var = insn->ops[1].u.var;
+     if ((def_insn = get_uptodate_def_insn (gen_ctx, var)) == NULL
+-        || MIR_call_code_p (def_insn->code))
++        || MIR_call_code_p (def_insn->code)
++        /* They change or read sp: not to be moved over the arguments of a call put on the stack: */
++        || def_insn->code == MIR_ALLOCA || def_insn->code == MIR_BSTART)
+       return FALSE;
+     target_get_early_clobbered_hard_regs (def_insn, &early_clobbered_hard_reg1,
+                                           &early_clobbered_hard_reg2);
+-- 
+2.43.0
+

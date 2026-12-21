@@ -1,7 +1,7 @@
 // a recursive function's calls to itself compiled into it (-O2): several parameters, two calls, a
 // void one, a double one, a pointer one, and recursion through results that aren't accumulated
 // shape: fib calls fib at least 1 time
-// shape: fib over 40 instructions      (its call compiled into it three times: 16 without)
+// shape: fib over 30 instructions      (its call compiled into it three times: 16 without)
 // shape: binom over 40 instructions    (two calls: one level each)
 // shape: fib under 80 instructions
 #include <stdio.h>

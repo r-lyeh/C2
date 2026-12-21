@@ -1,0 +1,59 @@
+// #pragma omp parallel for in C²: ranges, arrays, array(T), maps, structs, strings, defer, nested functions,
+// a throw out of a loop (it stops, and the throw goes on from there), a loop inside a loop
+struct Vec { float x, y; };
+float Vec_len(Vec *v) { return sqrtf(v.x*v.x + v.y*v.y); }
+float Vec_dot(Vec *a, Vec *b) { return a.x*b.x + a.y*b.y; }
+int boom(int i) { if (i == 777) throw(42); return i; }
+void run(void *p) {
+    int *hits = p;
+    #pragma omp parallel for
+    for (int i : 0..5000) { boom(i); }
+    *hits = 1;
+}
+int main() {
+    array(int) xs;
+    for (int i : 0..1000) xs.push(i);
+    map(string, int) m; m["k"] = 3;
+    string label = "abc";
+    long s = 0; int k = 5; Vec v = {3, 4};
+    #pragma omp parallel for reduction(+:s)
+    for (int i : 0..xs.count()) s += xs[i] * k + (int)v.len() + (int)label.len();
+    printf("%ld\n", s);
+    #pragma omp parallel for
+    for (int *p : xs) *p += 1;
+    s = 0; for (int x : xs) s += x; printf("%ld\n", s);
+    int sq(int x) { return x * x; }
+    int tot = 0; double bs[7] = {1,2,3,4,5,6,7}; double q = 0;
+    #pragma omp parallel for reduction(+:tot)
+    for (int x : xs) { if (x % 2) continue; tot += x; }
+    #pragma omp parallel for reduction(+:q)
+    for (auto x : bs) q += x;
+    printf("%d %g\n", tot, q); tot = 0;
+    map(string, int) mm; for (int i : 0..50) mm[f"k{i}"] = i;
+    #pragma omp parallel for reduction(+:tot)
+    for (auto *e : mm) tot += e.value + (int)e.key.len();
+    Vec vs[3] = {{3,4},{6,8},{0,1}};
+    #pragma omp parallel for reduction(+:q)
+    for (Vec w : vs) { w.x += 0; q += w.len(); }
+    printf("%d %g\n", tot, q); tot = 0;
+    #pragma omp parallel for reduction(+:tot)
+    for (int i : 10..0) tot += i;
+    #pragma omp parallel for reduction(+:tot)
+    for (int i : 0..100) { defer { tot += 1; } string t = f"{i}"; tot += sq(i) + i / 2 + (int)t.len(); }
+    printf("%d\n", tot);
+    int hits = 0;
+    int code = try(run, &hits);
+    printf("code %d hits %d\n", code, hits);
+    code = 0; hits = 0;
+    code = try(run, &hits); printf("again %d\n", code);
+    int nest = 0;
+    #pragma omp parallel for
+    for (int i = 0; i < 20; i++) {
+        int in = 0;
+        #pragma omp parallel for reduction(+:in)
+        for (int j = 0; j < 30; j++) in += i * j;
+        #pragma omp critical
+        { nest += in; }
+    }
+    printf("%d %d\n", nest, m["k"]);
+}

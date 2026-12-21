@@ -1,0 +1,9 @@
+// (nested_scope.c2's: nested functions of a module, calling its private names)
+const char *comma(int n) { return n ? "," : "-"; }
+static int private_count;
+[[export]] int listed(int upto) {
+    int one(int a) { private_count++; return printf("%d%s", a, comma(a < 3)); }
+    void both(int a) { one(a); if (a > 1) both(a - 1); }
+    both(upto);
+    return private_count;
+}

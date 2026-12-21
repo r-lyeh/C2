@@ -1,0 +1,22 @@
+// xs.count(), xs.push(x)... are the container's even when its elements have a field of that name; the
+// element's own field is xs[0].count, and an element's (or a pointer's) callable field is still called
+#import "runtime"
+int twice(int x) { return x * 2; }
+struct part { int count[2]; int push, has; int (*pop)(int); };
+struct named { int count; string name; };
+int main() {
+    array(part) a = {};
+    part p = {.count = {7, 8}, .push = 3, .pop = twice};
+    a.push(p);
+    a.push(p);
+    printf("%d %d %d %d\n", (int)a.count(), a[0].count[1], a[1].push, a[1].pop(21));
+    part *q = &a[0];
+    printf("%d %d\n", q.pop(4), q->pop(5));
+    part last = a.pop();
+    printf("%d %d\n", (int)a.count(), last.count[0]);
+    map(string, named) m;
+    m["x"] = (named){5, "five"};
+    printf("%d %d %d\n", (int)m.count(), m.has("x"), m["x"].count);
+    array_free(a);
+    return 0;
+}
