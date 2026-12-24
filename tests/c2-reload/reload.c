@@ -500,6 +500,29 @@ static void migrate(void) {
     CHECK(FN(int (*)(void), "check")(), "moved field by field: names, numbers, enum by name, clamp, array items");
     CHECK(strstr(C2_errors(c2), "'hero.tag' starts again: its type changed from 'int' to 'string'") != NULL, "warning: %s", C2_errors(c2));
     CHECK(compile(v1), "and back again");
+    const char *t1 = "#import \"runtime\"\n"
+                     "[[tagged]] union Value { int number; string text; array(int) list; };\n"
+                     "[[persist]] Value a, b, c;\n"
+                     "void setup(void) { a.number = 7; b.text = \"a text long enough for the heap, kept\"; c.list = {1, 2, 3}; }\n";
+    const char *t2 = "#import \"runtime\"\n"
+                     "[[tagged]] union Value { bool none; string text; array(short) list; double number; };\n"
+                     "[[persist]] Value a, b, c;\n"
+                     "int check(void) { return a.number == 7 && b.text.len() == 37 && c.list.count() == 3 && c.list[2] == 3; }\n";
+    CHECK(compile(t1), "tagged unions");
+    FN(void (*)(void), "setup")();
+    CHECK(compile(t2) && FN(int (*)(void), "check")(), "a [[tagged]] union moves with the member it holds, by name");
+    const char *d1 = "#import \"runtime\"\n"
+                     "struct Mob { string name; int hp; };\n"
+                     "[[persist]] array(Mob) mobs;  [[persist]] map(int, Mob) by;\n"
+                     "void setup(void) { mobs.push((Mob){\"a name that is long enough for the heap\", 5}); by[3].hp = 6; }\n";
+    const char *d2 = "#import \"runtime\"\n"
+                     "struct Mob { int hp = 100; string name = \"nobody\"; int mana = 40; string kind = \"a kind that is long enough for the heap\"; };\n"
+                     "[[persist]] array(Mob) mobs;  [[persist]] map(int, Mob) by;\n"
+                     "int check(void) { return mobs[0].hp == 5 && mobs[0].name.len() == 39 && mobs[0].mana == 40 && mobs[0].kind.len() == 39 &&\n"
+                     "  by[3].hp == 6 && by[3].name.len() == 0 && by[3].mana == 40 && by[4].hp == 100; }\n";
+    CHECK(compile(d1), "before the defaults");
+    FN(void (*)(void), "setup")();
+    CHECK(compile(d2) && FN(int (*)(void), "check")(), "members added with a default value have it in a container's old items");
     const char *m1 = "#import \"runtime\"\n"
                      "enum Kind { FIRE, ICE };\n"
                      "[[persist]] map(const char *, int) scores;  [[persist]] map(int, Kind) kinds;  [[persist]] set(short) seen;\n"
@@ -527,6 +550,26 @@ static void migrate(void) {
     CHECK(compile(s2) && FN(int (*)(void), "check")(), "string keys move with their text");
 }
 
+#if defined(__GLIBC__)
+static void *on_small_stack(void *ok) {
+    C2 *c = C2_new();
+    const char *err = C2_compile(c, "small.c2", "#import \"runtime/serial\"\nstruct Hero { string name; int hp; array(int) xs; map(string, int) m; };\n"
+                                 "int hp(void) { Hero h = {\"a\", 1}; h.parse(\"{hp: 3}\", NULL); return h.json5().len() ? h.hp : 0; }\n");
+    if (*err) printf("  [%s] on 768 KB: %s", mode_name, err);
+    else *(int *)ok = ((int (*)(void))C2_get(c, "hp"))() == 3;
+    C2_delete(c);
+    return NULL;
+}
+static void small_stack(void) {
+    /* the largest module of the runtime, compiled on a small stack: Windows gives a thread 1 MB, and its frames are larger */
+    pthread_t t; pthread_attr_t a; int ok = 0;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 768 << 10);
+    CHECK(!pthread_create(&t, &a, on_small_stack, &ok), "a thread");
+    pthread_join(t, NULL);
+    CHECK(ok, "runtime/serial on a 768 KB stack");
+}
+#endif
 static int host_unlink(const char *path) { (void)path; return 42; }
 static void sandbox(void) {
     /* C2_sandbox: a script can't delete files or start programs; the host's own symbols still win */
@@ -681,6 +724,9 @@ int main(void) {
         printf("reload: at [%s] coroutines\n", mode_name); coroutines();
         printf("reload: at [%s] many\n", mode_name); many();
         printf("reload: at [%s] reflected\n", mode_name); reflected();
+#if defined(__GLIBC__)
+        printf("reload: at [%s] small stack\n", mode_name); small_stack();
+#endif
         printf("reload: at [%s] sandbox\n", mode_name); sandbox();
         printf("reload: at [%s] migrate\n", mode_name); migrate();
         printf("reload: at [%s] safe_reload\n", mode_name); safe_reload();

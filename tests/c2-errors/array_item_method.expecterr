@@ -1,0 +1,1 @@
+:6: error: array(string) has no len(), its items have: x[0].len() is the first one's; x.count() is how many there are

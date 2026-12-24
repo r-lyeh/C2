@@ -1,0 +1,35 @@
+// what LANGUAGE.md's "How do I...?" table says, run (a row changes there: here too)
+#import "runtime"
+struct Hero { string name; int hp; };
+int by_value(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+T largest(array(T) xs) { T best = xs[0]; for (auto x : xs) if (x > best) best = x; return best; }
+(int, string) parse(const char *s) { return (atoi(s), "ok"); }
+void spawn(const char *what, int x = 0, int count = 1) { printf("%d %s at %d\n", count, what, x); }
+void risky(void *arg) { throw(7); }
+int main() {
+    int n = 3; double w = 2.5; bool yes = true;
+    string s = f"bay {n}, {w:.2f}"; puts(s);
+    s += "!"; printf("%zu %d %s\n", s.len(), s.find("bay") >= 0, s.data());
+    array(int) xs = {3, 1, 2};
+    xs.push(4); int last = xs.pop();
+    printf("%zu %d %d %d %d %d\n", xs.count(), last, xs.has(2), (int)xs.find(2), xs[-1], xs.last());
+    xs.sort(by_value); xs.reverse(); xs.insert(1, 9); xs.erase(0);
+    for (int i : 0..xs.count()) printf("%d=%d ", i, xs[i]);
+    for (int x : reversed(xs)) printf("%d ", x);
+    array(int) ys = xs.copy(), zs = yes ? array(int){7} : xs.copy(); ys.push(5);
+    printf("| %zu %zu %zu %d\n", xs.count(), ys.count(), zs.count(), largest(ys));
+    map(string, int) age; age["ana"] = 31; age["bo"] += 1;
+    for (auto *e : age) printf("%s %d ", e.key.data(), e.value);
+    set(int) seen; seen += 3; seen += 3;
+    printf("%d %zu %d\n", age.has("ana"), seen.count(), seen[3]);
+    array(string) parts = string("a,b").split(",");
+    let (v, msg) = parse("42");
+    printf("%s %d %s\n", parts.join("+").data(), v, msg.data());
+    spawn("bat", count: 2);
+    int scale(int x) { return x * 10; }
+    int (*f)(int) = scale; printf("%d\n", f(4));
+    Hero h = {"Ada", 75}; h.print(); puts("");
+    Hero back; back.parse(h.json5(), NULL); printf("%s %d\n", back.name.data(), h.hash() == back.hash());
+    defer puts("bye");
+    printf("%d\n", try(risky, NULL));
+}

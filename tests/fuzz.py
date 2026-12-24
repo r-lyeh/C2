@@ -47,10 +47,13 @@ def run(cmd, cwd, timeout, shell=False):
     return p.stdout.decode(errors='replace').replace('\r\n', '\n'), None
 
 
+def is_cl(a): return re.match(r'"?(.*[\\/])?cl(\.exe)?"?( |$)', a.cc) is not None
+
+
 def compile_c(a, level, files, exe, d, obj=False):
     """the reference compiler, at level 0, 1 or 2 (obj: an object file): why it failed, or None"""
     q = ' '.join('"%s"' % f for f in files)
-    if re.match(r'"?(.*[\\/])?cl(\.exe)?"?( |$)', a.cc):
+    if is_cl(a):
         c = '%s %s %s %s"%s"' % (a.cc, ('/Od', '/O1', '/O2')[level], q, '/c /Fo' if obj else '/Fe', exe)
     else:
         c = '%s -O%d %s %s -o "%s"%s' % (a.cc, level, '-c' if obj else '', q, exe, '' if obj else ' -lm')
@@ -74,7 +77,7 @@ def generate(a, seed, d):
     """one program in d: its path, or None (the generator failed)"""
     if not a.csmith and not a.yarpgen:
         src = os.path.join(d, 'prog.c')
-        open(src, 'w', newline='\n').write(fuzzgen.generate(seed))
+        open(src, 'w', newline='\n').write(fuzzgen.generate(seed, is_cl(a)))
         return src
     if a.csmith:
         src = os.path.join(d, 'prog.c')

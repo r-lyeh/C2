@@ -1,0 +1,1 @@
+:2: error: 's' is its caller's set, passed by value: changing it here would leave the caller with freed memory.  Take a pointer (set(...) *s: its methods work the same), or change a copy of your own (s.copy())

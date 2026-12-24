@@ -1,0 +1,93 @@
+From 069163a5dfa05ca932f9ac46e4e9242907216840 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:27:48 +0100
+Subject: [PATCH] mir-gen: count the cost of splitting live ranges in
+ executions
+
+gap_lr_spill_cost counted loop levels (level * 2) and get_hard_reg_with_split
+compared it with reg_info freq, which counts executions (5 ** level): a
+split looked almost free, and a pseudo used rarely took a hard register
+from the gaps of others by a store and a load in an inner loop.
+
+The cost is now in the units of freq.  minilua is 6.5% faster with c2m -eg;
+other benchmarks within 2% either way.
+---
+ mir-gen.c | 42 +++++++++++++++++++++++++-----------------
+ 1 file changed, 25 insertions(+), 17 deletions(-)
+
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..f57a15ef 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -7467,35 +7467,42 @@ static int available_hreg_p (int hreg, MIR_reg_t type, int nregs, bitmap_t *conf
+   return TRUE;
+ }
+ 
+-/* Return cost spill of given lr */
+-static int gap_lr_spill_cost (gen_ctx_t gen_ctx, live_range_t lr) {
+-  int cost_factor = LOOP_COST_FACTOR / 2;
++/* How often a BB is executed, in the units of reg_info freq: */
++static long get_bb_freq (bb_t bb) {
++  long bb_freq = 1;
++
++  for (int i = bb_loop_level (bb); i > 0; i--)
++    if (bb_freq < LONG_MAX / 8) bb_freq *= LOOP_COST_FACTOR;
++  return bb_freq;
++}
++
++/* Return cost spill of given lr: a store or a load for each BB it is entered from or left to.  The
++   cost is in the units of reg_info freq: it is compared with it.  */
++static long gap_lr_spill_cost (gen_ctx_t gen_ctx, live_range_t lr) {
+   bitmap_clear (temp_bitmap);
+   for (lr_bb_t lr_bb = lr->lr_bb; lr_bb != NULL; lr_bb = lr_bb->next)
+     bitmap_set_bit_p (temp_bitmap, lr_bb->bb->index);
+-  int cost = 0;
++  long cost = 0;
+   for (lr_bb_t lr_bb = lr->lr_bb; lr_bb != NULL; lr_bb = lr_bb->next) {
+     bb_t bb = lr_bb->bb;
+-    int level, max_level, bb_level = bb_loop_level (bb) + 1;
++    long freq, max_freq, bb_freq = get_bb_freq (bb);
+     edge_t e;
+-    max_level = -1;
++    max_freq = -1;
+     for (e = DLIST_HEAD (out_edge_t, bb->out_edges); e != NULL; e = DLIST_NEXT (out_edge_t, e))
+-      if (!bitmap_bit_p (temp_bitmap, e->dst->index)
+-          && (level = bb_loop_level (e->dst) + 1) > max_level)
+-        max_level = level;
+-    if (max_level >= 0) cost += (max_level < bb_level ? max_level : bb_level) * cost_factor;
+-    max_level = -1;
++      if (!bitmap_bit_p (temp_bitmap, e->dst->index) && (freq = get_bb_freq (e->dst)) > max_freq)
++        max_freq = freq;
++    if (max_freq >= 0) cost += max_freq < bb_freq ? max_freq : bb_freq;
++    max_freq = -1;
+     for (e = DLIST_HEAD (in_edge_t, bb->in_edges); e != NULL; e = DLIST_NEXT (in_edge_t, e))
+-      if (!bitmap_bit_p (temp_bitmap, e->src->index)
+-          && (level = bb_loop_level (e->src) + 1) > max_level)
+-        max_level = level;
+-    if (max_level >= 0) cost += (max_level < bb_level ? max_level : bb_level) * cost_factor;
++      if (!bitmap_bit_p (temp_bitmap, e->src->index) && (freq = get_bb_freq (e->src)) > max_freq)
++        max_freq = freq;
++    if (max_freq >= 0) cost += max_freq < bb_freq ? max_freq : bb_freq;
+   }
+   return cost;
+ }
+ 
+ static void find_lr_gaps (gen_ctx_t gen_ctx, live_range_t for_lr, MIR_reg_t hreg, MIR_type_t type,
+-                          int nregs MIR_UNUSED, int *spill_cost, VARR (lr_gap_t) * lr_gaps) {
++                          int nregs MIR_UNUSED, long *spill_cost, VARR (lr_gap_t) * lr_gaps) {
+   MIR_reg_t curr_hreg;
+   int i, j, cont, slots_num = target_locs_num (hreg, type);
+   int found_p MIR_UNUSED;
+@@ -7536,7 +7543,8 @@ static void find_lr_gaps (gen_ctx_t gen_ctx, live_range_t for_lr, MIR_reg_t hreg
+ static MIR_reg_t get_hard_reg_with_split (gen_ctx_t gen_ctx, MIR_reg_t reg, MIR_reg_t type,
+                                           live_range_t start_lr) {
+   MIR_reg_t hreg, curr_hreg, best_hreg = MIR_NON_VAR;
+-  int n, k, nregs, profit, cost, best_profit = 0, gap_size, best_gap_size = 0;
++  int n, k, nregs, gap_size, best_gap_size = 0;
++  long profit, cost, best_profit = 0;
+   int clobbered_p, best_saved_p = FALSE;
+   live_range_t lr;
+   bitmap_t *all_locs = VARR_ADDR (bitmap_t, used_locs);
+-- 
+2.43.0
+

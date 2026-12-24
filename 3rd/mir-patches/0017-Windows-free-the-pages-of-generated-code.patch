@@ -1,0 +1,30 @@
+From c6484c5a06cfd886d98fee36a3c0970afb092c47 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 07:36:31 +0100
+Subject: [PATCH] Windows: free the pages of generated code
+
+VirtualFree fails when it is given a size with MEM_RELEASE, and nothing
+looked at the result: MIR_finish left all the generated code of a context
+mapped, a leak for programs which compile again and again.
+---
+ mir-code-alloc-default.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/mir-code-alloc-default.c b/mir-code-alloc-default.c
+index 1ae62491..f82e0475 100644
+--- a/mir-code-alloc-default.c
++++ b/mir-code-alloc-default.c
+@@ -82,8 +82,8 @@ static int default_mem_protect (void *addr, size_t len, MIR_mem_protect_t prot,
+   return VirtualProtect (addr, len, native_prod, &old_prot) ? 0 : -1;
+ }
+ 
+-static int default_mem_unmap (void *addr, size_t len, void *user_data CODE_ALLOC_UNUSED) {
+-  return VirtualFree (addr, len, MEM_RELEASE) ? 0 : -1;
++static int default_mem_unmap (void *addr, size_t len CODE_ALLOC_UNUSED, void *user_data CODE_ALLOC_UNUSED) {
++  return VirtualFree (addr, 0, MEM_RELEASE) ? 0 : -1; /* the size must be zero for MEM_RELEASE */
+ }
+ 
+ static void *default_mem_map (size_t len, void *user_data CODE_ALLOC_UNUSED) {
+-- 
+2.43.0
+

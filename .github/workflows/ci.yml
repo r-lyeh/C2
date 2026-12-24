@@ -74,3 +74,35 @@ jobs:
           name: fuzz-failures ${{ matrix.name }}
           path: tests/fuzz-failures/
           if-no-files-found: ignore
+
+  # tests/c2 through WebAssembly: C² writes C, emscripten compiles it, Node runs it (tests/wasm.py)
+  wasm:
+    strategy:
+      fail-fast: false
+      matrix:
+        emscripten: ['3.1.6', latest]   # Ubuntu 24.04's, known to pass; and today's, to learn from: its failures don't fail the run
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.emscripten == 'latest' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: build
+        run: make release
+
+      - name: test (Ubuntu's emscripten)
+        if: matrix.emscripten != 'latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y emscripten
+          sh tests/wasm_ci.sh
+
+      - name: test (the latest emscripten)
+        if: matrix.emscripten == 'latest'
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install latest
+          "$RUNNER_TEMP/emsdk/emsdk" activate latest
+          EMCC="$RUNNER_TEMP/emsdk/upstream/emscripten/emcc" python3 tests/wasm.py

@@ -1,0 +1,21 @@
+// two modules export the same names: a.x and b.x; a file that imports only one of them says x; the program's own wins
+#import "inc/clash/a"
+#import "inc/clash/b"
+#import "inc/clash/c"
+#import "inc/clash/ux"
+#import "inc/clash/uy"
+struct Box { int size, count; };
+int add(int size, int count) { return size + count; }
+int width() { return 77; }
+int main() {
+    printf("%d %d %d %d\n", a.size(), b.size(), a.both(), b.both());
+    printf("%d %d %d\n", a.count, b.count, only_a());
+    a.P p = {3}; b.P q; q.y = f"hello"; b.P q2 = q;
+    printf("%d %d %d\n", p.len(), q.len(), q2.twice());
+    a.id n = 5; b.id t = "text"; printf("%d %s\n", n, t);
+    a.Kind k = a.Small; b.Kind l = b.Small; printf("%d %s %d %s %s\n", k, k.name(), l, l.name(), Huge.name());
+    Same s = {1, 2}; printf("%g %g\n", sx(s), sy(s));
+    int size = 9; Box box = {size, count: 4}; printf("%d %d %d\n", add(size, 1), box.size, box.count);
+    printf("%d %d %d\n", uses_b(), xgo(), ygo());
+    printf("%d %d %d %d %d\n", p.show(), q.show(), width(), a.width(), b.width());
+}

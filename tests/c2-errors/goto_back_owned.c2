@@ -1,0 +1,2 @@
+#import "runtime"
+int main() { { string s = "a"; in: s += "b"; } static int k; if (k++ < 1) goto in; }

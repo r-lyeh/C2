@@ -1,0 +1,1 @@
+:3: this V holds 'a', not 's' (set it, v.s = ..., or ask first: switch (v) { case s: ... })

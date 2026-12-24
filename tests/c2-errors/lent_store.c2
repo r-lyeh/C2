@@ -1,0 +1,4 @@
+#import "runtime"
+array(int) kept;
+void keep(array(int) a) { kept = a; }
+int main() { array(int) v = {1}; keep(v); }

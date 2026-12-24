@@ -1,0 +1,59 @@
+// default values of struct members: wherever a value is made, unless an initializer gives the member
+#include <stddef.h>
+enum Kind { NONE, ORC = 7 };
+static int made;
+static int next_id() { return ++made; }
+constexpr int BASE = 50;
+struct Pos { float x = 1, y = -2.5; };
+struct Unit {
+    int hp = BASE * 2, armor;
+    string name = "orc";
+    Pos at, to = {9, 8};
+    Kind kind = ORC;
+    bool alive = true;
+    unsigned team : 3 = 5, rank : 5;
+    const char *label = "unit";
+    int stats[3] = {1, 2, 3};
+    char tag[8] = "abc";
+    array(int) bag = {4, 5};
+    double speed = 1.5;
+};
+struct Ided { int id = next_id(); int z; };
+struct Deep { Pos ps[4]; Unit u; int n; };
+static void show(Unit *u) {
+    printf("%d %d %s (%g %g) (%g %g) %d %d %d/%d %s %d%d%d %s %zu:%d %g\n", u.hp, u.armor, u.name.data(), u.at.x, u.at.y, u.to.x, u.to.y, u.kind, u.alive,
+           u.team, u.rank, u.label, u.stats[0], u.stats[1], u.stats[2], u.tag, u.bag.count(), u.bag.count() ? u.bag[0] : -1, u.speed);
+}
+Unit gu;
+static Pos gp[3];
+Pos gq = {5};
+Ided gi;
+Deep gd = {.n = 1, .ps[1].x = 7};
+struct Small { int a = 3, b; };
+union [[tagged]] Val { int i; Small s; };
+int main() {
+    show(&gu);
+    printf("%g %g %g %g %d\n", gp[2].x, gp[2].y, gq.x, gq.y, gi.id);
+    printf("%g %g %g %s %d\n", gd.ps[0].x, gd.ps[1].x, gd.ps[1].y, gd.u.name.data(), gd.n);
+    Unit a; show(&a);
+    Unit b = {.hp = 1, .at.y = 3, .name = "elf", .rank = 9, .bag = {}}; show(&b);
+    Unit c = {}; c.hp = 0; c = {}; show(&c);
+    Unit d = {5, 6}; show(&d);
+    show(&(Unit){.speed = 2});
+    Unit e = Unit(hp: 8); show(&e);
+    Unit f = a; f.hp = 33; Unit g = f; printf("%d %s\n", g.hp, g.name.data());
+    Unit us[5] = {[1] = {.hp = 2}, [3].armor = 4};
+    for (Unit *u : us) printf("%d/%d/%s ", u.hp, u.armor, u.name.data());
+    puts("");
+    array(Unit) xs = {}; xs.resize(3); xs[1].hp = 7; xs.resize(4);
+    for (Unit *u : xs) printf("%d/%s ", u.hp, u.name.data());
+    puts("");
+    map(string, Unit) m = {}; m["x"].armor = 2; m["x"].hp++; printf("%d %d %s\n", m["x"].hp, m["x"].armor, m["x"].name.data());
+    Ided i1, i2 = {.z = 1}, i3 = {77}; printf("%d %d %d %d\n", i1.id, i2.id, i3.id, made);
+    for (int k = 0; k < 3; k++) { Ided t; Small s; s.b = k; printf("%d:%d%d ", t.id, s.a, s.b); }
+    static Ided once; static Small st; printf("%d %d\n", once.id, st.a);
+    Val v = {}; v.s = {.b = 1}; printf("%d %d\n", v.s.a, v.s.b);
+    Val w = {.s.b = 4}; printf("%d %d\n", w.s.a, w.s.b);
+    struct Loc { int q = 4; Small in = {8, 9}; } l, l2 = {.in.b = 1}; printf("%d %d %d %d %d\n", l.q, l.in.a, l.in.b, l2.in.a, l2.in.b);
+    int n = 3; Small vla[n]; printf("%d\n", vla[2].a);
+}

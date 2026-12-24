@@ -1,0 +1,85 @@
+// Sand, water, plants and fire, in a web page: C² writes C, emscripten makes it WebAssembly, page.html shows it.
+//
+//     c2 -C -b --target wasm sand.c2 > sand.c
+//     emcc -O2 -w -sMEMORY64=1 -sSINGLE_FILE=1 -sEXPORTED_FUNCTIONS=_main,_frame,_width,_height,_status,_key
+//          -sEXPORTED_RUNTIME_METHODS=UTF8ToString --shell-file page.html sand.c -o sand.html
+//
+// sand.html is one file, for Chrome 133, Firefox 134 or later.  For Safari too, -sMEMORY64=2: the one here has it.  page.html serves any program with the five [[export]]s below.
+// Here, without a page (`c2 sand.c2`), main plays ten seconds and counts what is left.
+
+enum Cell : u8 { Air, Stone, Sand, Water, Plant, Fire };
+enum { W = 240, H = 160 };
+const u32 colors[] = {0x1a1410, 0x807870, 0x60b8e0, 0xd08030, 0x40a050, 0x2060ff};   // 0xBBGGRR
+
+Cell grid[H][W];
+u32 pixels[H * W];
+Cell brush = Sand;
+string text;
+
+Cell *at(int x, int y) {                                     // outside: stone
+    static Cell edge; edge = Stone;
+    return x < 0 || y < 0 || x >= W || y >= H ? &edge : &grid[y][x];
+}
+int chance(int n) { return rand() % n == 0; }
+
+void disc(int cx, int cy, int r, Cell c) {
+    for (int y : -r..=r..1) for (int x : -r..=r..1) if (x * x + y * y <= r * r) *at(cx + x, cy + y) = c;
+}
+
+int move(Cell *from, int x, int y) {                         // into the air, or sand into water
+    Cell *to = at(x, y), was = *to;
+    if (was != Air && !(was == Water && *from == Sand)) return 0;
+    *to = *from; *from = was;
+    return 1;
+}
+
+void step(int x, int y) {
+    Cell *c = &grid[y][x];
+    int side = chance(2) ? 1 : -1;
+    int next[][2] = {{0, 1}, {0, -1}, {1, 0}, {-1, 0}};
+    switch (*c) {
+    case Sand:  move(c, x, y + 1) || move(c, x + side, y + 1); break;
+    case Water: move(c, x, y + 1) || move(c, x + side, y + 1) || move(c, x + side, y); break;
+    case Plant: for (auto d : next) if (*at(x + d[0], y + d[1]) == Water && chance(12)) *at(x + d[0], y + d[1]) = Plant; break;
+    case Fire:
+        for (auto d : next) {
+            Cell *n = at(x + d[0], y + d[1]);
+            if (*n == Water) { *c = Air; return; }
+            if (*n == Plant && chance(6)) *n = Fire;
+        }
+        if (chance(12)) *c = Air; else move(c, x + side * chance(2), y - 1);
+        break;
+    default: break;
+    }
+}
+
+[[export]] int width() { return W; }
+[[export]] int height() { return H; }
+[[export]] const char *status() { return text.data(); }
+[[export]] void key(int k) { if (k > '0' && k < '0' + Cell.count()) brush = (Cell)(k - '0'); if (k == '0') brush = Air; }
+
+[[export]] u32 *frame(double seconds, int mx, int my, int down) {     // the next picture: W * H pixels
+    grid[2][60] = Sand; grid[2][170] = Water;                // two taps
+    if (down) disc(mx, my, 4, brush);
+    for (int y : (H - 1)..=0) for (int i : 0..W) step(y & 1 ? i : W - 1 - i, y);
+    int n = 0;
+    for (int y : 0..H) for (int x : 0..W) {
+        Cell c = grid[y][x];
+        n += c > Stone;
+        u32 shade = c ? (u32)(y * W + x) * 0x9e3779b1u >> 28 : 0;          // a grain to it
+        pixels[y * W + x] = colors[c] + shade * 0x010101 | 0xff000000;
+    }
+    text = f"{brush.name()}: {n} grains, {seconds:.0f} s";
+    return pixels;
+}
+
+int main() {
+    for (int x : 30..100) grid[60 + x / 10][x] = grid[61 + x / 10][x] = Stone;
+    for (int x : 130..210) grid[95 - x / 10][x] = grid[96 - x / 10][x] = Stone;
+    for (int x : 0..W) grid[H - 1][x] = Stone;
+    for (int x : 20..220..25) disc(x, H - 6, 5, Plant);
+#ifndef __wasm__
+    for (int i : 0..600) frame(i / 60.0, 120, 20, i < 30);
+    printf("%s\n", status());
+#endif
+}

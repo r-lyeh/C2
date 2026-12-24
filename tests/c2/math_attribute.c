@@ -1,6 +1,5 @@
 /* [[math(precise)]]: a function's sin, pow... are runtime/libm.c2's (the same bits everywhere), with or
-   without c2 -det; [[math(libc)]]: the C library's, even under -det; [[math(fast)]]: faster ones when
-   there are (a warning: none yet, the C library's) */
+   without c2 -det; [[math(libc)]]: the C library's, even under -det */
 #include <stdio.h>
 #include <math.h>
 #include <stdint.h>

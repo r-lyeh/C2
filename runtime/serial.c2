@@ -100,7 +100,7 @@ void value(string *out, const c2type *t, const void *p, int depth);
 void fields(string *out, const c2type *t, const char *p, int depth, bool *first) {
     for (int i = 0; i < t.count; i++) {
         const c2field *f = &t.fields[i];
-        if ((f.flags & C2_SKIP) || !f.type) continue;
+        if ((f.flags & C2_SKIP) || !f.type || !field_held(t, p, i)) continue;
         if (!f.name[0] && f.type.kind == C2_STRUCT) { fields(out, f.type, p + f.offset, depth, first); continue; }   // anonymous struct
         if (!savable(f.type)) continue;
         if (!*first) out.append_c(',');
@@ -328,7 +328,7 @@ void xml_value(string *out, const c2type *t, const void *p, int depth) {
     case C2_STRUCT:
         for (int i = 0; i < t.count; i++) {
             const c2field *f = &t.fields[i];
-            if ((f.flags & C2_SKIP) || !f.type || !savable(f.type)) continue;
+            if ((f.flags & C2_SKIP) || !f.type || !savable(f.type) || !field_held(t, p, i)) continue;
             if (!f.name[0] && f.type.kind == C2_STRUCT) { xml_value(out, f.type, (const char *)p + f.offset, depth); continue; }
             const char *tag = f.key ? f.key : f.name;
             if (f.comment) {                                         // <!-- [[comment("...")]] -->
@@ -599,6 +599,7 @@ void load(loader *l, const c2type *t, void *p, docnode *n, string *where, bool x
             if (cnt) {
                 a = array_grow_(NULL, (size_t)cnt, t.of.size);
                 memset(a, 0, (size_t)cnt * t.of.size);
+                if (t.of.init) t.of.init(a, cnt);
                 ((array_header *)a - 1).count = (size_t)cnt;
             }
             *(char **)p = a;
@@ -667,6 +668,7 @@ void load(loader *l, const c2type *t, void *p, docnode *n, string *where, bool x
             if (t.of.keyops && t.of.keyops[3]) ((void (*)(void *))t.of.keyops[3])(key);   // the map made its own copy
             char *slot = (char *)m + at * esize + voff;
             memset(slot, 0, (size_t)t.val.size);
+            if (t.val.init) t.val.init(slot, 1);
             load(l, t.val, slot, vn, where, xml);
             if (!t.of.keyops && t.of.kind == C2_STRING && !added) string_free((string *)key);
             where.truncate(mark);
@@ -690,6 +692,12 @@ void load(loader *l, const c2type *t, void *p, docnode *n, string *where, bool x
             if (!c) continue;                                     // missing: keeps its value
             size_t mark = where.len();
             where.append(".%s", name);
+            if (!field_held(t, p, k)) {                           // a [[tagged]] union: holds this one from here
+                if (t.free) t.free(p);
+                memset(p, 0, (size_t)t.size);
+                *(int *)((char *)p + t.fields[t.count].offset) = k;
+                if (f.type.init) f.type.init(p, 1);
+            }
             const c2field *meta = l.meta;
             l.meta = f;
             if (f.bits) load_bits(l, f.type, (char *)p + f.offset, f.bits, f.bitpos, c, where);

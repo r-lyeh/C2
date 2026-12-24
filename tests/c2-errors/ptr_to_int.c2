@@ -1,0 +1,2 @@
+int f(int a) { return a; }
+int main() { int pairs[][2] = {{0, 1}, {2, 3}}; for (auto *d : pairs) f(1 + d[0]); }

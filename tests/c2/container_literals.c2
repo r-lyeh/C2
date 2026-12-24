@@ -1,0 +1,25 @@
+// array(T){...}: a list as an expression, anywhere; {...} as a side of ?: where the type is known
+#include <stdio.h>
+struct V { double x, y, z; };
+struct P { string name; int k; };
+int total(array(int) a) { int s = 0; for (int x : a) s += x; return s; }
+array(int) three() { return array(int){1, 2, 3}; }
+int main() {
+    bool yes = true; double h = 7;
+    array(V) e = yes ? array(V){ {0, 0, h} } : array(V){}, g = !yes ? array(V){ {0, 0, h} } : array(V){};
+    printf("%zu %zu %g\n", e.count(), g.count(), e[0].z);
+    array(V) i = yes ? { {0, 0, h}, {1} } : {}, j = yes ? {} : { {0, 0, h} };
+    printf("%zu %zu\n", i.count(), j.count());
+    P p = yes ? { "a name long enough to be on the heap", 2 } : { "b", 3 };
+    printf("%s %d\n", p.name.data(), p.k);
+    printf("%d %d %d %zu\n", total(array(int){1, 2}), total(three()), array(int){4, 5, 6}[1], array(int){1, 2, 3}.count());
+    for (int x : array(int){5, 6}) printf("%d ", x);
+    for (int x : yes ? (array(int)){9} : (array(int)){}) printf("%d\n", x);
+    set(int) s = set(int){}; s.add(3); map(string, int) m = map(string, int){}; m["a"] = 3;
+    array(array(int)) aa = array(array(int)){ {1, 2}, {3} };
+    auto z = array(string){"a", "b"};
+    printf("%zu %zu %d %s\n", s.count(), m.count(), aa[0][1], z[1].data());
+    long t = 0;                                        // (each round took more stack, up to a crash)
+    for (int k = 0; k < 1000000; k++) { array(int) a = {k, 2}; t += a.count(); }
+    printf("%ld\n", t);
+}

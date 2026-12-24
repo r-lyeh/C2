@@ -1,0 +1,1 @@
+:4: error: += on an array(int) would move its pointer: x.push(v) adds an item, x.pop() takes the last

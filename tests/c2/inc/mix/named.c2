@@ -1,0 +1,16 @@
+static double h(double x) { return x; }
+static int seed = 3;
+[[export]] void part(int a, double h = 1, int seed = 0) { printf("int %d %g %d\n", a, h, seed); }
+[[export]] void part(const char *a, double h = 1, int seed = 0) { printf("str %s %g %d\n", a, h, seed); }
+static void pv(int a, double h = 1) { printf("pi %d %g\n", a, h); }
+static void pv(const char *a, double h = 1) { printf("ps %s %g\n", a, h); }
+struct Num { double f; };
+static Num Num(long long v) { return (Num){v}; }
+static Num Num(double v) { return (Num){v}; }
+static void pn(Num a, Num h = 1, bool s = true) { printf("nn %g %g %d\n", a.f, h.f, s); }
+static void pn(const char *a, Num h = 1, bool s = true) { printf("ns %s %g %d\n", a, h.f, s); }
+struct B { int n; };
+static void B_quad(B *b, const char *m, Num h = 1, bool s = true) { printf("bs %s %g %d\n", m, h.f, s); }
+static void B_quad(B *b, Num m, Num h = 1, bool s = true) { printf("bn %g %g %d\n", m.f, h.f, s); }
+[[export]] void inn(void) { part("x", h: 2); part(1, seed: 4); pv("q", h: 3); pv(2, h: 3); pn("s", h: 2); pn(4, s: false); pn("s", h: 2.5, s: false);
+  B b = {}; b.quad("m", h: 0); b.quad(3, h: 2, s: false); h(1); seed++; }

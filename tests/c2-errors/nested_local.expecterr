@@ -1,0 +1,1 @@
+:5: error: 'total' is a local of the function around add(), whose frame it can't see: pass it as a parameter (or a pointer to it), or make it static

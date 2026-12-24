@@ -145,12 +145,14 @@ int main() {
     set(int) seen;
     for (int i : 0..9) seen += i % 3;
     allocator f = arena_allocator(malloc(4096), 4096);
-    array(int) tmp [[allocator(f)]];        // in arena f
+    array(int) tmp [[allocator(f)]] = {4, 5};   // in arena f
     for (int x : reversed(a)) printf("%d ", x);
     for (int i : 5..0..-2) printf("%d ", i);
     for (int i : 1..=3) printf("%d ", i);
     printf("| %d %zu ", age["ana"], age.count());
     printf("%d %d\n", seen[2], a.pop());
+    array(int) b = a.count() > 9 ? {} : {7, 8, 9};   // lists
+    printf("%d %d %d\n", b.has(8), (int)b.find(9), b[-1]);
 }
 ```
 
@@ -158,6 +160,7 @@ Output:
 
 ```text
 31 21 11 5 3 1 1 2 3 | 31 2 1 31
+1 2 9
 ```
 
 ## Errors, coroutines
@@ -191,20 +194,23 @@ step 0 | step 1 |
 struct Apple { int g; };
 int Apple_grams(Apple *a) { return a.g; }
 bool heavier(T *a, S *b) { return a.grams() > b.grams(); }  // generic
+T largest(array(T) a) {                     // for every T with >
+    T m = a[0]; for (auto x : a) if (x > m) m = x; return m; }
 (int, string) parse(const char *s) { return (atoi(s), "ok"); }
 int main() {
     Apple a = 120, b = 90;                  // one member: no braces
     let (n, msg) = parse("42");             // a tuple, taken apart
     int x = 1, y = 2;
     (x, y) = (y, x);                        // swapped
-    printf("%d %d %s %d %d\n", heavier(&a, &b), n, msg, x, y);
+    printf("%d %d %s %d %d ", heavier(&a, &b), n, msg, x, y);
+    printf("%d\n", largest(array(int){3, 9, 4}));
 }
 ```
 
 Output:
 
 ```text
-1 42 ok 2 1
+1 42 ok 2 1 9
 ```
 
 ## Reflection and data
@@ -283,7 +289,7 @@ sq . 1/1
 ## More attributes
 
 `[[nodiscard]]` `[[deprecated("why")]]` `[[unclear]]` (no zeroing) `[[unroll(4)]]` `[[tail]]`
-`[[complete]]` (every argument given) `[[inline]] for (f : T.fields())` `[[suffix]]` (a unit: `10km` is `km(10)`) `[[name("x")]]` `[[comment("x")]]` `[[math(precise|libc|fast)]]`
+`[[complete]]` (every argument given) `[[inline]] for (f : T.fields())` `[[suffix]]` (a unit: `10km` is `km(10)`) `[[name("x")]]` `[[comment("x")]]` `[[math(precise|libc)]]`
 `[[persist]]` (kept across reloads) `[[operator[]]]` `[[operator==]]` ... `__VA_OPT__` `#embed`
 `#export MACRO` (a header's macros stay home) `#pragma comment(lib, "SDL3")` `__C2__` `__C2C__`
 `[[allocator(a)]]` (a container's, string's or `#import`'s own)

@@ -1,0 +1,23 @@
+// c ? make() : name: one side is a temporary, so the other is copied, wherever the ?: is: the result owns its own (an array
+// is only copied when you say so: x.copy())
+#include <stdio.h>
+string mk(const char *a) { return string(a); }
+array(int) two() { return {7, 8}; }
+int sum(array(int) a) { int s = 0; for (int x : a) s += x; return s; }
+void show(string s) { printf("%s\n", s.data()); }
+int main() {
+    string off = "a variable, long enough to live on the heap"; array(int) a = {1};
+    for (int k = 0; k < 3; k++) {
+        show(k == 0 ? off : k == 1 ? mk("made, and long enough to live on the heap") : off);
+        show(k == 0 ? mk("zero") : k == 1 ? off : mk("two"));
+        show(k ? k > 1 ? mk("in") : off : off);
+        puts((k ? mk("a temporary's text") : off).data());
+        printf("%d %d\n", sum(k ? two() : a.copy()), sum(k == 1 ? a.copy() : k ? two() : array(int){5}));
+        array(int) e = k ? two() : a.copy(), z = k ? NULL : two();
+        e.push(1);
+        printf("%zu %zu %zu\n", e.count(), z.count(), a.count());
+        e = k ? a.copy() : two();
+        printf("%d\n", sum(e));
+    }
+    show(off);
+}

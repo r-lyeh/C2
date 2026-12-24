@@ -1,0 +1,5 @@
+#import "v1"
+[[export]] V mix(V a, V b) { return V((long long)(a.a + b.a)); }
+[[export]] V abs(V a) { return V((long long)(a.a < 0 ? -a.a : a.a)); }
+static V sqrt(V a) { return V((long long)sqrt((double)a.a)); }
+[[export]] int root(int x) { return sqrt(V((long long)x)).a + (int)sqrt(2.0) + abs(-3); }

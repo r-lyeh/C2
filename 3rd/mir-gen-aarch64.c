@@ -1787,6 +1787,15 @@ static const struct pattern patterns[] = {
 
 #define BLE "5400000d:ff00001f l"
 #define UBLE "54000009:ff00001f l"
+  /* C²: fcmp; b.le or b.lt: not >, not >= (the operands swapped: not <, not <=), taken when unordered */
+  {MIR_FBNLT, "l r r", "1e202000:ffe0fc1f vn2 vm1; " BLE},
+  {MIR_DBNLT, "l r r", "1e602000:ffe0fc1f vn2 vm1; " BLE},
+  {MIR_FBNLE, "l r r", "1e202000:ffe0fc1f vn2 vm1; " BLT},
+  {MIR_DBNLE, "l r r", "1e602000:ffe0fc1f vn2 vm1; " BLT},
+  {MIR_FBNGT, "l r r", "1e202000:ffe0fc1f vn1 vm2; " BLE},
+  {MIR_DBNGT, "l r r", "1e602000:ffe0fc1f vn1 vm2; " BLE},
+  {MIR_FBNGE, "l r r", "1e202000:ffe0fc1f vn1 vm2; " BLT},
+  {MIR_DBNGE, "l r r", "1e602000:ffe0fc1f vn1 vm2; " BLT},
   /* cmp Rn,Rm; ble l */
   {MIR_BLE, "l r r", CMPR "; " BLE},
   /* cmp Rn,I,shift ; ble l */
@@ -1810,7 +1819,17 @@ static const struct pattern patterns[] = {
   {MIR_FNEG, "r r", "1e214000:fffffc00 vd0 vn1"}, /* fneg Sd,Sn */
   {MIR_DNEG, "r r", "1e614000:fffffc00 vd0 vn1"}, /* fneg Dd,Dn */
   {MIR_FSQRT, "r r", "1e21c000:fffffc00 vd0 vn1"}, /* C²: fsqrt Sd,Sn */
+  {MIR_FMIN, "r r r", FCMP "; 1e204c00:ffe0fc00 vd0 vn1 vm2"}, /* C²: fcmpe; fcsel mi */
+  {MIR_DMIN, "r r r", DCMP "; 1e604c00:ffe0fc00 vd0 vn1 vm2"}, /* C²: fcmpe; fcsel mi */
+  {MIR_FMAX, "r r r", FCMP "; 1e20cc00:ffe0fc00 vd0 vn1 vm2"}, /* C²: fcmpe; fcsel gt */
+  {MIR_DMAX, "r r r", DCMP "; 1e60cc00:ffe0fc00 vd0 vn1 vm2"}, /* C²: fcmpe; fcsel gt */
   {MIR_DSQRT, "r r", "1e61c000:fffffc00 vd0 vn1"}, /* C²: fsqrt Dd,Dn */
+  {MIR_FFLOOR, "r r", "1e254000:fffffc00 vd0 vn1"}, /* C²: frintm Sd,Sn */
+  {MIR_DFLOOR, "r r", "1e654000:fffffc00 vd0 vn1"}, /* frintm Dd,Dn */
+  {MIR_FCEIL, "r r", "1e24c000:fffffc00 vd0 vn1"},  /* frintp Sd,Sn */
+  {MIR_DCEIL, "r r", "1e64c000:fffffc00 vd0 vn1"},  /* frintp Dd,Dn */
+  {MIR_FTRUNC, "r r", "1e25c000:fffffc00 vd0 vn1"}, /* frintz Sd,Sn */
+  {MIR_DTRUNC, "r r", "1e65c000:fffffc00 vd0 vn1"}, /* frintz Dd,Dn */
   // ldneg is a builtin
 
   {MIR_LSH, "r r r", "9ac02000:ffe0fc00 rd0 rn1 rm2"},  /* lsl Rd,Rn,Rm */
@@ -1827,6 +1846,11 @@ static const struct pattern patterns[] = {
   {MIR_URSHS, "r r r", "1ac02400:ffe0fc00 rd0 rn1 rm2"}, /* lsr Wd,Wn,Wm */
   {MIR_URSH, "r r SR", "d340fc00:ffc0fc00 rd0 rn1 S"},   /* lsr Rd,Rn,S */
   {MIR_URSHS, "r r Sr", "53007c00:ffc0fc00 rd0 rn1 S"},  /* lsr Wd,Wn,S */
+
+  {MIR_ROR, "r r r", "9ac02c00:ffe0fc00 rd0 rn1 rm2"},      /* C²: ror Rd,Rn,Rm */
+  {MIR_RORS, "r r r", "1ac02c00:ffe0fc00 rd0 rn1 rm2"},     /* C²: ror Wd,Wn,Wm */
+  {MIR_ROR, "r r SR", "93c00000:ffe00000 rd0 rn1 rm1 So"},  /* C²: extr Rd,Rn,Rn,S */
+  {MIR_RORS, "r r Sr", "13800000:ffe00000 rd0 rn1 rm1 So"}, /* C²: extr Wd,Wn,Wn,S */
 
   // ??? adding shift, negate, immediate
   {MIR_AND, "r r r", "8a000000:ffe0fc00 rd0 rn1 rm2"},  /* and Rd,Rn,Rm */
@@ -2396,6 +2420,8 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
         if (ch == 'L' || ch == 'l') {
           flag = lshift_const_p (op.u.i, ch == 'l', &immr, &imms);
           gen_assert (flag);
+        } else if (ch == 'o') { /* C²: So, the amount of a rotation in imms */
+          imms = (int) op.u.i;
         } else {
           p--;
           immr = rshift_const (op.u.i, FALSE);

@@ -1,0 +1,1 @@
+:2: error: this array(int) would be freed twice, here and where it is: take a copy (x.copy())

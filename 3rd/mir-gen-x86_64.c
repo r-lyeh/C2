@@ -77,6 +77,8 @@ static const MIR_insn_code_t target_io_dup_op_insn_codes[] = {
   MIR_DSUB,  MIR_LDSUB, MIR_MUL,    MIR_MULS,       MIR_FMUL,  MIR_DMUL,  MIR_LDMUL, MIR_FDIV,
   MIR_DDIV,  MIR_LDDIV, MIR_AND,    MIR_ANDS,       MIR_OR,    MIR_ORS,   MIR_XOR,   MIR_XORS,
   MIR_LSH,   MIR_LSHS,  MIR_RSH,    MIR_RSHS,       MIR_URSH,  MIR_URSHS, MIR_NEG,   MIR_NEGS,
+  MIR_FMIN,  MIR_DMIN,  MIR_FMAX,   MIR_DMAX,
+  MIR_ROL,   MIR_ROLS,  MIR_ROR,    MIR_RORS,
   MIR_FNEG,  MIR_DNEG,  MIR_LDNEG,  MIR_ADDO,       MIR_ADDOS, MIR_SUBO,  MIR_SUBOS, MIR_MULO,
   MIR_MULOS, MIR_UMULO, MIR_UMULOS, MIR_INSN_BOUND,
 };
@@ -996,6 +998,10 @@ static void target_machinize (gen_ctx_t gen_ctx) {
     case MIR_URSH:
     case MIR_LSHS:
     case MIR_RSHS:
+    case MIR_ROL:
+    case MIR_ROLS:
+    case MIR_ROR:
+    case MIR_RORS:
     case MIR_URSHS: {
       /* We can access only cl as shift register: */
       MIR_op_t creg_op = _MIR_new_var_op (ctx, CX_HARD_REG);
@@ -1452,10 +1458,12 @@ struct pattern {
   IOP0S (ICODE, S, RRM_CODE, MR_CODE, RMI8_CODE, RMI32_CODE)
 
 #define FOP(ICODE, OP_CODE) \
-  {ICODE, "r 0 r", OP_CODE " r0 R2", 0}, {ICODE, "r 0 mf", OP_CODE " r0 m2", 0},
+  {ICODE, "r 0 r", OP_CODE " r0 R2", 0}, {ICODE, "r 0 mf", OP_CODE " r0 m2", 0}, \
+    {ICODE, "r 0 kf", OP_CODE " r0 k2", 0},
 
 #define DOP(ICODE, OP_CODE) \
-  {ICODE, "r 0 r", OP_CODE " r0 R2", 0}, {ICODE, "r 0 md", OP_CODE " r0 m2", 0},
+  {ICODE, "r 0 r", OP_CODE " r0 R2", 0}, {ICODE, "r 0 md", OP_CODE " r0 m2", 0}, \
+    {ICODE, "r 0 kd", OP_CODE " r0 k2", 0},
 
 #define LDOP(ICODE, OP_CODE)      \
   /* fld m1;fld m2;op;fstp m0: */ \
@@ -1516,12 +1524,14 @@ struct pattern {
 #define FCMP(ICODE, SET_OPCODE)                                                 \
   /*xor %eax,%eax;ucomiss r1,r2;setx az; mov %rax,r0:  */                       \
   {ICODE, "r r r", "33 h0 H0; Y 0F 2E r1 R2; " SET_OPCODE " H0;X 8B r0 H0", 0}, \
-    {ICODE, "r r mf", "33 h0 H0; Y 0F 2E r1 m2; " SET_OPCODE " H0;X 8B r0 H0", 0},
+    {ICODE, "r r mf", "33 h0 H0; Y 0F 2E r1 m2; " SET_OPCODE " H0;X 8B r0 H0", 0}, \
+    {ICODE, "r r kf", "33 h0 H0; Y 0F 2E r1 k2; " SET_OPCODE " H0;X 8B r0 H0", 0},
 
 #define DCMP(ICODE, SET_OPCODE)                                                    \
   /*xor %eax,%eax;ucomisd r1,r2;setx az; mov %rax,r0:  */                          \
   {ICODE, "r r r", "33 h0 H0; 66 Y 0F 2E r1 R2; " SET_OPCODE " H0;X 8B r0 H0", 0}, \
-    {ICODE, "r r md", "33 h0 H0; 66 Y 0F 2E r1 m2; " SET_OPCODE " H0;X 8B r0 H0", 0},
+    {ICODE, "r r md", "33 h0 H0; 66 Y 0F 2E r1 m2; " SET_OPCODE " H0;X 8B r0 H0", 0}, \
+    {ICODE, "r r kd", "33 h0 H0; 66 Y 0F 2E r1 k2; " SET_OPCODE " H0;X 8B r0 H0", 0},
 
 #define LDCMP(ICODE, SET_OPCODE)                                                                   \
   /*fld m2;fld m1;xor %eax,%eax;fcomip st,st(1);fstp %st;setx az; mov %rax,r0:  */                 \
@@ -1589,17 +1599,25 @@ struct pattern {
     {ICODE, "L m2 i2", "Y 81 /7 m1 I2;" LONG_JMP_OPCODE " L0", 0}, /*cmp m0,i1;...*/
 
 #define FBCMPS(ICODE, SHORT_JMP_OPCODE) \
-  {ICODE, "l r r", "Y 0F 2E r1 R2;" SHORT_JMP_OPCODE " l0", 0}, /* ucomiss r0,r1;jxx rel8*/
+  {ICODE, "l r r", "Y 0F 2E r1 R2;" SHORT_JMP_OPCODE " l0", 0}, \
+  {ICODE, "l r mf", "Y 0F 2E r1 m2;" SHORT_JMP_OPCODE " l0", 0}, \
+  {ICODE, "l r kf", "Y 0F 2E r1 k2;" SHORT_JMP_OPCODE " l0", 0}, /* ucomiss r0,r1;jxx rel8*/
 #define DBCMPS(ICODE, SHORT_JMP_OPCODE) \
-  {ICODE, "l r r", "66 Y 0F 2E r1 R2;" SHORT_JMP_OPCODE " l0", 0}, /* ucomisd r0,r1;jxx rel8*/
+  {ICODE, "l r r", "66 Y 0F 2E r1 R2;" SHORT_JMP_OPCODE " l0", 0}, \
+  {ICODE, "l r md", "66 Y 0F 2E r1 m2;" SHORT_JMP_OPCODE " l0", 0}, \
+  {ICODE, "l r kd", "66 Y 0F 2E r1 k2;" SHORT_JMP_OPCODE " l0", 0}, /* ucomisd r0,r1;jxx rel8*/
 #define LDBCMPS(ICODE, SHORT_JMP_OPCODE)                 \
   /* fld m2;fld m1; fcomip st,st(1); fstp st; jxx rel8*/ \
   {ICODE, "l mld mld", "DB /5 m2; DB /5 m1; DF F1; DD D8; " SHORT_JMP_OPCODE " l0", 0},
 
 #define FBCMP(ICODE, LONG_JMP_OPCODE) \
-  {ICODE, "L r r", "Y 0F 2E r1 R2;" LONG_JMP_OPCODE " L0", 0}, /* ucomiss r0,r1;jxx rel32*/
+  {ICODE, "L r r", "Y 0F 2E r1 R2;" LONG_JMP_OPCODE " L0", 0}, \
+  {ICODE, "L r mf", "Y 0F 2E r1 m2;" LONG_JMP_OPCODE " L0", 0}, \
+  {ICODE, "L r kf", "Y 0F 2E r1 k2;" LONG_JMP_OPCODE " L0", 0}, /* ucomiss r0,r1;jxx rel32*/
 #define DBCMP(ICODE, LONG_JMP_OPCODE) \
-  {ICODE, "L r r", "66 Y 0F 2E r1 R2;" LONG_JMP_OPCODE " L0", 0}, /* ucomisd r0,r1;jxx rel32*/
+  {ICODE, "L r r", "66 Y 0F 2E r1 R2;" LONG_JMP_OPCODE " L0", 0}, \
+  {ICODE, "L r md", "66 Y 0F 2E r1 m2;" LONG_JMP_OPCODE " L0", 0}, \
+  {ICODE, "L r kd", "66 Y 0F 2E r1 k2;" LONG_JMP_OPCODE " L0", 0}, /* ucomisd r0,r1;jxx rel32*/
 #define LDBCMP(ICODE, LONG_JMP_OPCODE)                    \
   /* fld m2;fld m1; fcomip st,st(1); fstp st; jxx rel32*/ \
   {ICODE, "L mld mld", "DB /5 m2; DB /5 m1; DF F1; DD D8; " LONG_JMP_OPCODE " L0", 0},
@@ -1630,10 +1648,14 @@ static struct pattern patterns[] = {
 
   {MIR_FMOV, "r r", "Y 0F 28 r0 R1", 0},     /* movaps r0,r1 */
   {MIR_FMOV, "r mf", "F3 Y 0F 10 r0 m1", 0}, /* movss r0,m32 */
+  {MIR_FMOV, "r Kf", "66 Y 0F EF r0 R0", 0}, /* 0.0f: pxor r0,r0 */
+  {MIR_FMOV, "r kf", "F3 Y 0F 10 r0 k1", 0}, /* movss r0,const */
   {MIR_FMOV, "mf r", "F3 Y 0F 11 r1 m0", 0}, /* movss r0,m32 */
 
   {MIR_DMOV, "r r", "66 Y 0F 28 r0 R1", 0},  /* movapd r0,r1 */
   {MIR_DMOV, "r md", "F2 Y 0F 10 r0 m1", 0}, /* movsd r0,m64 */
+  {MIR_DMOV, "r Kd", "66 Y 0F EF r0 R0", 0}, /* 0.0: pxor r0,r0 */
+  {MIR_DMOV, "r kd", "F2 Y 0F 10 r0 k1", 0}, /* movsd r0,const */
   {MIR_DMOV, "md r", "F2 Y 0F 11 r1 m0", 0}, /* movsd m64,r0 */
 
   {MIR_LDMOV, "mld h32", "DB /7 m0", 0},        /*only for ret and calls in given order: fstp m0 */
@@ -1734,6 +1756,12 @@ static struct pattern patterns[] = {
   {MIR_FSQRT, "r r", "66 Y 0F EF r0 R0; F3 Y 0F 51 r0 R1", 0}, /* pxor r0,r0; sqrtss r0,r1 */
   {MIR_DSQRT, "r 0", "F2 Y 0F 51 r0 R1", 0},                   /* sqrtsd r0,r0 */
   {MIR_DSQRT, "r r", "66 Y 0F EF r0 R0; F2 Y 0F 51 r0 R1", 0}, /* pxor r0,r0; sqrtsd r0,r1 */
+  {MIR_FFLOOR, "r 0", "66 Y 0F 3A 0A r0 R1 v9", 0}, {MIR_FFLOOR, "r r", "66 Y 0F EF r0 R0; 66 Y 0F 3A 0A r0 R1 v9", 0}, /* C²: roundss, SSE4.1 */
+  {MIR_DFLOOR, "r 0", "66 Y 0F 3A 0B r0 R1 v9", 0}, {MIR_DFLOOR, "r r", "66 Y 0F EF r0 R0; 66 Y 0F 3A 0B r0 R1 v9", 0}, /* C²: roundsd, SSE4.1 */
+  {MIR_FCEIL, "r 0", "66 Y 0F 3A 0A r0 R1 vA", 0}, {MIR_FCEIL, "r r", "66 Y 0F EF r0 R0; 66 Y 0F 3A 0A r0 R1 vA", 0}, /* C²: roundss, SSE4.1 */
+  {MIR_DCEIL, "r 0", "66 Y 0F 3A 0B r0 R1 vA", 0}, {MIR_DCEIL, "r r", "66 Y 0F EF r0 R0; 66 Y 0F 3A 0B r0 R1 vA", 0}, /* C²: roundsd, SSE4.1 */
+  {MIR_FTRUNC, "r 0", "66 Y 0F 3A 0A r0 R1 vB", 0}, {MIR_FTRUNC, "r r", "66 Y 0F EF r0 R0; 66 Y 0F 3A 0A r0 R1 vB", 0}, /* C²: roundss, SSE4.1 */
+  {MIR_DTRUNC, "r 0", "66 Y 0F 3A 0B r0 R1 vB", 0}, {MIR_DTRUNC, "r r", "66 Y 0F EF r0 R0; 66 Y 0F 3A 0B r0 R1 vB", 0}, /* C²: roundsd, SSE4.1 */
 
   IOP (MIR_ADD, "03", "01", "83 /0", "81 /0") /* x86_64 int additions */
 
@@ -1793,6 +1821,8 @@ static struct pattern patterns[] = {
   IOP (MIR_OR, "0B", "09", "83 /1", "81 /1") IOP (MIR_XOR, "33", "31", "83 /6", "81 /6") /*(x)ors*/
 
   FOP (MIR_FADD, "F3 Y 0F 58") DOP (MIR_DADD, "F2 Y 0F 58") FOP (MIR_FSUB, "F3 Y 0F 5C") /**/
+  FOP (MIR_FMIN, "F3 Y 0F 5D") DOP (MIR_DMIN, "F2 Y 0F 5D") /* C²: minss, minsd */
+  FOP (MIR_FMAX, "F3 Y 0F 5F") DOP (MIR_DMAX, "F2 Y 0F 5F") /* C²: maxss, maxsd */
   DOP (MIR_DSUB, "F2 Y 0F 5C") FOP (MIR_FMUL, "F3 Y 0F 59") DOP (MIR_DMUL, "F2 Y 0F 59") /**/
   FOP (MIR_FDIV, "F3 Y 0F 5E") DOP (MIR_DDIV, "F2 Y 0F 5E")                              /**/
 
@@ -1804,6 +1834,43 @@ static struct pattern patterns[] = {
 
   SHOPS (MIR_LSHS, "D3 /4", "C1 /4") SHOPS (MIR_RSHS, "D3 /7", "C1 /7") /* arithm shifts */
   SHOPS (MIR_URSHS, "D3 /5", "C1 /5")                                   /* logical shifts */
+
+  SHOP (MIR_ROL, "D3 /0", "C1 /0") SHOPS (MIR_ROLS, "D3 /0", "C1 /0") /* C²: rol */
+  SHOP (MIR_ROR, "D3 /1", "C1 /1") SHOPS (MIR_RORS, "D3 /1", "C1 /1") /* C²: ror */
+  /* C²: ucomisx; jbe or jb: not >, not >= (the operands swapped: not <, not <=), taken when unordered */
+  {MIR_FBNLT, "l r r", "Y 0F 2E r2 R1; 76 l0", 0},
+  {MIR_DBNLT, "l r r", "66 Y 0F 2E r2 R1; 76 l0", 0},
+  {MIR_FBNLE, "l r r", "Y 0F 2E r2 R1; 72 l0", 0},
+  {MIR_DBNLE, "l r r", "66 Y 0F 2E r2 R1; 72 l0", 0},
+  {MIR_FBNGT, "l r r", "Y 0F 2E r1 R2; 76 l0", 0},
+  {MIR_DBNGT, "l r r", "66 Y 0F 2E r1 R2; 76 l0", 0},
+  {MIR_FBNGE, "l r r", "Y 0F 2E r1 R2; 72 l0", 0},
+  {MIR_DBNGE, "l r r", "66 Y 0F 2E r1 R2; 72 l0", 0},
+  {MIR_FBNLT, "L r r", "Y 0F 2E r2 R1; 0F 86 L0", 0},
+  {MIR_DBNLT, "L r r", "66 Y 0F 2E r2 R1; 0F 86 L0", 0},
+  {MIR_FBNLE, "L r r", "Y 0F 2E r2 R1; 0F 82 L0", 0},
+  {MIR_DBNLE, "L r r", "66 Y 0F 2E r2 R1; 0F 82 L0", 0},
+  {MIR_FBNGT, "L r r", "Y 0F 2E r1 R2; 0F 86 L0", 0},
+  {MIR_DBNGT, "L r r", "66 Y 0F 2E r1 R2; 0F 86 L0", 0},
+  {MIR_FBNGE, "L r r", "Y 0F 2E r1 R2; 0F 82 L0", 0},
+  {MIR_DBNGE, "L r r", "66 Y 0F 2E r1 R2; 0F 82 L0", 0},
+  /* C²: test r1,r2 (r1,imm; mem,imm); jxx */
+  {MIR_TBEQ, "l r r", "X 85 r1 R2; 74 l0", 0}, {MIR_TBEQ, "l r i2", "X F7 /0 R1 I2; 74 l0", 0},
+  {MIR_TBEQ, "l m0 i0", "Y F6 /0 m1 i2; 74 l0", 0}, {MIR_TBEQ, "l m3 i2", "X F7 /0 m1 I2; 74 l0", 0},
+  {MIR_TBEQS, "l r r", "Y 85 r1 R2; 74 l0", 0}, {MIR_TBEQS, "l r i2", "Y F7 /0 R1 I2; 74 l0", 0},
+  {MIR_TBEQS, "l m0 i0", "Y F6 /0 m1 i2; 74 l0", 0}, {MIR_TBEQS, "l m2 i2", "Y F7 /0 m1 I2; 74 l0", 0},
+  {MIR_TBNE, "l r r", "X 85 r1 R2; 75 l0", 0}, {MIR_TBNE, "l r i2", "X F7 /0 R1 I2; 75 l0", 0},
+  {MIR_TBNE, "l m0 i0", "Y F6 /0 m1 i2; 75 l0", 0}, {MIR_TBNE, "l m3 i2", "X F7 /0 m1 I2; 75 l0", 0},
+  {MIR_TBNES, "l r r", "Y 85 r1 R2; 75 l0", 0}, {MIR_TBNES, "l r i2", "Y F7 /0 R1 I2; 75 l0", 0},
+  {MIR_TBNES, "l m0 i0", "Y F6 /0 m1 i2; 75 l0", 0}, {MIR_TBNES, "l m2 i2", "Y F7 /0 m1 I2; 75 l0", 0},
+  {MIR_TBEQ, "L r r", "X 85 r1 R2; 0F 84 L0", 0}, {MIR_TBEQ, "L r i2", "X F7 /0 R1 I2; 0F 84 L0", 0},
+  {MIR_TBEQ, "L m0 i0", "Y F6 /0 m1 i2; 0F 84 L0", 0}, {MIR_TBEQ, "L m3 i2", "X F7 /0 m1 I2; 0F 84 L0", 0},
+  {MIR_TBEQS, "L r r", "Y 85 r1 R2; 0F 84 L0", 0}, {MIR_TBEQS, "L r i2", "Y F7 /0 R1 I2; 0F 84 L0", 0},
+  {MIR_TBEQS, "L m0 i0", "Y F6 /0 m1 i2; 0F 84 L0", 0}, {MIR_TBEQS, "L m2 i2", "Y F7 /0 m1 I2; 0F 84 L0", 0},
+  {MIR_TBNE, "L r r", "X 85 r1 R2; 0F 85 L0", 0}, {MIR_TBNE, "L r i2", "X F7 /0 R1 I2; 0F 85 L0", 0},
+  {MIR_TBNE, "L m0 i0", "Y F6 /0 m1 i2; 0F 85 L0", 0}, {MIR_TBNE, "L m3 i2", "X F7 /0 m1 I2; 0F 85 L0", 0},
+  {MIR_TBNES, "L r r", "Y 85 r1 R2; 0F 85 L0", 0}, {MIR_TBNES, "L r i2", "Y F7 /0 R1 I2; 0F 85 L0", 0},
+  {MIR_TBNES, "L m0 i0", "Y F6 /0 m1 i2; 0F 85 L0", 0}, {MIR_TBNES, "L m2 i2", "Y F7 /0 m1 I2; 0F 85 L0", 0},
 
   CMP (MIR_EQ, "0F 94") CMP (MIR_NE, "0F 95") CMP (MIR_LT, "0F 9C")   /* 1.int cmps */
   CMP (MIR_ULT, "0F 92") CMP (MIR_LE, "0F 9E") CMP (MIR_ULE, "0F 96") /* 2.int cmps */
@@ -2001,6 +2068,16 @@ static int64_t int_value (gen_ctx_t gen_ctx, const MIR_op_t *op) {
   return (op->mode != MIR_OP_REF ? op->u.i : (int64_t) get_ref_value (gen_ctx, op));
 }
 
+static uint64_t fp_const_bits (const MIR_op_t *op_ref) {
+  uint64_t v = 0;
+
+  if (op_ref->mode == MIR_OP_FLOAT)
+    memcpy (&v, &op_ref->u.f, sizeof (float));
+  else
+    memcpy (&v, &op_ref->u.d, sizeof (double));
+  return v;
+}
+
 static int pattern_match_p (gen_ctx_t gen_ctx, const struct pattern *pat, MIR_insn_t insn,
                             int try_short_jump_p) {
   MIR_context_t ctx = gen_ctx->ctx;
@@ -2044,6 +2121,13 @@ static int pattern_match_p (gen_ctx_t gen_ctx, const struct pattern *pat, MIR_in
     case 'z':
       if ((op_ref->mode != MIR_OP_INT && op_ref->mode != MIR_OP_UINT) || op_ref->u.i != 0)
         return FALSE;
+      break;
+    case 'k': /* fp constant, 'K' when all its bits are zero */
+    case 'K':
+      ch = *++p;
+      gen_assert (ch == 'f' || ch == 'd');
+      if (op_ref->mode != (ch == 'f' ? MIR_OP_FLOAT : MIR_OP_DOUBLE)) return FALSE;
+      if (start_ch == 'K' && fp_const_bits (op_ref) != 0) return FALSE;
       break;
     case 'i': {
       if (op_ref->mode != MIR_OP_INT && op_ref->mode != MIR_OP_UINT && op_ref->mode != MIR_OP_REF)
@@ -2502,6 +2586,12 @@ static int get_max_insn_size (gen_ctx_t gen_ctx MIR_UNUSED, const char *replacem
         }
         opcode0_p = TRUE;
         break;
+      case 'k':
+        ch = *++p;
+        gen_assert ('0' <= ch && ch <= '7');
+        gen_assert (!disp32_p);
+        modrm_p = disp32_p = TRUE;
+        break;
       case 'c':  // ???
         ++p;
         read_hex (&p);
@@ -2792,6 +2882,13 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
         gen_assert (const_ref_num < 0 && disp32 < 0);
         const_ref_num = setup_imm_addr (gen_ctx, v, &mod, &rm, &disp32, FALSE, NULL);
         break;
+      case 'k': /* the address of fp constant operand */
+        ch = *++p;
+        gen_assert ('0' <= ch && ch <= '7');
+        gen_assert (const_ref_num < 0 && disp32 < 0);
+        const_ref_num = setup_imm_addr (gen_ctx, fp_const_bits (&insn->ops[ch - '0']), &mod, &rm,
+                                        &disp32, FALSE, NULL);
+        break;
       case 'h':
         ++p;
         v = read_hex (&p);
@@ -2953,7 +3050,7 @@ static uint8_t *translate_finish (gen_ctx_t gen_ctx, size_t *len) {
 
 static void target_split_insns (gen_ctx_t gen_ctx MIR_UNUSED) {}
 
-#define LOOP_ALIGN 8
+#define LOOP_ALIGN 16
 
 static const char *nop_pats[] = {
   "",
@@ -2999,8 +3096,10 @@ static uint8_t *target_translate (gen_ctx_t gen_ctx, size_t *len) {
       if (gen_nested_loop_label_p (gen_ctx, insn)) {
         int padn = LOOP_ALIGN - (int) (VARR_LENGTH (uint8_t, result_code) % LOOP_ALIGN);
         if (padn == LOOP_ALIGN) padn = 0;
-        gen_assert ((size_t) padn < sizeof (nop_pats) / sizeof (char *));
-        if (padn != 0) VARR_PUSH_ARR (uint8_t, result_code, (uint8_t *) nop_pats[padn], padn);
+        for (int len; padn != 0; padn -= len) {
+          len = padn < 8 ? padn : 7;
+          VARR_PUSH_ARR (uint8_t, result_code, (uint8_t *) nop_pats[len], len);
+        }
       }
       set_label_disp (gen_ctx, insn, VARR_LENGTH (uint8_t, result_code));
     } else if (insn->code != MIR_USE) {

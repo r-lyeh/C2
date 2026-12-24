@@ -1,0 +1,13 @@
+1.5
+'made with 1, long enough for the heap'
+[1.5, 'made with 1, long enough for the heap']
+(3 4)
+1 keys
+'hi there, a text long enough for the heap'05'named'
+'hi there, a text long enough for the heap!''changed here, only here, and long enough''hi there, a text long enough for the heap!'
+['made with 1, long enough for the heap', 'made with 1, long enough for the heap', [1.5, 'made with 1, long enough for the heap']] 1 1
+'made with 1, long enough for the heap'
+7 'hi there, a text long enough for the heap!' 1 keys 
+'inside a struct, long enough for the heap'3
+3 ok
+0 bytes left

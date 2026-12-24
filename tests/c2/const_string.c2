@@ -1,0 +1,16 @@
+// a const string (a parameter, a const struct's member) can be read, compared, joined and copied
+struct Rec { int id; string s; array(int) v; };
+[[destructor]] void Rec_free(Rec *r) { r.s.free(); r.v.free(); }
+[[copy]] Rec Rec_copy(const Rec *r) { Rec n = {}; n.id = r.id + 1; n.s = r.s; n.v = r.v.copy(); return n; }
+static void look(const string s, const string *p) {
+    printf("%s %zu %d %d %c %s\n", s.data(), p.len(), s == "a,b", s < *p, s[0], (s + "!").data());
+    for (string w : s.split(",")) printf("[%s]", w.data());
+    printf(" %ld %zu %zu\n", s.find("b"), s.lines().count(), s.glyphs().count());
+}
+int main() {
+    Rec a = {1, "text", {1, 2}}, b = a;
+    printf("%d %s %zu\n", b.id, b.s.data(), b.v.count());
+    look("a,b", &a.s);
+    const string k = "key"; map(string, int) m = {}; m[k] = 3; string c = k; c += "s";
+    printf("%d %s %s\n", m["key"], c.data(), k.data());
+}

@@ -1,0 +1,7 @@
+// names.len() was the first string's length, silently
+#import "runtime"
+int main() {
+    array(string) names = {"hello", "yo"};
+    printf("%zu\n", names[0].len());
+    printf("%zu\n", names.len());
+}

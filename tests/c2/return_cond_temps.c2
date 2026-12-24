@@ -1,0 +1,17 @@
+// return c ? f(..) : x in a recursive function (its sides become jumps), or one that returns an array: strings made by the
+// condition are freed before the jump.  They were left for the next function to free: a crash of the compiler
+#include <stdio.h>
+struct Hero { string name; int hp; };
+string shown(int n) { return f"a number long enough to be on the heap: {n}"; }
+int count(int n) { return shown(n).len() > 40 && n > 0 ? count(n - 1) : n; }
+int sum(int n, int acc) { return shown(n).find("heap: 0") < 0 ? sum(n - 1, acc + n) : acc; }
+int fact(int n) { return shown(n).len() && n > 1 ? n * fact(n - 1) : 1; }
+int hp(void) { Hero h = {"a", 3}; return h.json5().len() ? h.hp : 0; }    // (h.hp: no call of hp())
+array(int) digits(int n) { return shown(n).len() > 41 ? {n / 10, n % 10} : {n}; }
+int main() {
+    printf("%d %d %d %d\n", count(500), sum(100, 0), fact(6), hp());
+    printf("%zu %zu %d\n", digits(7).count(), digits(42).count(), digits(42)[1]);
+    long t = 0;
+    for (int i = 0; i < 3000; i++) t += count(100) + sum(20, 0) + hp();
+    printf("%ld\n", t);
+}

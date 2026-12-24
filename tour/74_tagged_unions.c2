@@ -1,0 +1,32 @@
+// A [[tagged]] union knows which member it holds, so its members can own memory: assigning one frees what was
+// there, reading another stops the program with a message, and switch goes by the member's name.
+
+#import "runtime"
+
+[[tagged]] union Event {
+    bool none;                                       // the first: what an empty one holds
+    struct { int x, y; } click;
+    string typed;
+    array(string) dropped;                           // files dropped on the window
+};
+
+void handle(Event e) {
+    switch (e) {                                     // one left out: a warning
+    case none:    puts("nothing"); break;
+    case click:   printf("click at %d, %d\n", e.click.x, e.click.y); break;
+    case typed:   printf("typed '%s'\n", e.typed.data()); break;
+    case dropped: printf("%d files\n", (int)e.dropped.count()); break;
+    }
+}
+
+int main() {
+    Event e;
+    handle(e);
+    e.click = {3, 4};                                // from here it holds a click
+    handle(e);
+    e.typed = "hello";                               // and now a string
+    e.typed += ", world";
+    handle(e);
+    e.dropped = {"a.png", "b.png"};                  // the string is freed
+    handle(e);
+}                                                    // and the files, here

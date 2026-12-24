@@ -1,0 +1,1 @@
+[[export]] int hook2() { return 7; }

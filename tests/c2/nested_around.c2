@@ -1,0 +1,23 @@
+// a nested function sees the statics, constants and enumerators around it (not the locals), also from a function nested in it
+static int calls;
+static int outer(int x) {
+    static int kept = 5;
+    constexpr int STEP = 100;
+    enum { A = 10, B };
+    static array(int) seen = {};
+    int here = 1;
+    int inner(int y) {
+        static int own = 1000;
+        int deep(int z) { own++; return z + kept + own + B; }
+        kept += STEP;
+        seen.push(y);
+        return deep(y) + A;
+    }
+    int same(int x) { int here = x * 2; return here; }          // its own names hide them
+    int r = inner(x) + here + same(3);
+    calls++;
+    return r + (int)seen.count();
+}
+static int here = 77;
+static int plain() { int g() { return here; } return g(); }      // the file's: nothing hides it
+int main() { printf("%d %d %d %d\n", outer(1), outer(2), calls, plain()); }

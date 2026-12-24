@@ -1,0 +1,5 @@
+// an array(double) read as an array(Num): the bytes of one as the other
+struct Num { bool is_int; double f; };
+double first(array(Num) xs) { return xs[0].f; }
+int main() { array(double) a = {450.0, -270.0};
+    printf("%g\n", first(a)); }

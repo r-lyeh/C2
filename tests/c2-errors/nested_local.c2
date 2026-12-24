@@ -1,0 +1,6 @@
+// the error names the local, and says why it is not there
+int total = 7;
+int main() {
+    int total = 0;
+    void add(int n) { total += n; }      // (not the global one, silently)
+    add(3); }

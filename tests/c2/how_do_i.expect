@@ -1,0 +1,13 @@
+bay 3, 2.50
+12 1 bay 3, 2.50!
+3 4 1 2 2 2
+0=9 1=2 2=1 1 2 9 | 3 4 1 9
+ana 31 bo 1 1 1 1
+a+b 42 ok
+2 bat at 0
+40
+Hero { name = "Ada", hp = 75 }
+
+Ada 1
+7
+bye

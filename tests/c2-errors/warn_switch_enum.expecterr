@@ -1,0 +1,2 @@
+:4: warning: this switch on 'Dir' has no case for East, West (add them, or a default:)
+:7: warning: this switch on 'V' has no case for b (add it, or a default:)

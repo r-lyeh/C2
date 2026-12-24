@@ -1,0 +1,13 @@
+// [[operator[]]] twice: the T * one for an object that may change, the const T * (or T) one for a const object
+#include <stdio.h>
+struct V { double x, y, z; };
+[[operator[]]] double *V_at(V *p, int i) { printf("(at) "); return i == 0 ? &p.x : i == 1 ? &p.y : &p.z; }
+[[operator[]]] double V_get(const V *p, int i) { printf("(get) "); return i == 0 ? p.x : i == 1 ? p.y : p.z; }
+const V GRIME = {0.18, 0.15, 0.12};
+double third(const V *v) { return (*v)[2]; }
+int main() {
+    V m = GRIME;
+    m[1] = 5;
+    double a = GRIME[0], b = m[1], c = third(&m);
+    printf("\n%g %g %g\n", a, b, c);
+}

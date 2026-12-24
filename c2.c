@@ -1676,6 +1676,7 @@ static int c2_main(int argc, char **argv) {
                         "  no file: a REPL (an interactive prompt)\n  (none) JIT and run   -i interpret (no machine code generator)\n"
                         "  -C translate to C (compile it with c2_rt.c, the output of -b or --bootstrap)   -C -b the same, the runtime in it: one file\n"
                         "  --target windows|macos|linux  with -C: for that OS only (default: all three, each under its #if)\n"
+                        "  --target wasm  with -C: for emscripten (emcc -sMEMORY64=1)\n"
                         "  -prefix ui_  with -C: name what the C defines ui_... (ui_init, ui_main, no main()), so scripts link together\n"
                         "  -O0..-O3 optimization level (default -O2)        -eager generate every function before main (default: at its first call)\n"
                         "  -noruntime a .c2 program without the runtime   --no-prelude the REPL without ~/.config/c2/prelude.c2\n"
@@ -1730,9 +1731,13 @@ static int c2_main(int argc, char **argv) {
         if (!strcmp(target, "windows")) set_target(OS_WINDOWS), both = 0;
         else if (!strcmp(target, "macos") || !strcmp(target, "mac")) set_target(OS_MACOS), both = 0;
         else if (!strcmp(target, "linux") || !strcmp(target, "posix")) set_target(OS_LINUX), both = 0;
+        else if (!strcmp(target, "wasm")) {
+            if (mode != 'C' && mode != 'E' && mode != 'S') { fprintf(stderr, "--target wasm: for c2 -C (then emcc -sMEMORY64=1)\n"); return 1; }
+            set_target(OS_LINUX), tgt_wasm = 1, both = 0;
+        }
         else if (!strcmp(target, "all") || !strcmp(target, "both")) both = mode == 'C';
         else if (!strcmp(target, "host")) both = 0;
-        else { fprintf(stderr, "--target: windows, macos, linux, all (c2 -C's default) or host\n"); return 1; }
+        else { fprintf(stderr, "--target: windows, macos, linux, wasm, all (c2 -C's default) or host\n"); return 1; }
         if (TGT_CROSS && mode != 'C' && mode != 'E' && mode != 'S') {
             fprintf(stderr, "--target %s: for c2 -C (-E, -S): this OS runs only its own\n", target);
             return 1;

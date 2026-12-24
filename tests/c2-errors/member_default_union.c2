@@ -1,0 +1,2 @@
+union U { int a = 1; float f; };
+int main() { U u; return u.a; }

@@ -31,7 +31,7 @@
     C2_PTR, C2_ARRAY, C2_FUNC, C2_STRUCT, C2_UNION,
     C2_STRING, C2_DYNARRAY, C2_MAP, C2_SET,        // the runtime's string, array(T), map(K, V), set(K)
 };
-[[export]] enum { C2_SKIP = 1, C2_CLAMP = 2 };      // c2field.flags: [[skip]], [[clamp(min, max)]]
+[[export]] enum { C2_SKIP = 1, C2_CLAMP = 2, C2_CASE = 4 };   // c2field.flags: [[skip]], [[clamp(min, max)]], a [[tagged]] union's member
 
 [[export]] typedef struct c2type c2type;
 [[export]] typedef struct c2field {
@@ -39,7 +39,7 @@
     const c2type *type;      // NULL: a [[skip]] type
     int offset;              // bytes from the start of the struct (a bit-field's storage unit)
     int bits, bitpos;        // a bit-field's width and position in its unit; 0 bits: not a bit-field
-    int flags;               // C2_SKIP
+    int flags;               // C2_SKIP, C2_CLAMP, C2_CASE
     const char *key;         // [[name("hp")]]: the name saves use; NULL: name
     const char *comment;     // [[comment("...")]], or NULL
     double min, max;         // [[clamp(min, max)]], when flags has C2_CLAMP (a list: each item)
@@ -57,6 +57,7 @@
     void (*free)(void *);                       // the [[destructor]], or NULL
     void (*copy)(void *dst, const void *src);   // the [[copy]], or NULL
     void *const *keyops;      // as a map key ([[operator==]] and T_hash): {equal, hash, copy, free}; or NULL
+    void (*init)(void *items, long long n);     // n new ones, zeroed: their members' default values; or NULL
 };
 
 // the name of an enum's value, or NULL when no enumerator has it
@@ -169,7 +170,7 @@ size_t round_up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
         int first = 1;
         for (int i = 0; i < t.count; i++) {
             const c2field *f = &t.fields[i];
-            if ((f.flags & C2_SKIP) || !f.type) continue;
+            if ((f.flags & C2_SKIP) || !f.type || !field_held(t, p, i)) continue;
             out.append(first ? " " : ", ");
             first = 0;
             if (f.name[0]) { out.append(f.name); out.append(" = "); }
@@ -185,6 +186,11 @@ size_t round_up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
     }
     }
     out.append("?");
+}
+
+// is t.fields[i] one that p, a t, holds?  Always, but for a [[tagged]] union: one of them, by its tag
+[[export]] bool field_held(const c2type *t, const void *p, int i) {
+    return !(t.fields[i].flags & C2_CASE) || *(const int *)((const char *)p + t.fields[t.count].offset) == i;
 }
 
 // a value and its type (type NULL: nothing, as find() gives for a missing part).  field: the field it is
@@ -234,7 +240,7 @@ size_t round_up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
 const c2field *field_named(const c2type *t, const char *name, size_t n, char **p) {
     for (int i = 0; i < t.count; i++) {
         const c2field *f = &t.fields[i];
-        if ((f.flags & C2_SKIP) || !f.type) continue;
+        if ((f.flags & C2_SKIP) || !f.type || (*p && !field_held(t, *p, i))) continue;
         if (!f.name[0] && (f.type.kind == C2_STRUCT || f.type.kind == C2_UNION)) {   // anonymous: its fields
             char *q = *p + f.offset;
             const c2field *g = field_named(f.type, name, n, &q);
@@ -338,23 +344,22 @@ bool key_is(const c2type *t, const char *k, const char *name, size_t n) {   // a
     any value;                   // x.fields(): the field in x; T.fields(): none (value.p NULL)
 } c2member;
 
-array(c2member) members_of(array(c2member) out, const c2type *t, char *base, int at) {
+void members_of(array(c2member) *out, const c2type *t, char *base, int at) {
     for (int i = 0; t && i < t.count; i++) {
         const c2field *f = &t.fields[i];
-        if ((f.flags & C2_SKIP) || !f.type) continue;
+        if ((f.flags & C2_SKIP) || !f.type || (base && !field_held(t, base + at, i))) continue;
         if (!f.name[0] && (f.type.kind == C2_STRUCT || f.type.kind == C2_UNION)) {   // anonymous: its fields
-            out = members_of(out, f.type, base, at + f.offset);
+            members_of(out, f.type, base, at + f.offset);
             continue;
         }
         char *p = base ? base + at + f.offset : NULL;
         out.push((c2member){f.name, f.type, at + f.offset, f.flags, f, (any){f.type, p, f, f.bits, f.bitpos}});
     }
-    return out;
 }
 // T.fields(): a struct's or union's fields ([[skip]] ones left out), with no values
 [[export]] array(c2member) c2type_fields(const c2type *t) {
     array(c2member) r = {};
-    if (t && (t.kind == C2_STRUCT || t.kind == C2_UNION)) r = members_of(r, t, NULL, 0);
+    if (t && (t.kind == C2_STRUCT || t.kind == C2_UNION)) members_of(&r, t, NULL, 0);
     return r;
 }
 // x.fields(): the same, each with its value in x (f.value, an any: f.value.text(), f.value.p)
@@ -363,12 +368,13 @@ array(c2member) members_of(array(c2member) out, const c2type *t, char *base, int
     const c2type *t = x.type;
     char *p = x.p;
     if (t && t.kind == C2_PTR && t.of && (t.of.kind == C2_STRUCT || t.of.kind == C2_UNION)) { p = p ? *(char **)p : NULL; t = t.of; }
-    if (t && p && (t.kind == C2_STRUCT || t.kind == C2_UNION)) r = members_of(r, t, p, 0);
+    if (t && p && (t.kind == C2_STRUCT || t.kind == C2_UNION)) members_of(&r, t, p, 0);
     return r;
 }
 // the field called name, in a loop written out per field (the compiler's; NULL base: a type's)
 [[export]] c2member c2member_named(const c2type *t, const char *name, void *base) {
-    array(c2member) all = members_of((array(c2member)){}, t, base, 0);
+    array(c2member) all;
+    members_of(&all, t, base, 0);
     c2member r = {};
     for (c2member *m : all) if (!strcmp(m.name, name)) { r = *m; break; }
     return r;

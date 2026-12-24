@@ -1,0 +1,1 @@
+:2: error: cannot convert 'int *' to 'int' without a cast (or did you mean what it points to, *p or p[i]?)

@@ -1,0 +1,28 @@
+// generics that take and return array(T) and map(K, V), called as functions or as methods, and that take functions
+#include <stdio.h>
+struct V { double x, y, z; };
+array(T) slice(array(T) a, int from, int to) { array(T) r; for (int i : from..to..1) r.push(a[i]); return r; }
+array(S) each(array(T) a, S (*f)(T)) { array(S) r; for (auto x : a) r.push(f(x)); return r; }
+array(T) uniq(array(T) a) { array(T) r; for (auto x : a) if (!r.has(x)) r.push(x); return r; }
+map(T, int) counts(array(T) a) { map(T, int) m; for (auto x : a) m[x] += 1; return m; }
+array(array(T)) pairs(array(T) a) { array(array(T)) r; for (auto x : a) r.push({x, x}); return r; }
+bool any_of(array(T) a, bool (*ok)(T)) { for (auto x : a) if (ok(x)) return true; return false; }
+T most(array(T) a) { T best = a[0]; for (auto x : a) if (x > best) best = x; return best; }
+void trade(T *a, T *b) { T t = *a; *a = *b; *b = t; }
+map(int, int) squares(int n);                          // (a prototype of its own: it conflicted with the definition)
+map(int, int) squares(int n) { map(int, int) m; for (int i : 0..n) m[i] = i * i; return m; }
+double height(V v) { return v.z; }
+string word(int n) { return f"n{n}"; }
+bool big(int n) { return n > 8; }
+int main() {
+    array(int) xs = {4, 2, 9, 2};
+    array(V) ps = { {0, 0, 1}, {0, 0, 5}, {0, 0, 3} };
+    printf("%zu %d %g\n", slice(xs, 1, 3).count(), xs.slice(1, 3)[1], ps.slice(1, 3)[1].z);
+    printf("%g %s\n", ps.each(height).most(), xs.each(word)[2].data());
+    printf("%zu %d %d\n", xs.uniq().count(), xs.counts()[2], xs.pairs()[2][1]);
+    printf("%d %d %d\n", any_of(xs, big), xs.any_of(big), xs.most());
+    array(string) names = {"b", "a", "b"};
+    printf("%zu %d\n", names.uniq().count(), names.counts()["b"]);
+    int p = 1, q = 2; p.trade(&q);
+    printf("%d %d %d\n", p, q, squares(4)[3]);
+}

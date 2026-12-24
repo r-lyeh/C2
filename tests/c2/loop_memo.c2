@@ -13,11 +13,11 @@
 array(int) make(int n) { array(int) a = {}; for (int i = 0; i < n; i++) a.push(0); return a; }
 int sum(array(int) a) { int s = 0; for (int i = 0; i < a.count(); i++) s += a[i]; return s; }
 void fill(array(int) a) { for (int i = 0; i < a.count(); i++) a[i] = 7; }   // its own elements: fine
-int shrinks(array(int) a) { int n = 0; for (int i = 0; i < a.count(); i++) { if (i == 0) a.pop(); n++; } return n; }   // a store
+int shrinks(array(int) *p) { array(int) a = p.copy(); p.pop(); int n = 0; for (int i = 0; i < a.count(); i++) { if (i == 0) a.pop(); n++; } return n; }   // a store
 static array(int) *seen;
 void shrink_it(void) { array_pop(*seen); }
 int by_call(array(int) a) { int n = 0; for (int i = 0; i < a.count(); i++) { if (i == 0) shrink_it(); n++; } return n; }   // a call
-int swapped(array(int) a, array(int) b) { int n = 0; for (int i = 0; i < a.count(); i++) { if (i == 0) a = b; n++; } return n; }   // written
+int swapped(array(int) *p, array(int) *q) { array(int) a = p.copy(), b = q.copy(); int n = 0; for (int i = 0; i < a.count(); i++) { if (i == 0) a = b; n++; } return n; }   // written
 int jumped(array(int) a, int k) {                       // a goto into the body: the top never ran
     int n = 0, i = 0;
     if (k) goto in;
@@ -46,10 +46,10 @@ int main() {
     array(int) a = make(4), b = make(2), c = make(6);
     fill(a);
     printf("sum %d (28)\n", sum(a));
-    printf("shrinks %d (3)\n", shrinks(a));             // (a: 3 from here)
+    printf("shrinks %d (3)\n", shrinks(&a));             // (a: 3 from here)
     seen = &a;
     printf("by_call %d (2)\n", by_call(a));             // (a: 2)
-    printf("swapped %d (2)\n", swapped(c, b));
+    printf("swapped %d (2)\n", swapped(&c, &b));
     printf("jumped %d %d (2 2)\n", jumped(a, 0), jumped(a, 1));
     printf("duff %d %d (2 2)\n", duff(a, 0), duff(a, 1));
     printf("either %d (2)\n", either(a, 1));

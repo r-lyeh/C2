@@ -1,0 +1,7 @@
+[[export]] struct V { int a; };
+[[export]] V V(const char *s) { V v = {}; v.a = strlen(s); return v; }
+[[export]] V V(long long x) { V v = {}; v.a = (int)x; return v; }
+[[export]] V V(bool x) { V v = {}; v.a = x ? 100 : 200; return v; }
+[[export]] double mix(double a, double b) { return (a + b) / 2; }
+static int lone(int a) { return a; }
+[[export]] int uses(int a) { return lone(a) + (int)mix(a, a); }

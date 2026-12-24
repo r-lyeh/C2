@@ -1,0 +1,10 @@
+enum Dir { North, East, South, West, DIR_COUNT };
+[[tagged]] union V { int a; float b; };
+int f(Dir d, V v) {
+    switch (d) { case North: return 1; case South: return 2; }
+    switch (d) { case North ... West: return 3; }
+    switch (d) { case North: return 1; default: break; }
+    switch (v) { case a: return 4; }
+    return 0;
+}
+int main() { V v = {.b = 1}; return f(West, v) - 3; }

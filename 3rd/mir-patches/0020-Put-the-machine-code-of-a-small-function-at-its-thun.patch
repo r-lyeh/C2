@@ -1,0 +1,174 @@
+From f499829e0274f85c18171f7e5584da3d217a2f80 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:09:18 +0100
+Subject: [PATCH] Put the machine code of a small function at its thunk's
+ address
+
+A call through a pointer went to the function's thunk and jumped to its
+code from there; with the lazy interface, so did every direct call.
+
+A function's thunk now has room for its code when the function is small
+(up to 256 bytes, estimated from the number of insns), and the code is
+written over the jump when it is generated.  The function's address stays
+the same, so pointers taken before are valid and equal.  It isn't done
+when functions can be redefined, nor on ppc64 (a descriptor there).
+
+The code of a function also starts at a 64-byte boundary: the times of
+some programs changed by 15% when unrelated functions changed their size.
+---
+ mir-gen.c |  9 ++++++---
+ mir.c     | 47 ++++++++++++++++++++++++++++++++++++++++++++---
+ mir.h     |  4 ++++
+ 3 files changed, 54 insertions(+), 6 deletions(-)
+
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..0b4d599e 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -9390,7 +9390,8 @@ static void *generate_func_code (MIR_context_t ctx, MIR_item_t func_item, int ma
+   gen_assert (func_item->item_type == MIR_func_item && func_item->data == NULL);
+   if (func_item->u.func->machine_code != NULL) {
+     gen_assert (func_item->u.func->call_addr != NULL);
+-    _MIR_redirect_thunk (ctx, func_item->addr, func_item->u.func->call_addr);
++    if (func_item->u.func->call_addr != func_item->addr)
++      _MIR_redirect_thunk (ctx, func_item->addr, func_item->u.func->call_addr);
+     DEBUG (2, {
+       fprintf (debug_file, "+++++++++++++The code for %s has been already generated\n",
+                MIR_item_name (ctx, func_item));
+@@ -9578,7 +9579,8 @@ static void *generate_func_code (MIR_context_t ctx, MIR_item_t func_item, int ma
+   });
+   if (machine_code_p) {
+     code = target_translate (gen_ctx, &code_len);
+-    machine_code = func_item->u.func->call_addr = _MIR_publish_code (ctx, code, code_len);
++    machine_code = func_item->u.func->call_addr
++      = _MIR_publish_func_code (ctx, func_item, code, code_len);
+     target_rebase (gen_ctx, func_item->u.func->call_addr);
+ #if MIR_GEN_CALL_TRACE
+     func_item->u.func->call_addr = _MIR_get_wrapper (ctx, func_item, print_and_execute_wrapper);
+@@ -9587,7 +9589,8 @@ static void *generate_func_code (MIR_context_t ctx, MIR_item_t func_item, int ma
+       _MIR_dump_code (NULL, machine_code, code_len);
+       fprintf (debug_file, "code size = %lu:\n", (unsigned long) code_len);
+     });
+-    _MIR_redirect_thunk (ctx, func_item->addr, func_item->u.func->call_addr);
++    if (func_item->u.func->call_addr != func_item->addr)
++      _MIR_redirect_thunk (ctx, func_item->addr, func_item->u.func->call_addr);
+   }
+   if (optimize_level != 0) destroy_loop_tree (gen_ctx, curr_cfg->root_loop_node);
+   destroy_func_cfg (gen_ctx);
+diff --git a/mir.c b/mir.c
+index cfb70cfe..f1518950 100644
+--- a/mir.c
++++ b/mir.c
+@@ -1430,6 +1430,7 @@ static MIR_item_t new_func_arr (MIR_context_t ctx, const char *name, size_t nres
+   func->expr_p = func->jret_p = FALSE;
+   func->n_inlines = 0;
+   func->machine_code = func->call_addr = NULL;
++  func->code_room = 0;
+   func->first_lref = NULL;
+   func_regs_init (ctx, func);
+   for (size_t i = 0; i < nargs; i++) {
+@@ -1965,7 +1966,7 @@ void MIR_load_module (MIR_context_t ctx, MIR_module_t m) {
+       item = load_bss_data_section (ctx, item, FALSE);
+     } else if (item->item_type == MIR_func_item) {
+       if (item->addr == NULL) {
+-        item->addr = _MIR_get_thunk (ctx);
++        item->addr = _MIR_get_func_thunk (ctx, item);
+ #if defined(MIR_DEBUG)
+         fprintf (stderr, "%016llx: %s\n", (unsigned long long) item->addr, item->u.func->name);
+ #endif
+@@ -4431,14 +4432,18 @@ struct machine_code_ctx {
+ #endif
+ #endif
+ 
+-static code_holder_t *get_last_code_holder (MIR_context_t ctx, size_t size) {
++/* The code of a function starts at a cache line: how fast its loops and branches are depends on where they are in
++   the lines, and otherwise that changes with any other function's size.  */
++#define FUNC_CODE_ALIGN 64
++
++static code_holder_t *get_last_code_holder_aligned (MIR_context_t ctx, size_t size, size_t align) {
+   uint8_t *mem;
+   size_t len, npages;
+   code_holder_t ch, *ch_ptr;
+ 
+   if ((len = VARR_LENGTH (code_holder_t, code_holders)) > 0) {
+     ch_ptr = VARR_ADDR (code_holder_t, code_holders) + len - 1;
+-    ch_ptr->free = (uint8_t *) ((uint64_t) (ch_ptr->free + 15) / 16 * 16); /* align */
++    ch_ptr->free = (uint8_t *) ((uint64_t) (ch_ptr->free + align - 1) / align * align);
+     if (ch_ptr->free + size <= ch_ptr->bound) return ch_ptr;
+   }
+   npages = (size + page_size) / page_size;
+@@ -4478,6 +4483,10 @@ void _MIR_set_code (MIR_code_alloc_t code_alloc, size_t prot_start, size_t prot_
+ }
+ #endif
+ 
++static code_holder_t *get_last_code_holder (MIR_context_t ctx, size_t size) {
++  return get_last_code_holder_aligned (ctx, size, 16);
++}
++
+ static uint8_t *add_code (MIR_context_t ctx MIR_UNUSED, code_holder_t *ch_ptr, const uint8_t *code,
+                           size_t code_len) {
+   uint8_t *mem = ch_ptr->free;
+@@ -4503,6 +4512,38 @@ uint8_t *_MIR_publish_code (MIR_context_t ctx, const uint8_t *code,
+   return res;
+ }
+ 
++static uint8_t *publish_aligned_code (MIR_context_t ctx, const uint8_t *code, size_t code_len) {
++  code_holder_t *ch_ptr = get_last_code_holder_aligned (ctx, code_len, FUNC_CODE_ALIGN);
++  return ch_ptr == NULL ? NULL : add_code (ctx, ch_ptr, code, code_len);
++}
++
++/* A thunk for FUNC_ITEM. When the function is small, there is room for its machine code at the same
++   address: _MIR_publish_func_code puts it there, over the jump, so calls of the function, also through
++   pointers and also those which were made before it is generated, need no jump to reach it.  */
++#define MAX_CODE_ROOM 256
++void *_MIR_get_func_thunk (MIR_context_t ctx, MIR_item_t func_item) {
++#if !defined(__PPC64__) /* a thunk is a function descriptor there */
++  static const uint8_t room[MAX_CODE_ROOM];
++  size_t len = 32; /* prologue, epilogue */
++
++  for (MIR_insn_t insn = DLIST_HEAD (MIR_insn_t, func_item->u.func->insns);
++       insn != NULL && len <= MAX_CODE_ROOM; insn = DLIST_NEXT (MIR_insn_t, insn))
++    len += 8;
++  if (len <= MAX_CODE_ROOM && !func_redef_permission_p) {
++    func_item->u.func->code_room = (uint32_t) (len + 15) / 16 * 16;
++    return publish_aligned_code (ctx, room, func_item->u.func->code_room);
++  }
++#endif
++  return _MIR_get_thunk (ctx);
++}
++
++uint8_t *_MIR_publish_func_code (MIR_context_t ctx, MIR_item_t func_item, const uint8_t *code,
++                                 size_t code_len) {
++  if (code_len > func_item->u.func->code_room) return publish_aligned_code (ctx, code, code_len);
++  _MIR_change_code (ctx, func_item->addr, code, code_len);
++  return func_item->addr;
++}
++
+ uint8_t *_MIR_publish_code_by_addr (MIR_context_t ctx, void *addr, const uint8_t *code,
+                                     size_t code_len) {
+   code_holder_t *ch_ptr = get_last_code_holder (ctx, 0);
+diff --git a/mir.h b/mir.h
+index 2f9de7d5..ab2c1de4 100644
+--- a/mir.h
++++ b/mir.h
+@@ -313,6 +313,7 @@ typedef struct MIR_func {
+   VARR (MIR_var_t) * global_vars; /* can be NULL */
+   void *machine_code;             /* address of generated machine code or NULL */
+   void *call_addr; /* address to call the function, it can be the same as machine_code */
++  uint32_t code_room; /* bytes at the item's addr: the thunk's, or more for a small func's machine code */
+   void *internal;  /* internal data structure */
+   struct MIR_lref_data *first_lref; /* label addr data of the func: defined by module load */
+ } *MIR_func_t;
+@@ -721,6 +722,9 @@ extern void *_MIR_get_ff_call (MIR_context_t ctx, size_t nres, MIR_type_t *res_t
+                                _MIR_arg_desc_t *arg_descs, size_t arg_vars_num);
+ extern void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handler);
+ extern void *_MIR_get_thunk (MIR_context_t ctx);
++extern void *_MIR_get_func_thunk (MIR_context_t ctx, MIR_item_t func_item);
++extern uint8_t *_MIR_publish_func_code (MIR_context_t ctx, MIR_item_t func_item, const uint8_t *code,
++                                        size_t code_len);
+ extern void *_MIR_get_thunk_addr (MIR_context_t ctx, void *thunk);
+ extern void _MIR_redirect_thunk (MIR_context_t ctx, void *thunk, void *to);
+ extern void *_MIR_get_jmpi_thunk (MIR_context_t ctx, void **res_loc, void *res, void *cont);
+-- 
+2.43.0
+

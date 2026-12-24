@@ -1,0 +1,4 @@
+// a default's error is at the default, though it's found where the struct is made
+struct A { int x = 1;
+           string s = 5; };
+int main() { A a; printf("%s\n", a.s.data()); }

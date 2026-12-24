@@ -1,0 +1,39 @@
+Value { text = "hi" } Value { number = 0 }
+{
+  list: [
+    {
+      number: 0.0,
+    },
+    {
+      text: "deep",
+    },
+    {
+      on: true,
+    },
+  ],
+}
+
+Named { name = "x", v = Value { list = [Value { number = 0 }, Value { text = "deep" }, Value { on = true }] } }
+<?xml version="1.0" encoding="UTF-8"?>
+<Named>
+  <name>x</name>
+  <v>
+    <list>
+      <item>
+        <number>0.0</number>
+      </item>
+      <item>
+        <text>deep</text>
+      </item>
+      <item>
+        <on>true</on>
+      </item>
+    </list>
+  </v>
+</Named>
+
+Named { name = "x", v = Value { list = [Value { number = 0 }, Value { text = "deep" }, Value { on = true }] } }
+1 0 1
+list 
+number text list at table on 
+4 5 2

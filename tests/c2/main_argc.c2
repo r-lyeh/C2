@@ -1,0 +1,2 @@
+// main with its first argument alone, by C too
+int main(int n) { printf("%d\n", n); }

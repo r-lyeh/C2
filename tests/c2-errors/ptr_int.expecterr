@@ -1,0 +1,3 @@
+:4: warning: 'int *' to 'int' without a cast
+:5: warning: 'long' to 'int *' without a cast
+:6: warning: 'int *' to 'int' without a cast

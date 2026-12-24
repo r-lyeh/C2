@@ -1,0 +1,5 @@
+// it moved the pointer, and freeing the array crashed
+#import "runtime"
+int main() { array(int) a = {1, 2}; int *p = a + 1; p++;
+    a += 5;
+}

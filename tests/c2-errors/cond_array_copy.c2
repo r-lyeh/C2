@@ -1,0 +1,3 @@
+array(int) two() { return {7, 8}; }
+int main() { array(int) a = {1}; bool b = 1;
+ array(int) e = b ? two() : a; }
