@@ -62,10 +62,12 @@
 // elements whose type has a destructor (string...) are destroyed when they leave: free, clear, erase, resize
 #define array_drop_(a, from, to) ({ void (*d_)(void *) = (void (*)(void *))__c2_dtor(*(a)); \
     if (d_) for (size_t k_ = (from); k_ < (to); k_++) d_(&(a)[k_]); })
+// new items, zeroed: their members' default values (struct T { int hp = 100; }), when they have any
+#define array_new_(p, n) ({ void (*i_)(void *, long long) = (void (*)(void *, long long))__c2_fill(*(p)); if (i_) i_((void *)(p), (n)); })
 #define array_resize(a, n) ({ typeof(a) *a_ = &(a); size_t n_ = (n), c_ = array_count(*a_); \
     if (n_ < c_) array_drop_(*a_, n_, c_); \
     if (n_ || *a_) { array_in_(a_, #a); *a_ = array_grow_(*a_, n_, sizeof **a_); array_out_(); \
-        if (n_ > c_) memset(*a_ + c_, 0, (n_ - c_) * sizeof **a_); array_hdr_(*a_)->count = n_; } })
+        if (n_ > c_) { memset(*a_ + c_, 0, (n_ - c_) * sizeof **a_); array_new_(*a_ + c_, n_ - c_); } array_hdr_(*a_)->count = n_; } })
 #define array_insert(a, i, ...) ({ typeof(a) *a_ = &(a); size_t i_ = (i); array_in_(a_, #a); size_t c_ = array_count(*a_); \
     typeof(**a_) v_ = (__VA_ARGS__); array_check_(i_, c_ + 1, "insert"); \
     *a_ = array_grow_(*a_, c_ + 1, sizeof **a_); array_out_(); \
@@ -76,7 +78,7 @@
 #define array_free(a) ({ typeof(a) *a_ = &(a); if (*a_ && !__c2_cgone_(array_hdr_(*a_))) { array_drop_(*a_, 0, array_count(*a_)); free(array_hdr_(*a_)); } *a_ = NULL; })
 // a new array with a copy of each element (an element with a [[copy]], a string, is copied through it)
 #define array_copy(a) ({ typeof_unqual(a) cs_ = (a), cd_ = NULL; size_t cn_ = array_count(cs_); \
-    if (cn_) array_reserve(cd_, cn_); for (size_t ci_ = 0; ci_ < cn_; ci_++) array_push(cd_, cs_[ci_]); cd_; })
+    if (cn_) array_reserve(cd_, cn_); for (size_t ci_ = 0; ci_ < cn_; ci_++) array_push(cd_, __c2_dup(cs_[ci_])); cd_; })
 // elements compare as map keys do: text for char *, [[operator==]] for a type with one, else the bytes
 [[export]] bool array_same_(const void *a, const void *b, size_t size, int text, void *const *ops) {
     if (ops) return ((bool (*)(const void *, const void *))ops[0])(a, b);

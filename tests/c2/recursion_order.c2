@@ -1,0 +1,28 @@
+// recursion made into a loop, and its early way out copied to the callers: the same results, in the program's order
+#include <stdio.h>
+struct T { T *l, *r; int v; };
+static int g, tab[4] = {3, 5, 7, 9};
+static int said(int n, const char *s) { printf("%s%d ", s, n); if (n < 1) return 1; return said(n - 1, "a") + said(n - 2, "b"); }
+static int after(int n) { if (n < 1) return 0; g += n; return after(n - 1) + g; }      // g is read after the call
+static int before(int n) { if (n < 1) return 0; g += n; int now = g; return now + before(n - 1); }
+static int count(const T *t) { if (!t) return 0; return 1 + count(t.l) + count(t.r); }
+static int sum(const T *t) { if (!t) return 0; return sum(t.l) + t.v + sum(t.r); }
+static int depth(const T *t) { if (!t) return 0; int a = depth(t.l), b = depth(t.r); return 1 + (a > b ? a : b); }
+static void walk(const T *t, int *at) { if (!t) return; walk(t.l, at); *at = *at * 3 + t.v; walk(t.r, at); }
+static long long fact(int n) { if (n < 2) return 1; return n * fact(n - 1); }
+static unsigned mix(unsigned n) { if (n < 3) return n ^ 5; return mix(n - 1) ^ n ^ mix(n - 2); }
+static int both(int n, int k) { if (n < 1 || tab[k & 3] == 9) return k; return both(n - 1, k + 1) | both(n / 2, k); }
+static int minus(int n) { if (n < 1) return 3; return minus(n - 1) - 1 - minus(n - 2); }
+static double half(double x, int n) { if (!n) return x; return half(x, n - 1) / 2 + 1; }
+static int own(int n) { n--; if (n < 0) return n; return own(n) + n * 2; }              // changes its parameter
+static T t[7];
+int main() {
+    for (int i = 0; i < 7; i++) { t[i].v = i; if (2 * i + 2 < 7) { t[i].l = &t[2 * i + 1]; t[i].r = &t[2 * i + 2]; } }
+    t[2].r = NULL;
+    printf("%d\n", said(3, "m"));
+    int a = after(4); g = 0;
+    printf("%d %d\n", a, before(4));
+    int at = 0; walk(t, &at);
+    printf("%d %d %d %d\n", count(t), sum(t), depth(t), at);
+    printf("%lld %u %d %d %g %d\n", fact(15), mix(20), both(9, 0), minus(10), half(80, 5), own(6));
+}

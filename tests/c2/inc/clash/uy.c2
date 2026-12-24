@@ -1,0 +1,2 @@
+#import "y/bench"
+[[export]] int ygo() { return bench.go() * 10 + go(); }

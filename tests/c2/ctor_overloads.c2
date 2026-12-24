@@ -1,0 +1,6 @@
+// a type with several constructors converts by the one that fits; 0 is a number first
+struct Num { double f; bool i; };
+Num Num(long long v) { Num n = {}; n.f = v; n.i = true; return n; }
+Num Num(double v) { Num n = {}; n.f = v; return n; }
+void show(Num n) { printf("%g %d\n", n.f, n.i); }
+int main() { show(3); show(2.5); show(0); show(0.0); Num a = 4; Num b = 0; a = 7; b = 1.5; show(a); show(b); show(2.5f); show('a'); }

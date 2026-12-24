@@ -1,0 +1,45 @@
+// what a parameter by value owns is its caller's: read as it is, copied when the function changes it
+#import "runtime"
+static char room[1 << 16];
+struct Hero { string name; array(int) bag; int hp; };
+
+int longer(string s) { s += "!"; return (int)s.len(); }
+string shout(string s) { s.append(" more"); return s; }
+string same(string s) { return s; }
+int length(string s) { return (int)s.len(); }
+int renamed(struct Hero h) { h.name += " II"; h.bag.push(9); h.bag[0] = 100; h.hp++; return h.hp + (int)h.bag.count() + h.bag[0]; }
+struct Hero twin(struct Hero h) { return h; }
+int items(array(int) a) { int n = 0; for (int x : a) n += x; a[0] = 7; return n; }     // its items: may change
+int look(map(char *, int) m) { m["hp"] += 1; return m["hp"] + (m.has("none") ? 100 : 0); }
+void grow(array(int) *a) { a.push(5); a.push(6); }                                      // a pointer: may grow
+void learn(map(char *, int) *m, set(int) *s) { m.set("mana", 3); s.add(4); (*m)["hp"] = 1; }
+
+int main() {
+    allocator frame = arena_allocator(room, sizeof room, "room");
+    allocator_push(frame);
+    {
+        string title = "a title long enough to live on the heap";
+        printf("%d %d\n", longer(title), length(title));
+        puts(shout(title));
+        puts(same(title));
+        puts(title);
+        struct Hero h = {"a name long enough to live on the heap too", .hp = 3};
+        h.bag.push(1);
+        printf("%d\n", renamed(h));
+        struct Hero t = twin(h);
+        t.name.append(", twin");
+        printf("%s | %s | %d %d\n", h.name.data(), t.name.data(), (int)h.bag.count(), h.bag[0]);
+        array(int) v = {1, 2, 3};
+        printf("%d", items(v));
+        grow(&v);
+        printf(" %d %d %d\n", v[0], (int)v.count(), v.last());
+        map(char *, int) m = {};
+        set(int) s = {};
+        m["hp"] = 9;
+        printf("%d", look(m));
+        learn(&m, &s);
+        printf(" %d %d %d\n", m["hp"], m["mana"], (int)s.count());
+    }
+    printf("%zu bytes left\n", frame.used());
+    allocator_pop();
+}

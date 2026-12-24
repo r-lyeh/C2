@@ -1,0 +1,2 @@
+int main() { array(int) x = {1}, y = {2}; bool b = 1;
+    array(int) z = b ? x : y; }

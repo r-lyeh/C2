@@ -5,6 +5,148 @@ Newest first.  Proposals marked *(MR)* came from MR.
 ### Dec/2026
 
 **Fixes**
+- 1.0.5: `[[tagged]] union Value { double number; string text; array(Value) list; };`: a union that knows which member it holds, so it can
+  own strings and arrays.  Assigning a member frees what it held, reading another one stops with a message, `switch (v) { case text: }`
+  goes by member; copied, printed, saved, loaded, hashed and hot reloaded.  LANGUAGE.md, chapter 9.
+- 1.0.5: an `array(T)`, `map` or `set` passed by value and grown, freed, assigned, returned or kept by the function crashed (both freed
+  it).  It is an error now that says what to write: `array(T) *a`, whose methods work the same now (`a.push(x)`), or `a.copy()`.  A
+  `string` or an owning struct passed by value is copied when the function changes it: `s += "!"` changed or freed the caller's.
+- 1.0.5: `goto` destroys the locals and runs the `defer`s of the blocks it leaves, and works in a function with a `defer`
+  (`__attribute__((cleanup))` too, in C); it leaked them, and with `defer` it was an error.  Into a block, its owning locals start empty.
+- 1.0.5: a `switch` on an enum with no `default:` that misses some of its values gets a warning, in `.c2` files.
+- 1.0.5: hosts that compile several scripts at once: 20% faster with four threads, 8% with one (17 plugins of an editor, -g, on Linux).  Each
+  compile has its own memory for MIR (2 million allocations before, 8 thousand now: threads waited for each other in the C library's
+  heap), its pages of code become writable once, not twice for each function (9,700 protection changes before, 100 now), and what
+  runs once, the globals' initializers, is generated at -O1.
+- 1.0.5: Windows: the machine code of a program that was replaced or deleted stayed in memory.
+- 1.0.5: `[[math(fast)]]` is gone: it never did more than warn.
+- 1.0.5: WebAssembly, by C: `c2 -C -b --target wasm prog.c2 > prog.c`, then emscripten (`emcc -sMEMORY64=2`).  Signatures have C's true types
+  (wasm compares them at each call), `va_list` is a pointer, a float too big for an integer gives what x86 gives.  tests/wasm.py: 175 of
+  tests/c2 (emscripten 3.1.6, Node); no coroutines, threads or signals yet.  CI has a job for it (tests/wasm_ci.sh), and one with the
+  latest emscripten, which may fail.
+- 1.0.5: loops over pointers (`while (n--) *p++ = 0;`, `while (p < e) *p++ = *q++;`) become `memset` and `memmove`, as those over an
+  index did: 64 KB copied and cleared in 103 ms, 1119 before, `gcc -O2` 549; short ones aren't slower.  tests/c2/pointer_loops.c.
+- 1.0.5: a value, a load too, that only one side of a branch needs is computed there, wherever that is *(MR)*: a loop that
+  divides for one item in fifty, 4.8 times faster; minilua 2%.
+- 1.0.5: `x < lo ? lo : x` on `float` and `double` is one instruction (`minsd`, `maxsd`; ARM64: `fcsel`), right for NaN and -0:
+  clamps 2 to 3 times faster.  A loop's running maximum stays a branch: the instruction made it 3 times slower.
+- 1.0.5: a function's local arrays share one register for their addresses (x86-64), and a 32-bit result used as an unsigned
+  index isn't extended again: bzip2 1.6% faster (3rd/mir-patches/0016).
+- 1.0.5: `make fuzz` writes loops whose counter goes on through an outer loop, loops over pointers, minimums and maximums.
+- 1.0.5: `make fuzz` with `cl`: an unsigned bit-field, an `int` in an expression by C's rules (gcc, clang, C²), stays unsigned in MSVC
+  (`x.bits % -1000`): the programs for it have a cast there.
+- 1.0.5: the benchmarks measured again (README.md): the 19 take 57.5 s, 0.4 s of them compiling (a new column); `gcc -O2` 53.1 s.
+- 1.0.5: a static function called from one place becomes that call's code up to 80 instructions, not 30: smallpt 4% faster, start-up
+  2% slower.  Bigger ones gained nothing.  Loops that count down (`i--`) test once every four rounds and keep `i` in 64 bits, as
+  those that count up did.  tests/c2/one_instruction.c.
+- 1.0.5: `count[x]++` and `a[i] += v` are one x86 instruction, a load is part of the instruction that uses it in more cases, and
+  `!(a < b)` on floats is one jump, right for NaN *(MR)*: particles 11% faster.  MIR's combiner took a register read twice for one
+  written twice (3rd/mir-patches/0015).
+- 1.0.5: rotations are one instruction on ARM64 too (`ror`), and `x >> n | x << (32 - n)` on both.
+- 1.0.5: `for (...; i++) if (a[i]) { ... }`: a loop's short end is copied to where its test fails, so such a round is one jump, not two:
+  sieve 37% faster (as gcc's -O2 now).  Not an end that reads memory (`p = p->next`: hash2 got slower).  tests/c2/loop_ends.c.
+- 1.0.5: `sqrt` is the instruction alone in a program without `<errno.h>`; it was followed by a call of the C library for a NaN,
+  for errno, and what lived across it went to memory: smallpt 6% faster, nbody 5%.
+- 1.0.5: x86's own instructions: `x << 7 | x >> 25` (by a variable too) is one `rol`, and a branch on `x & 16` one `test`: murmur hash
+  26% faster, ChaCha 21%; the benchmarks the same.  MIR has ROL, ROLS, TBEQ, TBNE... for it.  tests/c2/rotate_test.c.
+- 1.0.5: two uses of memory already freed, in 1.0.4 too: the last instruction of a block could be written to where the table of operands
+  was before it grew (`ir_ssa_out`): rarely, wrong code or a crash in a big function; and one read (`ir_sra`).  Found by
+  ASan on minilua; `-DC2_MOVING_TABLES` moves the tables at every call: 774 programs, nothing else.
+- 1.0.5: any small function defined before its call (30 instructions, branches too: `isdigit`, a getter) is inlined before c2
+  optimizes, not by MIR after it, so it is optimized with the code around it; MIR still inlines tiny ones defined later.  lists 7%
+  and hash2 5% faster, the rest the same; compiling 5% slower.
+- 1.0.5: jump threading: `ok = a && b; if (ok)`, or an inlined predicate's `return 1`, goes straight to where its answer leads,
+  not through the test.  `while (isdigit(*s))` is two compares and branches, as written by hand.  tests/c2/inline_thread.c.
+- 1.0.5: MIR's optimizer is off, SSA form and all, for the functions c2's own (`ir_ssa`) did *(MR)*: MIR gets addresses
+  whole (`[a + i * 8 + 16]`; it took them apart and needed its SSA form to put them together again), and does what's left:
+  registers and machine code.  All of minilua compiled 19% sooner (240 ms, 195).  hash2 19% faster, spectral-norm, lists, matrix 8%, the
+  rest the same but fib (10% slower: shorter code, in a place the processor likes less).  Four of the MIR bugs we have
+  patches for (0002, 0003, 0007, 0008) were in what's off.  Still MIR's with `-g`, computed gotos and functions of more than 30000 instructions.
+- 1.0.5: `/` and `*` by a power of two are shifts in c2's own optimizer too (MIR's did it).  tests/c2/shifts.c.
+- 1.0.5: an interpreter's loop (a `switch` in a loop) keeps its own variables in registers: MIR gave them to small loops
+  inside a few of its cases, as if every case ran each time; a `switch`'s weight is divided between its cases now
+  (3rd/mir-patches/0014).  minilua 12% faster with MIR's own compiler, 2% with c2.
+- 1.0.5: constants in addresses and in chains are added up (`p += 2; p[-1]`, `(x - 1) - 1`), and a loop's unrolled rounds
+  are simplified together: four loads at fixed distances, one step.  tests/c2/addresses.c.
+- 1.0.5: the loops of a software renderer (a texture's noise, a ray through a cloud) against gcc -O2: 36% and 55% slower before;
+  on Windows (MinGW's gcc) now 18% faster and 8% slower, on Linux 32% and 22% slower.  minilua is 19% faster, smallpt 11%, matrix 8%
+  slower, the rest within 3%.  What did it:
+  - `x >= 0 && y >= 0 && x < N`: a branch whose answer a later one of the chain asks again goes straight to the end *(MR)*.
+  - `floor`, `ceil`, `trunc` and their `f` ones are one instruction (x86-64 with SSE4.1, asked at run time, and ARM64); the
+    library is called with `-g`, so that its name is in a call stack.  tests/c2/round_insn.c.
+  - Float and double constants on x86-64 are read from memory where they're used, not kept in registers for the whole
+    function.  tests/c2/fp_constants.c.
+  - In MIR: splitting a register's life is counted in executions (3rd/mir-patches/0019), a float used between calls isn't
+    joined with one that lives across them (which would be in memory), loops start at a multiple of 16 bytes.
+- 1.0.5: as wasm, `div()` and `ldiv()` trapped ("function signature mismatch").  tests/c2/struct_div.c.  And `ERANGE`, `ENOENT`...
+  had Linux's (or the host's) numbers there: emscripten's are WASI's.
+- 1.0.5: a C² program in a web page: tour/web/sand.c2 (sand, water, plants, fire; 240x160 at 0.2 ms a frame in Chromium), and
+  page.html, a page for any program that exports `frame()`.  Built by emscripten: sand.html, one file.
+- 1.0.5: that needs `emcc -sMEMORY64=1` now, 64-bit memory as Chrome 133, Firefox 134 and Node 24 have it; 2, which emscripten
+  deprecates, is for Safari until it has it too.  The same 180 tests pass, at the same speed.
+- 1.0.5: **copies of a type that holds an array of itself** (`struct Node { array(Node) kids; }`, a `[[tagged]]` value with a list
+  of values) shared what was below the first level, and it was freed twice.  A struct declared by name first (`struct B;`)
+  got no generated destructor nor copy at all; two structs may hold arrays of each other now.  Reported by a port of 1500
+  lines of Python.  tests/c2/own_recursive.c2.
+- 1.0.5: **two modules may export the same name**: `queue.size()` and `stack.size()`; a file that imports only one of them writes `size()`.
+  Functions, globals, structs with their methods, enums, typedefs, generics.  The program's own functions, structs and enums win over
+  its modules'.  It was "redefinition".  tests/c2/exports_clash.c2, exports_program.c2.
+- 1.0.5: `name.x`, with a module's file name or `#import name = ...`, is the importing file's: with `street/bench` and `park/bench`, each
+  imported by a different file, `bench.` was the last one for both.  A module's own `struct P` (one capital letter) isn't a generic's
+  type letter there.
+- 1.0.5: `{ ... }` wherever its type is known: `v = {1, 2}`, `s.numbers = {}`, `f({3, 4})`, `void f(vec2 at = {})`; arrays of constructor
+  calls outside functions (`vec3 all[] = {vec3(1, 2, 3), vec3(4, 5, 6)}`).  tests/c2/braces_by_type.c2.
+- 1.0.5: a number that fits several overloads (or `[[operator]]`s) takes the one of its kind that loses nothing: `7` with an `i64` and
+  a `double` one was "ambiguous".  tests/c2/overload_numbers.c2.
+- 1.0.5: **the compiler's tables grow**: modules (64 before), included files (1024), names imported, destructors and copies (64), operators
+  (512), overloads of a name (16), overloaded names (256), labels (512), defers (128), nested functions (64), strings in a statement
+  (256), reflected types (2048), key types (256), static locals run at startup (512), `-I`, `-D`, `C2_add_file` and `C2_load` (64)...  Some stopped without
+  a word: from the 257th header on, "include once" didn't work; the 1025th enum had no `.name()`; `&x` failed for the 513th address
+  taken in a function.  tests/limits.py has a program for each.
+- 1.0.5: `&x` failed when x's name had more than 31 characters.  A call takes 159 arguments (32 after a function's own).
+- 1.0.5: `<limits.h>` and `<float.h>` are always there in `.c2` (`DBL_MIN`, `INT_MAX`).
+- 1.0.5: an error in a parameter's default says whose it is and where that function is, not only the line of the call; "expression
+  expected" says what was there instead.
+- 1.0.5: `return f(a) + f(b);` made the second call first, and `return f(n - 1) + g;` read `g` before the call: a function that calls itself
+  was made a loop without looking whether the order shows.  Now only when it can't.  tests/c2/recursion_order.c2.
+- 1.0.5: recursion: a function's early way out (`if (!t) return 0;`) is copied to where it's called, so calls with nothing to do aren't made
+  (an idea of [ftlc](https://github.com/rysana-os/ftlc)'s), and the copies of a function inside itself share one sum.  fib: 1.18 s, now 0.80.
+- 1.0.5: the optimizer checks itself in a build of its own: `sh tests/check_ir.sh` (`-DC2_CHECK_IR`; `C2_PASSES=n` stops after n passes, to find
+  the one that breaks a program).  `python3 tests/fuzz_recursion.py`: random recursive functions against the C compiler.
+- 1.0.5: a pointer to one type given as a pointer to another needs a cast too (`int *p = &a_double;`): an error in `.c2`, a warning in
+  `.c`.  An `array(double)` passed as an `array(Num)` went through and gave wrong numbers; `map` and `set` the same.
+  tests/c2/pointer_kinds.c2, tests/c2-errors/array_items_differ.c2, ptr_ptr.c2.
+- 1.0.5: a pointer given as an integer, or an integer (not 0) as a pointer, needs a cast: an error in `.c2`, as in gcc 14, and a
+  warning in `.c`.  tests/c2-errors/ptr_to_int.c2, int_to_ptr.c2, ptr_int.c.
+- 1.0.5: by `-C`, a program that doesn't use its arguments has `main(void)` (emscripten 3.1.6 doesn't run the other in 64 bits), and
+  `main(int argc)` alone compiles (by the JIT it got garbage).  tests/c2/main_argc.c2.
+- 1.0.5: **containers own their items when these are containers too**: `array(array(int))`, `map(K, array(T))`.  `rows.push(row)` moves the
+  row in (it left both with one array, freed at the end of `row`'s block: wrong data), freeing or erasing frees the rows, `.copy()`
+  copies them.  tests/c2/container_items.c2.
+- 1.0.5: a container that something else owns can't be stored or returned: `return h.v;`, `b.v = a.v;`, `xs.push(h.v)`, `z = b ? x : y;` are
+  errors that say to write `.copy()` (they were freed twice).  `return b ? x : y;` works.
+- 1.0.5: a container assigned to a member or an item, and `m.set(k, v)` on a key that is there, free what was there (they leaked).
+- 1.0.5: `xs.push({1, 2})`, `m.set(k, {.x = 1})`, `return {1, 2};` in a function that returns an array, `array(int) g = {1, 2};` at file scope.
+- 1.0.5: a `const string` can be used: `.data()`, `==`, `+`, `.find()`, copied...  All were "discards const".  tests/c2/const_string.c2.
+- 1.0.5: the book has a table of what is copied, moved and lent (LANGUAGE.md, chapter 9).
+- 1.0.5: **default values of struct members**: `struct Mob { int id = next_id(), hp = 100; string name = "orc"; };`, wherever a value is
+  made: variables, globals, what `{ }` and `T(...)` leave out, arrays, a container's new items, loaded data, items of a grown struct
+  after a hot reload (`c2type.init`, new).  Constants cost a store, or nothing in a global.  tests/c2/member_defaults.c2,
+  member_defaults2.c2.
+- 1.0.5: **overloads across modules**: functions of one name that several modules export, with different parameters, are overloads (it was
+  an ambiguous name, or "conflicting return type"), and a module's `sin(Num)` no longer hides C's `sin`.  A call takes the best of
+  those its file sees first.  The symbol of such a function is an overload's (`int_once`).  tests/c2/overload_modules.c2.
+- 1.0.5: a tuple type first written in a module's private declaration crashed the compiler.  Two modules' private structs of one name made
+  one tuple type.
+- 1.0.5: tuples: `t.1.x` was a bad number; `(int, int) a[] = {(1, 2), (3, 4)}` and `xs.push((1, 2))` work.  tests/c2/tuple_more.c2.
+- 1.0.5: constructors: a type with several converts too (`Num(i64)` and `Num(double)`), and `0` does as `1` did.  `string a[] = {"x", "y"}`
+  at file scope works.  tests/c2/ctor_overloads.c2, ctor_zero.c2.
+- 1.0.5: a plain array or pointer given as an `array(T)`, `map` or `set` is an error: it has no count in front, and freeing it crashed.
+  tests/c2-errors/plain_as_array.c2.
+- 1.0.5: `for (auto x : xs)` over a `const` array, and `for (const int x : xs)`.  tests/c2/foreach_const.c2.
+- 1.0.5: a module's private type can have overloaded constructors and methods.  tests/c2/overload_named.c2.  A method defined further down
+  than its call: the error says so.
+- `-DNO_MIR` (c2 without its JIT) builds again.  `__C2C__` is `105` (1.0.5).
 - 1.0.4: `#pragma omp parallel for` runs a loop on all cores *(MR)*, in C and C², always on: no flag (`-fopenmp` and
   `#include <omp.h>` are accepted, and change nothing; `_OPENMP` isn't defined).  Clauses: `private`, `firstprivate`,
   `lastprivate`, `reduction` (`+ - * & | ^ && || min max`; globals too), `num_threads`, `if`; `schedule`, `shared`,

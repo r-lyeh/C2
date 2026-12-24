@@ -388,6 +388,18 @@ static void generate_icode (MIR_context_t ctx, MIR_item_t func_item) {
     case MIR_BGES:
     case MIR_UBGE:
     case MIR_UBGES:
+    case MIR_TBEQ:
+    case MIR_TBEQS:
+    case MIR_TBNE:
+    case MIR_TBNES:
+    case MIR_FBNLT:
+    case MIR_DBNLT:
+    case MIR_FBNLE:
+    case MIR_DBNLE:
+    case MIR_FBNGT:
+    case MIR_DBNGT:
+    case MIR_FBNGE:
+    case MIR_DBNGE:
     case MIR_FBGE:
     case MIR_DBGE:
     case MIR_LDBEQ:
@@ -995,13 +1007,17 @@ static void OPTIMIZE eval (MIR_context_t ctx, func_desc_t func_desc, MIR_val_t *
     REP6 (LAB_EL, MIR_I2F, MIR_I2D, MIR_I2LD, MIR_UI2F, MIR_UI2D, MIR_UI2LD);
     REP8 (LAB_EL, MIR_F2I, MIR_D2I, MIR_LD2I, MIR_F2D, MIR_F2LD, MIR_D2F, MIR_D2LD, MIR_LD2F);
     REP6 (LAB_EL, MIR_LD2D, MIR_NEG, MIR_NEGS, MIR_FNEG, MIR_DNEG, MIR_LDNEG);
+    REP4 (LAB_EL, MIR_FMIN, MIR_DMIN, MIR_FMAX, MIR_DMAX); /* C² */
     REP2 (LAB_EL, MIR_FSQRT, MIR_DSQRT); /* C² */
+    REP6 (LAB_EL, MIR_FFLOOR, MIR_DFLOOR, MIR_FCEIL, MIR_DCEIL, MIR_FTRUNC, MIR_DTRUNC); /* C² */
     REP6 (LAB_EL, MIR_ADDR, MIR_ADDR8, MIR_ADDR16, MIR_ADDR32, MIR_ADD, MIR_ADDS);
     REP8 (LAB_EL, MIR_FADD, MIR_DADD, MIR_LDADD, MIR_SUB, MIR_SUBS, MIR_FSUB, MIR_DSUB, MIR_LDSUB);
     REP8 (LAB_EL, MIR_MUL, MIR_MULS, MIR_FMUL, MIR_DMUL, MIR_LDMUL, MIR_DIV, MIR_DIVS, MIR_UDIV);
     REP8 (LAB_EL, MIR_UDIVS, MIR_FDIV, MIR_DDIV, MIR_LDDIV, MIR_MOD, MIR_MODS, MIR_UMOD, MIR_UMODS);
     REP8 (LAB_EL, MIR_AND, MIR_ANDS, MIR_OR, MIR_ORS, MIR_XOR, MIR_XORS, MIR_LSH, MIR_LSHS);
-    REP8 (LAB_EL, MIR_RSH, MIR_RSHS, MIR_URSH, MIR_URSHS, MIR_EQ, MIR_EQS, MIR_FEQ, MIR_DEQ);
+    REP4 (LAB_EL, MIR_RSH, MIR_RSHS, MIR_URSH, MIR_URSHS);
+    REP2 (LAB_EL, MIR_ROL, MIR_ROLS);
+    REP6 (LAB_EL, MIR_ROR, MIR_RORS, MIR_EQ, MIR_EQS, MIR_FEQ, MIR_DEQ);
     REP8 (LAB_EL, MIR_LDEQ, MIR_NE, MIR_NES, MIR_FNE, MIR_DNE, MIR_LDNE, MIR_LT, MIR_LTS);
     REP8 (LAB_EL, MIR_ULT, MIR_ULTS, MIR_FLT, MIR_DLT, MIR_LDLT, MIR_LE, MIR_LES, MIR_ULE);
     REP8 (LAB_EL, MIR_ULES, MIR_FLE, MIR_DLE, MIR_LDLE, MIR_GT, MIR_GTS, MIR_UGT, MIR_UGTS);
@@ -1014,6 +1030,8 @@ static void OPTIMIZE eval (MIR_context_t ctx, func_desc_t func_desc, MIR_val_t *
     REP8 (LAB_EL, MIR_BLE, MIR_BLES, MIR_UBLE, MIR_UBLES, MIR_FBLE, MIR_DBLE, MIR_LDBLE, MIR_BGT);
     REP8 (LAB_EL, MIR_BGTS, MIR_UBGT, MIR_UBGTS, MIR_FBGT, MIR_DBGT, MIR_LDBGT, MIR_BGE, MIR_BGES);
     REP5 (LAB_EL, MIR_UBGE, MIR_UBGES, MIR_FBGE, MIR_DBGE, MIR_LDBGE);
+    REP4 (LAB_EL, MIR_TBEQ, MIR_TBEQS, MIR_TBNE, MIR_TBNES);
+    REP8 (LAB_EL, MIR_FBNLT, MIR_DBNLT, MIR_FBNLE, MIR_DBNLE, MIR_FBNGT, MIR_DBNGT, MIR_FBNGE, MIR_DBNGE);
     REP6 (LAB_EL, MIR_BO, MIR_UBO, MIR_BNO, MIR_UBNO, MIR_LADDR, MIR_JMPI);
     REP7 (LAB_EL, MIR_CALL, MIR_INLINE, MIR_INLAY, MIR_JCALL, MIR_SWITCH, MIR_RET, MIR_JRET);
     REP3 (LAB_EL, MIR_ALLOCA, MIR_BSTART, MIR_BEND);
@@ -1261,8 +1279,18 @@ static void OPTIMIZE eval (MIR_context_t ctx, func_desc_t func_desc, MIR_val_t *
   SCASE (MIR_FNEG, 2, FOP2 (-));
   SCASE (MIR_DNEG, 2, DOP2 (-));
   SCASE (MIR_LDNEG, 2, LDOP2 (-));
+  SCASE (MIR_FMIN, 3, { float *r; float p; float q; r = get_3fops (bp, ops, &p, &q); *r = p < q ? p : q; });
+  SCASE (MIR_DMIN, 3, { double *r; double p; double q; r = get_3dops (bp, ops, &p, &q); *r = p < q ? p : q; });
+  SCASE (MIR_FMAX, 3, { float *r; float p; float q; r = get_3fops (bp, ops, &p, &q); *r = p > q ? p : q; });
+  SCASE (MIR_DMAX, 3, { double *r; double p; double q; r = get_3dops (bp, ops, &p, &q); *r = p > q ? p : q; });
   SCASE (MIR_FSQRT, 2, { float *r; float p; r = get_2fops (bp, ops, &p); *r = sqrtf (p); }); /* C²: square root */
   SCASE (MIR_DSQRT, 2, { double *r; double p; r = get_2dops (bp, ops, &p); *r = sqrt (p); });
+  SCASE (MIR_FFLOOR, 2, { float *r; float p; r = get_2fops (bp, ops, &p); *r = floorf (p); });
+  SCASE (MIR_DFLOOR, 2, { double *r; double p; r = get_2dops (bp, ops, &p); *r = floor (p); });
+  SCASE (MIR_FCEIL, 2, { float *r; float p; r = get_2fops (bp, ops, &p); *r = ceilf (p); });
+  SCASE (MIR_DCEIL, 2, { double *r; double p; r = get_2dops (bp, ops, &p); *r = ceil (p); });
+  SCASE (MIR_FTRUNC, 2, { float *r; float p; r = get_2fops (bp, ops, &p); *r = truncf (p); });
+  SCASE (MIR_DTRUNC, 2, { double *r; double p; r = get_2dops (bp, ops, &p); *r = trunc (p); });
 
   CASE (MIR_ADDR8, 2) {
     offset = addr_offset8;
@@ -1331,6 +1359,10 @@ common_addr:;
   SCASE (MIR_RSHS, 3, IOP3S (>>));
   SCASE (MIR_URSH, 3, UIOP3 (>>));
   SCASE (MIR_URSHS, 3, UIOP3S (>>));
+  SCASE (MIR_ROR, 3, { uint64_t *r; uint64_t p1; uint64_t p2; r = get_3uops (bp, ops, &p1, &p2); p2 &= 63; *r = p2 ? p1 >> p2 | p1 << (64 - p2) : p1; });
+  SCASE (MIR_RORS, 3, { uint64_t *r; uint32_t p1; uint32_t p2; r = get_3usops (bp, ops, &p1, &p2); p2 &= 31; *r = p2 ? (uint32_t) (p1 >> p2 | p1 << (32 - p2)) : p1; });
+  SCASE (MIR_ROL, 3, { uint64_t *r; uint64_t p1; uint64_t p2; r = get_3uops (bp, ops, &p1, &p2); p2 &= 63; *r = p2 ? p1 << p2 | p1 >> (64 - p2) : p1; });
+  SCASE (MIR_ROLS, 3, { uint64_t *r; uint32_t p1; uint32_t p2; r = get_3usops (bp, ops, &p1, &p2); p2 &= 31; *r = p2 ? (uint32_t) (p1 << p2 | p1 >> (32 - p2)) : p1; });
 
   SCASE (MIR_EQ, 3, ICMP (==));
   SCASE (MIR_EQS, 3, ICMPS (==));
@@ -1510,6 +1542,18 @@ common_addr:;
   SCASE (MIR_BGES, 3, BICMPS (>=));
   SCASE (MIR_UBGE, 3, BUCMP (>=));
   SCASE (MIR_UBGES, 3, BUCMPS (>=));
+  SCASE (MIR_FBNLT, 3, { if (!(*get_fop (bp, ops + 1) < *get_fop (bp, ops + 2))) pc = code + get_i (ops); });
+  SCASE (MIR_DBNLT, 3, { if (!(*get_dop (bp, ops + 1) < *get_dop (bp, ops + 2))) pc = code + get_i (ops); });
+  SCASE (MIR_FBNLE, 3, { if (!(*get_fop (bp, ops + 1) <= *get_fop (bp, ops + 2))) pc = code + get_i (ops); });
+  SCASE (MIR_DBNLE, 3, { if (!(*get_dop (bp, ops + 1) <= *get_dop (bp, ops + 2))) pc = code + get_i (ops); });
+  SCASE (MIR_FBNGT, 3, { if (!(*get_fop (bp, ops + 1) > *get_fop (bp, ops + 2))) pc = code + get_i (ops); });
+  SCASE (MIR_DBNGT, 3, { if (!(*get_dop (bp, ops + 1) > *get_dop (bp, ops + 2))) pc = code + get_i (ops); });
+  SCASE (MIR_FBNGE, 3, { if (!(*get_fop (bp, ops + 1) >= *get_fop (bp, ops + 2))) pc = code + get_i (ops); });
+  SCASE (MIR_DBNGE, 3, { if (!(*get_dop (bp, ops + 1) >= *get_dop (bp, ops + 2))) pc = code + get_i (ops); });
+  SCASE (MIR_TBEQ, 3, { if ((*get_iop (bp, ops + 1) & *get_iop (bp, ops + 2)) == 0) pc = code + get_i (ops); });
+  SCASE (MIR_TBEQS, 3, { if ((int32_t) (*get_iop (bp, ops + 1) & *get_iop (bp, ops + 2)) == 0) pc = code + get_i (ops); });
+  SCASE (MIR_TBNE, 3, { if ((*get_iop (bp, ops + 1) & *get_iop (bp, ops + 2)) != 0) pc = code + get_i (ops); });
+  SCASE (MIR_TBNES, 3, { if ((int32_t) (*get_iop (bp, ops + 1) & *get_iop (bp, ops + 2)) != 0) pc = code + get_i (ops); });
   SCASE (MIR_FBGE, 3, BFCMP (>=));
   SCASE (MIR_DBGE, 3, BDCMP (>=));
   SCASE (MIR_LDBGE, 3, BLDCMP (>=));

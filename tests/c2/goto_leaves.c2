@@ -1,0 +1,75 @@
+// goto out of blocks runs their defers and destroys what they own, as break does; into one, its locals start empty
+#import "runtime"
+static char room[1 << 16];
+struct Noisy { int id; };
+[[destructor]] void Noisy_free(struct Noisy *n) { printf("~%d ", n.id); }
+
+void nested(int from) {
+    struct Noisy a = {1};
+    defer printf("defer-a ");
+    for (int i = 0; i < 3; i++) {
+        struct Noisy b = {2};
+        {
+            defer printf("defer-c ");
+            struct Noisy c = {3};
+            string s = "long enough to live on the heap, for sure";
+            if (from == 0) goto out;
+            if (from == 1) goto next;
+            if (from == 2) goto here;
+            struct Noisy d = {4};
+            if (from == 3) goto out;
+        here:
+            printf("[here %d] ", (int)s.len());
+        }
+    next:
+        printf("[next %d] ", i);
+        if (i == 1) goto out;
+    }
+out:
+    printf("[out] ");
+}
+int again(int n) {                                      // back: what came after the label goes
+    int tries = 0;
+retry:
+    string s = f"try {tries} with a text that needs the heap";
+    defer printf("<%d> ", tries);
+    array(string) parts = s.split(" ");
+    if (tries++ < n) goto retry;
+    return (int)parts.count();
+}
+int into(int skip) {                                    // past a declaration: s is empty
+    if (skip) goto in;
+    string s = "a text long enough to live on the heap, again";
+    array(int) v = {1, 2, 3};
+in:
+    s += "!";
+    v.push(4);
+    return (int)(s.len() + v.count());
+}
+int cleanup_style(int fail) {
+    int r = -1;
+    map(char *, int) m = {};
+    m["a"] = 1;
+    if (fail == 1) goto fail;
+    {
+        array(int) big;
+        for (int i : 0..100) big.push(i);
+        if (fail == 2) goto fail;
+        r = (int)big.count();
+    }
+    goto done;
+fail:
+    r = -2;
+done:
+    return r + m["a"];
+}
+int main() {
+    allocator frame = arena_allocator(room, sizeof room, "room");
+    allocator_push(frame);
+    for (int i = 0; i < 4; i++) { printf("%d: ", i); nested(i); puts(""); }
+    printf("again %d\n", again(2));
+    printf("into %d %d\n", into(0), into(1));
+    printf("cleanup %d %d %d\n", cleanup_style(0), cleanup_style(1), cleanup_style(2));
+    printf("%zu bytes left\n", frame.used());
+    allocator_pop();
+}

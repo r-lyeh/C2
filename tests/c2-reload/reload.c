@@ -500,6 +500,29 @@ static void migrate(void) {
     CHECK(FN(int (*)(void), "check")(), "moved field by field: names, numbers, enum by name, clamp, array items");
     CHECK(strstr(C2_errors(c2), "'hero.tag' starts again: its type changed from 'int' to 'string'") != NULL, "warning: %s", C2_errors(c2));
     CHECK(compile(v1), "and back again");
+    const char *t1 = "#import \"runtime\"\n"
+                     "[[tagged]] union Value { int number; string text; array(int) list; };\n"
+                     "[[persist]] Value a, b, c;\n"
+                     "void setup(void) { a.number = 7; b.text = \"a text long enough for the heap, kept\"; c.list = {1, 2, 3}; }\n";
+    const char *t2 = "#import \"runtime\"\n"
+                     "[[tagged]] union Value { bool none; string text; array(short) list; double number; };\n"
+                     "[[persist]] Value a, b, c;\n"
+                     "int check(void) { return a.number == 7 && b.text.len() == 37 && c.list.count() == 3 && c.list[2] == 3; }\n";
+    CHECK(compile(t1), "tagged unions");
+    FN(void (*)(void), "setup")();
+    CHECK(compile(t2) && FN(int (*)(void), "check")(), "a [[tagged]] union moves with the member it holds, by name");
+    const char *d1 = "#import \"runtime\"\n"
+                     "struct Mob { string name; int hp; };\n"
+                     "[[persist]] array(Mob) mobs;  [[persist]] map(int, Mob) by;\n"
+                     "void setup(void) { mobs.push((Mob){\"a name that is long enough for the heap\", 5}); by[3].hp = 6; }\n";
+    const char *d2 = "#import \"runtime\"\n"
+                     "struct Mob { int hp = 100; string name = \"nobody\"; int mana = 40; string kind = \"a kind that is long enough for the heap\"; };\n"
+                     "[[persist]] array(Mob) mobs;  [[persist]] map(int, Mob) by;\n"
+                     "int check(void) { return mobs[0].hp == 5 && mobs[0].name.len() == 39 && mobs[0].mana == 40 && mobs[0].kind.len() == 39 &&\n"
+                     "  by[3].hp == 6 && by[3].name.len() == 0 && by[3].mana == 40 && by[4].hp == 100; }\n";
+    CHECK(compile(d1), "before the defaults");
+    FN(void (*)(void), "setup")();
+    CHECK(compile(d2) && FN(int (*)(void), "check")(), "members added with a default value have it in a container's old items");
     const char *m1 = "#import \"runtime\"\n"
                      "enum Kind { FIRE, ICE };\n"
                      "[[persist]] map(const char *, int) scores;  [[persist]] map(int, Kind) kinds;  [[persist]] set(short) seen;\n"

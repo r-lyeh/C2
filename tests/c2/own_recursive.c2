@@ -1,0 +1,27 @@
+// copies and frees of types that hold arrays of themselves, of each other, or that were declared by name first
+[[tagged]] union Value { i64 i; string s; array(Value) list; };
+struct Node { string name; array(Node) kids; };
+struct B;
+struct A { string n; array(B) bs; };
+struct B { string n; array(A) as; map(string, A) m; };
+struct Late;
+struct Has { string n; Late *p; };
+struct Late { string s; Has h; };
+struct Outer { Late l; array(Outer) more; Late two[2]; };
+
+Value deep(int n) { Value v; if (!n) { v.s = f"leaf"; return v; } v.list = {}; for (int i : 0..2) v.list.push(deep(n - 1)); return v; }
+int leaves(Value *v) { switch (*v) { case i: return 0; case s: return 1; case list: { int n = 0; for (auto *c : v->list) n += leaves(c); return n; } } return 0; }
+Node tree(int n) { Node k; k.name = f"n{n}"; if (n) for (int i : 0..2) k.kids.push(tree(n - 1)); return k; }
+
+int main() {
+    Value v = deep(3), w = v, x;
+    v.list[0].list[1].list[0].s = f"changed"; x = w; w.list.clear();
+    printf("%d %d %d %s %s\n", leaves(&v), leaves(&w), leaves(&x), v.list[0].list[1].list[0].s, x.list[0].list[1].list[0].s);
+    Node t = tree(4), u = t; t.kids[1].kids[0].kids[1].name = f"changed"; t.kids[0].kids.clear();
+    printf("%s %zu\n", u.kids[1].kids[0].kids[1].name, u.kids[0].kids.count());
+    A a; a.n = f"a{1}"; B b; b.n = f"b{1}"; A in; in.n = f"in{1}"; b.as.push(in); b.m[f"k"] = in; a.bs.push(b);
+    A c = a; c.bs[0].as[0].n = f"changed"; c.bs[0].m["k"].n = f"changed";
+    printf("%s %s %s\n", a.bs[0].as[0].n, a.bs[0].m["k"].n, c.bs[0].m["k"].n);
+    Outer o; o.l.s = f"l{1}"; o.two[1].h.n = f"h{1}"; Outer i = o; o.more.push(i); Outer q = o; q.more[0].two[1].h.n = f"changed"; q.l.s = f"changed";
+    printf("%s %s %s\n", o.more[0].two[1].h.n, o.l.s, q.more[0].two[1].h.n);
+}

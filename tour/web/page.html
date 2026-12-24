@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C² in a web page</title>
+<style>
+html, body { margin: 0; height: 100%; background: #101418; color: #d8d4c8; font: 15px/1.5 system-ui, sans-serif; overscroll-behavior: none }
+body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6em }
+canvas { image-rendering: pixelated; touch-action: none; cursor: crosshair; background: #000 }
+nav { display: flex; flex-wrap: wrap; justify-content: center; gap: .4em }
+button { font: inherit; color: inherit; background: #242c34; border: 1px solid #46525e; border-radius: 4px; padding: .2em .8em }
+#status { min-height: 1.5em; font-variant-numeric: tabular-nums }
+</style>
+<canvas id="canvas"></canvas>
+<nav></nav>
+<div id="status" role="status">Loading...</div>
+<script>
+// The page of any C² program that exports: width(), height(); frame(seconds, mouse x, y, button down), its pixels (0xAABBGGRR);
+// status(), a line of text; key(code).  A pointer comes as a BigInt (64 bits): Number(p) is its place in the memory.
+const canvas = document.getElementById('canvas'), line = document.getElementById('status'), draw = canvas.getContext('2d');
+let x = 0, y = 0, down = 0, w, h, start;
+
+function fit() {
+  const k = Math.min(innerWidth / w, (innerHeight - 110) / h), zoom = k > 3 ? Math.floor(k) : k;
+  canvas.style.width = w * zoom + 'px'; canvas.style.height = h * zoom + 'px';
+}
+function mouse(e) {
+  const r = canvas.getBoundingClientRect();
+  x = Math.floor((e.clientX - r.left) * w / r.width); y = Math.floor((e.clientY - r.top) * h / r.height);
+}
+function loop(now) {
+  start ??= now;
+  const p = Number(Module._frame((now - start) / 1000, x, y, down));
+  draw.putImageData(new ImageData(new Uint8ClampedArray(HEAPU8.buffer, p, w * h * 4), w, h), 0, 0);
+  line.textContent = UTF8ToString(Number(Module._status()));
+  requestAnimationFrame(loop);
+}
+
+canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); mouse(e); down = 1; };
+canvas.onpointermove = mouse;
+canvas.onpointerup = canvas.onpointercancel = () => { down = 0; };
+addEventListener('keydown', e => { if (w && e.key.length === 1) Module._key(e.key.charCodeAt(0)); });
+['Erase', 'Stone', 'Sand', 'Water', 'Plant', 'Fire'].forEach((name, i) => {      // (sand.c2's keys, 0 to 5)
+  const b = document.createElement('button');
+  b.textContent = i + ' ' + name; b.onclick = () => w && Module._key(48 + i);
+  document.querySelector('nav').append(b);
+});
+
+var Module = {
+  print: text => console.log(text), printErr: text => console.error(text),
+  onAbort: why => { line.textContent = 'Stopped: ' + why; },
+  postRun: [() => {
+    canvas.width = w = Module._width(); canvas.height = h = Module._height();
+    fit(); addEventListener('resize', fit); requestAnimationFrame(loop);
+  }],
+};
+</script>
+{{{ SCRIPT }}}
+</html>

@@ -1,0 +1,20 @@
+// members' defaults of a module's struct (its private names), in loaded data, in inherited structs
+#import "inc/defs/unit"
+#import "runtime"
+#import "runtime/serial"
+static int count = -1;
+struct Item { string name = "none"; int price = 10; float w = 0.5; };
+struct Shop { array(Item) items; map(string, Item) by; Item best; int open = 1; };
+struct Base { int hp = 5; };
+struct Hero { Base super; int mp = 6; };
+int main() {
+    Mob a, b;
+    printf("%d %d %s %d %d %s\n", a.id, a.hp, a.s.data(), b.id, b.hp, b.s.data());
+    Nest n; n.all.resize(2);
+    printf("%d %d %s %d\n", n.m.id, n.m.hp, n.all[1].s.data(), n.all[0].hp);
+    Shop s;
+    printf("%d\n", any_parse(s, "{\"items\": [{\"name\": \"axe\"}, {\"price\": 3}], \"by\": {\"k\": {\"w\": 2}}, \"best\": {\"price\": 99}}"));
+    for (Item *i : s.items) printf("%s %d %g, ", i.name.data(), i.price, i.w);
+    printf("%s %d %g, %s %d %g, %d\n", s.by["k"].name.data(), s.by["k"].price, s.by["k"].w, s.best.name.data(), s.best.price, s.best.w, s.open);
+    Hero h; Hero k = {.hp = 1}; printf("%d %d %d %d\n", h.hp, h.mp, k.hp, k.mp);
+}

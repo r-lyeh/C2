@@ -1,0 +1,3 @@
+// named arguments pick overloads too: a module's exported and private ones, methods
+#import "inc/mix/named"
+int main() { inn(); part("x", h: 2); part(3, seed: 9); }

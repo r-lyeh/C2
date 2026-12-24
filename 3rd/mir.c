@@ -191,8 +191,18 @@ static const struct insn_desc insn_descs[] = {
   {MIR_FNEG, "fneg", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}},
   {MIR_DNEG, "dneg", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_BOUND}},
   {MIR_LDNEG, "ldneg", {MIR_OP_LDOUBLE | OUT_FLAG, MIR_OP_LDOUBLE, MIR_OP_BOUND}},
+  {MIR_FMIN, "fmin", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_FLOAT, MIR_OP_BOUND}}, /* C² */
+  {MIR_DMIN, "dmin", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_DOUBLE, MIR_OP_BOUND}}, /* C² */
+  {MIR_FMAX, "fmax", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_FLOAT, MIR_OP_BOUND}}, /* C² */
+  {MIR_DMAX, "dmax", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_DOUBLE, MIR_OP_BOUND}}, /* C² */
   {MIR_FSQRT, "fsqrt", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}},     /* C²: square root */
   {MIR_DSQRT, "dsqrt", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_BOUND}},
+  {MIR_FFLOOR, "ffloor", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}}, /* C² */
+  {MIR_DFLOOR, "dfloor", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_BOUND}},
+  {MIR_FCEIL, "fceil", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}},
+  {MIR_DCEIL, "dceil", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_BOUND}},
+  {MIR_FTRUNC, "ftrunc", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}},
+  {MIR_DTRUNC, "dtrunc", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_BOUND}},
   {MIR_ADDR, "addr", {MIR_OP_INT | OUT_FLAG, MIR_OP_REG, MIR_OP_BOUND}},     /* MIR_OP_REG! */
   {MIR_ADDR8, "addr8", {MIR_OP_INT | OUT_FLAG, MIR_OP_REG, MIR_OP_BOUND}},   /* MIR_OP_REG! */
   {MIR_ADDR16, "addr16", {MIR_OP_INT | OUT_FLAG, MIR_OP_REG, MIR_OP_BOUND}}, /* MIR_OP_REG! */
@@ -235,6 +245,10 @@ static const struct insn_desc insn_descs[] = {
   {MIR_RSHS, "rshs", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}},
   {MIR_URSH, "ursh", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}},
   {MIR_URSHS, "urshs", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}},
+  {MIR_ROL, "rol", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_ROLS, "rols", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_ROR, "ror", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_RORS, "rors", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
   {MIR_EQ, "eq", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}},
   {MIR_EQS, "eqs", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}},
   {MIR_FEQ, "feq", {MIR_OP_INT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_FLOAT, MIR_OP_BOUND}},
@@ -324,6 +338,18 @@ static const struct insn_desc insn_descs[] = {
   {MIR_FBGE, "fbge", {MIR_OP_LABEL, MIR_OP_FLOAT, MIR_OP_FLOAT, MIR_OP_BOUND}},
   {MIR_DBGE, "dbge", {MIR_OP_LABEL, MIR_OP_DOUBLE, MIR_OP_DOUBLE, MIR_OP_BOUND}},
   {MIR_LDBGE, "ldbge", {MIR_OP_LABEL, MIR_OP_LDOUBLE, MIR_OP_LDOUBLE, MIR_OP_BOUND}},
+  {MIR_TBEQ, "tbeq", {MIR_OP_LABEL, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_TBEQS, "tbeqs", {MIR_OP_LABEL, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_TBNE, "tbne", {MIR_OP_LABEL, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_TBNES, "tbnes", {MIR_OP_LABEL, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_FBNLT, "fbnlt", {MIR_OP_LABEL, MIR_OP_FLOAT, MIR_OP_FLOAT, MIR_OP_BOUND}}, /* C² */
+  {MIR_DBNLT, "dbnlt", {MIR_OP_LABEL, MIR_OP_DOUBLE, MIR_OP_DOUBLE, MIR_OP_BOUND}}, /* C² */
+  {MIR_FBNLE, "fbnle", {MIR_OP_LABEL, MIR_OP_FLOAT, MIR_OP_FLOAT, MIR_OP_BOUND}}, /* C² */
+  {MIR_DBNLE, "dbnle", {MIR_OP_LABEL, MIR_OP_DOUBLE, MIR_OP_DOUBLE, MIR_OP_BOUND}}, /* C² */
+  {MIR_FBNGT, "fbngt", {MIR_OP_LABEL, MIR_OP_FLOAT, MIR_OP_FLOAT, MIR_OP_BOUND}}, /* C² */
+  {MIR_DBNGT, "dbngt", {MIR_OP_LABEL, MIR_OP_DOUBLE, MIR_OP_DOUBLE, MIR_OP_BOUND}}, /* C² */
+  {MIR_FBNGE, "fbnge", {MIR_OP_LABEL, MIR_OP_FLOAT, MIR_OP_FLOAT, MIR_OP_BOUND}}, /* C² */
+  {MIR_DBNGE, "dbnge", {MIR_OP_LABEL, MIR_OP_DOUBLE, MIR_OP_DOUBLE, MIR_OP_BOUND}}, /* C² */
   {MIR_BO, "bo", {MIR_OP_LABEL, MIR_OP_BOUND}},
   {MIR_UBO, "ubo", {MIR_OP_LABEL, MIR_OP_BOUND}},
   {MIR_BNO, "bno", {MIR_OP_LABEL, MIR_OP_BOUND}},
@@ -3389,8 +3415,13 @@ static void simplify_op (MIR_context_t ctx, MIR_item_t func_item, MIR_insn_t ins
         }
     } else if (op->mode == MIR_OP_STR
                || (mem_float_p
+#if defined(__x86_64__) || defined(_M_X64)
+                   /* C²: the generator puts the others after the code, one insn and no register each */
+                   && op->mode == MIR_OP_LDOUBLE)) {
+#else
                    && (op->mode == MIR_OP_FLOAT || op->mode == MIR_OP_DOUBLE
                        || op->mode == MIR_OP_LDOUBLE))) {
+#endif
       const char *name;
       char buff[50];
       MIR_item_t item;
@@ -3419,7 +3450,10 @@ static void simplify_op (MIR_context_t ctx, MIR_item_t func_item, MIR_insn_t ins
         load_bss_data_section (ctx, item, TRUE);
       curr_module = m;
     }
-    if (move_p) return;
+    if (move_p
+        && !((op->mode == MIR_OP_FLOAT || op->mode == MIR_OP_DOUBLE)
+             && insn->ops[0].mode == MIR_OP_MEM))
+      return;
     type = (op->mode == MIR_OP_FLOAT     ? MIR_T_F
             : op->mode == MIR_OP_DOUBLE  ? MIR_T_D
             : op->mode == MIR_OP_LDOUBLE ? MIR_T_LD
@@ -3469,7 +3503,10 @@ static void simplify_op (MIR_context_t ctx, MIR_item_t func_item, MIR_insn_t ins
     }
     mem_op = *op;
     type = mem_op.u.mem.type;
-    if (op->u.mem.base != 0 && op->u.mem.disp == 0
+    if (func->max_opt == MIR_VALUES_DONE && !MIR_all_blk_type_p (type) && type != MIR_T_UNDEF
+        && (op->u.mem.base != 0 || op->u.mem.index != 0)) {
+      goto whole; /* C²: the generator takes it as it is (split_addresses) */
+    } else if (op->u.mem.base != 0 && op->u.mem.disp == 0
         && (op->u.mem.index == 0 || op->u.mem.scale == 0)) {
       addr_reg = op->u.mem.base;
     } else if (op->u.mem.base == 0 && op->u.mem.index != 0 && op->u.mem.scale == 1
@@ -3532,6 +3569,7 @@ static void simplify_op (MIR_context_t ctx, MIR_item_t func_item, MIR_insn_t ins
     mem_op.u.mem.disp = 0;
     mem_op.u.mem.index = 0;
     mem_op.u.mem.scale = 0;
+  whole:
     if (move_p && (nop == 1 || insn->ops[1].mode == MIR_OP_REG)) {
       *op = mem_op;
     } else if (((code == MIR_VA_START && nop == 0)
@@ -3681,6 +3719,10 @@ MIR_insn_code_t MIR_reverse_branch_code (MIR_insn_code_t code) {
   case MIR_BGES: return MIR_BLTS;
   case MIR_UBGE: return MIR_UBLT;
   case MIR_UBGES: return MIR_UBLTS;
+  case MIR_TBEQ: return MIR_TBNE;
+  case MIR_TBEQS: return MIR_TBNES;
+  case MIR_TBNE: return MIR_TBEQ;
+  case MIR_TBNES: return MIR_TBEQS;
   case MIR_BO: return MIR_BNO;
   case MIR_UBO: return MIR_UBNO;
   case MIR_BNO: return MIR_BO;
@@ -4107,7 +4149,8 @@ static void process_inlines (MIR_context_t ctx, MIR_item_t func_item) {
       continue;
     }
     if (func_insn->code != MIR_INLAY
-        && (called_func_insns_num > (func_insn->code != MIR_CALL ? MIR_MAX_INSNS_FOR_INLINE
+        && ((func->max_opt == MIR_VALUES_DONE && called_func_insns_num > 20) /* C²: c2 inlined before it optimized */
+            || called_func_insns_num > (func_insn->code != MIR_CALL ? MIR_MAX_INSNS_FOR_INLINE
                                                                  : MIR_MAX_INSNS_FOR_CALL_INLINE)
             || (func_insns_num > MIR_MAX_FUNC_INLINE_GROWTH * original_func_insns_num / 100
                 && func_insns_num > MIR_MAX_CALLER_SIZE_FOR_ANY_GROWTH_INLINE))) {
@@ -4393,6 +4436,7 @@ static size_t mem_page_size () {
 
 struct code_holder {
   uint8_t *start, *free, *bound;
+  int writable_p; /* made writable by the current batch (see MIR_set_code_batch) */
 };
 
 typedef struct code_holder code_holder_t;
@@ -4403,6 +4447,7 @@ struct machine_code_ctx {
   VARR (code_holder_t) * code_holders;
   size_t page_size;
   uint8_t *code_reserve_start, *code_reserve_free, *code_reserve_bound;
+  int code_batch_p;
 };
 
 #define code_holders ctx->machine_code_ctx->code_holders
@@ -4410,6 +4455,13 @@ struct machine_code_ctx {
 #define code_reserve_start ctx->machine_code_ctx->code_reserve_start
 #define code_reserve_free ctx->machine_code_ctx->code_reserve_free
 #define code_reserve_bound ctx->machine_code_ctx->code_reserve_bound
+#define code_batch_p ctx->machine_code_ctx->code_batch_p
+
+/* Code of small functions shares holders: fewer mappings (each one takes 64KB of address space on
+   Windows) and fewer protection changes.  */
+#ifndef MIR_MIN_CODE_HOLDER_SIZE
+#define MIR_MIN_CODE_HOLDER_SIZE (64 * 1024)
+#endif
 
 /* Generated code, thunks, and wrappers reference each other with direct
    branches whose reach is limited on some targets (e.g. +-128MB on aarch64).
@@ -4441,6 +4493,7 @@ static code_holder_t *get_last_code_holder (MIR_context_t ctx, size_t size) {
     if (ch_ptr->free + size <= ch_ptr->bound) return ch_ptr;
   }
   npages = (size + page_size) / page_size;
+  if (npages < MIR_MIN_CODE_HOLDER_SIZE / page_size) npages = MIR_MIN_CODE_HOLDER_SIZE / page_size;
   len = page_size * npages;
   if (code_reserve_start != NULL && (size_t) (code_reserve_bound - code_reserve_free) >= len) {
     mem = code_reserve_free;
@@ -4452,6 +4505,7 @@ static code_holder_t *get_last_code_holder (MIR_context_t ctx, size_t size) {
   ch.start = mem;
   ch.free = mem;
   ch.bound = mem + len;
+  ch.writable_p = FALSE;
   VARR_PUSH (code_holder_t, code_holders, ch);
   len = VARR_LENGTH (code_holder_t, code_holders);
   return VARR_ADDR (code_holder_t, code_holders) + len - 1;
@@ -4477,6 +4531,48 @@ void _MIR_set_code (MIR_code_alloc_t code_alloc, size_t prot_start, size_t prot_
 }
 #endif
 
+/* In a batch, a holder becomes writable once and stays so till the batch end.  Return FALSE if the
+   code should be written in the usual way.  */
+static int set_batch_code (MIR_context_t ctx, uint8_t *base, uint8_t *bound, size_t nloc,
+                           const MIR_code_reloc_t *relocs, size_t reloc_size) {
+#if defined(__APPLE__) && defined(__aarch64__)
+  return FALSE; /* the protection is per thread and cheap to change there */
+#else
+  if (!code_batch_p) return FALSE;
+  for (size_t n = VARR_LENGTH (code_holder_t, code_holders); n > 0; n--) {
+    code_holder_t *ch_ptr = VARR_ADDR (code_holder_t, code_holders) + n - 1;
+    if (base < ch_ptr->start || bound > ch_ptr->bound) continue;
+    if (!ch_ptr->writable_p
+        && MIR_mem_protect (ctx->code_alloc, ch_ptr->start, ch_ptr->bound - ch_ptr->start,
+                            PROT_WRITE_EXEC)
+             != 0)
+      return FALSE;
+    ch_ptr->writable_p = TRUE;
+    for (size_t i = 0; i < nloc; i++)
+      if (reloc_size == 0)
+        memcpy (base + relocs[i].offset, &relocs[i].value, sizeof (void *));
+      else
+        memcpy (base + relocs[i].offset, relocs[i].value, reloc_size);
+    return TRUE;
+  }
+  return FALSE;
+#endif
+}
+
+int MIR_set_code_batch (MIR_context_t ctx, int on_p) {
+  int old_p = code_batch_p;
+
+  code_batch_p = on_p;
+  if (on_p) return old_p;
+  for (size_t i = 0; i < VARR_LENGTH (code_holder_t, code_holders); i++) {
+    code_holder_t *ch_ptr = VARR_ADDR (code_holder_t, code_holders) + i;
+    if (!ch_ptr->writable_p) continue;
+    MIR_mem_protect (ctx->code_alloc, ch_ptr->start, ch_ptr->bound - ch_ptr->start, PROT_READ_EXEC);
+    ch_ptr->writable_p = FALSE;
+  }
+  return old_p;
+}
+
 static uint8_t *add_code (MIR_context_t ctx MIR_UNUSED, code_holder_t *ch_ptr, const uint8_t *code,
                           size_t code_len) {
   uint8_t *mem = ch_ptr->free;
@@ -4486,8 +4582,9 @@ static uint8_t *add_code (MIR_context_t ctx MIR_UNUSED, code_holder_t *ch_ptr, c
   MIR_code_reloc_t reloc;
   reloc.offset = 0;
   reloc.value = code;
-  _MIR_set_code (ctx->code_alloc, (size_t) ch_ptr->start, ch_ptr->bound - ch_ptr->start, mem, 1,
-                 &reloc, code_len);
+  if (!set_batch_code (ctx, mem, mem + code_len, 1, &reloc, code_len))
+    _MIR_set_code (ctx->code_alloc, (size_t) ch_ptr->start, ch_ptr->bound - ch_ptr->start, mem, 1,
+                   &reloc, code_len);
   _MIR_flush_code_cache (mem, ch_ptr->free);
   return mem;
 }
@@ -4521,7 +4618,8 @@ void _MIR_change_code (MIR_context_t ctx, uint8_t *addr, const uint8_t *code,
   len = (size_t) addr + code_len - start;
   reloc.offset = 0;
   reloc.value = code;
-  _MIR_set_code (ctx->code_alloc, start, len, addr, 1, &reloc, code_len);
+  if (!set_batch_code (ctx, addr, addr + code_len, 1, &reloc, code_len))
+    _MIR_set_code (ctx->code_alloc, start, len, addr, 1, &reloc, code_len);
   _MIR_flush_code_cache (addr, addr + code_len);
 }
 
@@ -4534,7 +4632,8 @@ void _MIR_update_code_arr (MIR_context_t ctx, uint8_t *base, size_t nloc,
     if (max_offset < relocs[i].offset) max_offset = relocs[i].offset;
   start = (size_t) base / page_size * page_size;
   len = (size_t) base + max_offset + sizeof (void *) - start;
-  _MIR_set_code (ctx->code_alloc, start, len, base, nloc, relocs, 0);
+  if (!set_batch_code (ctx, base, base + max_offset + sizeof (void *), nloc, relocs, 0))
+    _MIR_set_code (ctx->code_alloc, start, len, base, nloc, relocs, 0);
   _MIR_flush_code_cache (base, base + max_offset + sizeof (void *));
 }
 
@@ -4564,6 +4663,7 @@ static void code_init (MIR_context_t ctx) {
   page_size = mem_page_size ();
   VARR_CREATE (code_holder_t, code_holders, ctx->alloc, 128);
   code_reserve_start = code_reserve_free = code_reserve_bound = NULL;
+  code_batch_p = FALSE;
   if (MIR_CODE_RESERVE_SIZE != 0) {
     uint8_t *mem = (uint8_t *) MIR_mem_map (ctx->code_alloc, MIR_CODE_RESERVE_SIZE);
     if (mem != MAP_FAILED) {

@@ -1,0 +1,20 @@
+// a [[tagged]] union printed, saved, loaded, hashed: the member it holds
+#import "runtime"
+[[tagged]] union Value { double number; string text; array(Value) list; struct { int x, y; } at; map(string, int) table; bool on; };
+struct Named { string name; Value v; };
+int main() {
+    Value v = {.text = "hi"}, n;
+    puts(f"{v} {n}");
+    v.list = {}; v.list.push(n); v.list.push(Value(text: "deep"));
+    v.list.push(Value(on: true));
+    printf("%s\n", v.json5().data());
+    Named a = {"x", v}, b;
+    string js = a.json5();
+    b.parse(js); puts(f"{b}");
+    puts(a.xml());
+    b.parse(a.xml()); puts(f"{b}");
+    printf("%d %d %d\n", a.v.hash() == b.v.hash(), Value(number: 0).hash() == Value(on: false).hash(), n.hash() == Value(number: 0).hash());
+    for (auto f : v.fields()) printf("%s ", f.name); puts("");
+    for (auto f : Value.fields()) printf("%s ", f.name); puts("");
+    map(Value, int) m = {}; m[Value(text: "k")] = 4; m[v] = 5; printf("%d %d %d\n", m[Value(text: "k")], m[v], (int)m.count());
+}

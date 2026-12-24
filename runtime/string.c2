@@ -26,19 +26,19 @@ enum { STRING_SHORT = sizeof(struct string_long)-1 }; // 23
 
 static_assert(sizeof(string) == STRING_SHORT + 1);
 
-[[export, pure]] bool string_is_long(string *str) {
+[[export, pure]] bool string_is_long(const string *str) {
     return str.l.is_long;
 }
 
-[[export, pure]] char* string_data(string *str) {
+[[export, pure]] char* string_data(const string *str) {
     return str.is_long() ? str.l.buffer : str.s.buffer;
 }
 
-[[export, pure]] size_t string_len(string *str) {
+[[export, pure]] size_t string_len(const string *str) {
     return str.is_long() ? str.l.size : (str.s.size ? str.s.size : !!str.s.buffer[0] * STRING_SHORT);
 }
 
-[[export, pure]] size_t string_cap(string *str) { // bytes, terminator included
+[[export, pure]] size_t string_cap(const string *str) { // bytes, terminator included
     return str.is_long() ? str.l.capacity : STRING_SHORT + 1;
 }
 
@@ -107,7 +107,7 @@ void string_setlen_(string *str, size_t l) {
 [[export, operator+=]] string* string_append(string *str, const char *s) { return str.append_n(s, strlen(s)); }
 
 // its hash (FNV-1a over the text): with == it makes string a map or set key, compared by its text
-[[export, pure]] unsigned long long string_hash(string *str) {
+[[export, pure]] unsigned long long string_hash(const string *str) {
     const unsigned char *p = (const unsigned char *)str.data();
     unsigned long long h = 1469598103934665603ULL;
     for (size_t i = 0, n = str.len(); i < n; i++) h = (h ^ p[i]) * 1099511628211ULL;
@@ -120,7 +120,7 @@ void string_setlen_(string *str, size_t l) {
     memset(str, 0, sizeof(string));
 }
 
-[[export]] void string_debug(string *str) {
+[[export]] void string_debug(const string *str) {
     printf("%d %zu/%zu `%s`+\\0\n", str.is_long(), str.len(), str.cap(), str.data());
 }
 
@@ -160,13 +160,13 @@ void string_setlen_(string *str, size_t l) {
     return r;
 }
 
-[[export, copy]] string string_copy(string *str) {   // [[copy]]: string b = a; stores a copy
+[[export, copy]] string string_copy(const string *str) {   // [[copy]]: string b = a; stores a copy
     string r;                                           // zeroed, as every C² local
     r.assign(str.data(), str.len());
     return r;
 }
 
-[[export, pure, operator==]] bool string_equal(string *str, const char *s) {   // s == "hi", s != "hi"
+[[export, pure, operator==]] bool string_equal(const string *str, const char *s) {   // s == "hi", s != "hi"
     return strcmp(str.data(), s) == 0;
 }
 
@@ -216,7 +216,7 @@ void string_setlen_(string *str, size_t l) {
     return r;
 }
 [[export]] string string_none_(void) { string r; return r; }
-[[export]] string string_one_(string s) { return string_copy(&s); }   // (a char *, NULL, or a string)
+[[export]] string string_one_(string s) { return s; }   // (a char *, NULL, or a string)
 #define string_pick_(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, N, ...) N
 #define string(...) string_pick_(__VA_ARGS__ __VA_OPT__(,) string_fmt, string_fmt, string_fmt, string_fmt, string_fmt, \
     string_fmt, string_fmt, string_fmt, string_fmt, string_fmt, string_fmt, string_fmt, string_fmt, string_fmt, string_fmt, \
@@ -226,15 +226,15 @@ void string_setlen_(string *str, size_t l) {
 // ----------------------------------------------------------------------------
 // operators
 
-[[export, pure, operator==]] bool string_equal_s(string *str, string *s) {      // a == b
+[[export, pure, operator==]] bool string_equal_s(const string *str, const string *s) {      // a == b
     return str.len() == s.len() && memcmp(str.data(), s.data(), str.len()) == 0;
 }
 
-[[export, operator+=]] string* string_append_s(string *str, string *s) {  // a += b
+[[export, operator+=]] string* string_append_s(string *str, const string *s) {  // a += b
     return str.append_n(s.data(), s.len());
 }
 
-[[export, operator[]]] char* string_at(string *str, long i) {             // s[0], s[-1] (the last char)
+[[export, operator[]]] char* string_at(const string *str, long i) {             // s[0], s[-1] (the last char)
     long n = (long)str.len();
     if( i < 0 ) i += n;
     if( i < 0 || i >= n ) { fprintf(stderr, "string: index %ld out of range [0, %ld)\n", i < 0 ? i - n : i, n); abort(); }
@@ -242,12 +242,12 @@ void string_setlen_(string *str, size_t l) {
 }
 
 // the first and the last char, 0 for an empty string (s[0], s[-1] abort on one)
-[[export, pure]] char string_first(string *str) { return str.len() ? str.data()[0] : 0; }
-[[export, pure]] char string_last(string *str) { size_t n = str.len(); return n ? str.data()[n - 1] : 0; }
-[[export, pure]] char string_front(string *str) { return str.first(); }   // C++'s names
-[[export, pure]] char string_back(string *str) { return str.last(); }
+[[export, pure]] char string_first(const string *str) { return str.len() ? str.data()[0] : 0; }
+[[export, pure]] char string_last(const string *str) { size_t n = str.len(); return n ? str.data()[n - 1] : 0; }
+[[export, pure]] char string_front(const string *str) { return str.first(); }   // C++'s names
+[[export, pure]] char string_back(const string *str) { return str.last(); }
 
-[[export, operator+]] string string_concat(string *a, const char *b) {    // a + "x": a new string
+[[export, operator+]] string string_concat(const string *a, const char *b) {    // a + "x": a new string
     string r;
     r.reserve(a.len() + strlen(b) + 1);
     r.append_n(a.data(), a.len());
@@ -255,7 +255,7 @@ void string_setlen_(string *str, size_t l) {
     return r;
 }
 
-[[export, operator+]] string string_concat_s(string *a, string *b) {      // a + b
+[[export, operator+]] string string_concat_s(const string *a, const string *b) {      // a + b
     string r;
     r.reserve(a.len() + b.len() + 1);
     r.append_n(a.data(), a.len());
@@ -267,7 +267,7 @@ void string_setlen_(string *str, size_t l) {
     return str.append_n(&c, 1);
 }
 
-[[export, operator+]] string string_prepend(const char *a, string *b) {   // "x" + b
+[[export, operator+]] string string_prepend(const char *a, const string *b) {   // "x" + b
     string r;
     size_t n = strlen(a);
     r.reserve(n + b.len() + 1);
@@ -280,13 +280,13 @@ void string_setlen_(string *str, size_t l) {
     int c = memcmp(a, b, an < bn ? an : bn);
     return c ? c : (an > bn) - (an < bn);
 }
-[[export, pure, operator<]] bool string_less(string *a, string *b) {            // a < b, and so > <= >=: sorting
+[[export, pure, operator<]] bool string_less(const string *a, const string *b) {            // a < b, and so > <= >=: sorting
     return string_cmp_(a.data(), a.len(), b.data(), b.len()) < 0;
 }
-[[export, pure, operator<]] bool string_less_c(string *a, const char *b) {      // a < "x"
+[[export, pure, operator<]] bool string_less_c(const string *a, const char *b) {      // a < "x"
     return string_cmp_(a.data(), a.len(), b, strlen(b)) < 0;
 }
-[[export, pure, operator<]] bool string_less_cs(const char *a, string *b) {     // "x" < b (and so b > "x")
+[[export, pure, operator<]] bool string_less_cs(const char *a, const string *b) {     // "x" < b (and so b > "x")
     return string_cmp_(a, strlen(a), b.data(), b.len()) < 0;
 }
 
@@ -302,20 +302,20 @@ void string_setlen_(string *str, size_t l) {
     return str;
 }
 
-[[export, operator-=]] string* string_remove_s(string *str, string *s) {  // a -= b
+[[export, operator-=]] string* string_remove_s(string *str, const string *s) {  // a -= b
     string t = s.copy();                                // (s may be str itself)
     str.remove(t.data(), t.len());
     t.free();
     return str;
 }
 
-[[export, operator-]] string string_minus(string *a, const char *b) {     // a - "x": a without any "x"
+[[export, operator-]] string string_minus(const string *a, const char *b) {     // a - "x": a without any "x"
     string r = a.copy();
     r.remove(b);
     return r;
 }
 
-[[export, operator-]] string string_minus_s(string *a, string *b) {       // a - b
+[[export, operator-]] string string_minus_s(const string *a, const string *b) {       // a - b
     string r = a.copy();
     r.remove(b.data(), b.len());
     return r;
@@ -339,8 +339,8 @@ void string_setlen_(string *str, size_t l) {
     }
 }
 // "photo.png".match("*.png"); matchi ignores case
-[[export, pure]] bool string_match(string *str, const char *wildcard) { return match_(str.data(), wildcard, false); }
-[[export, pure]] bool string_matchi(string *str, const char *wildcard) { return match_(str.data(), wildcard, true); }
+[[export, pure]] bool string_match(const string *str, const char *wildcard) { return match_(str.data(), wildcard, false); }
+[[export, pure]] bool string_matchi(const string *str, const char *wildcard) { return match_(str.data(), wildcard, true); }
 
 [[pure]] long find_(const char *s, size_t n, const char *sub, size_t from, bool nocase, bool last) {
     size_t m = strlen(sub);
@@ -355,19 +355,19 @@ void string_setlen_(string *str, size_t l) {
 }
 // where sub starts (a byte index), from byte `from` on; -1 if it isn't there.  findi ignores case;
 // rfind and rfindi give the last one
-[[export, pure]] long string_find(string *str, const char *sub, size_t from = 0) { return find_(str.data(), str.len(), sub, from, false, false); }
-[[export, pure]] long string_findi(string *str, const char *sub, size_t from = 0) { return find_(str.data(), str.len(), sub, from, true, false); }
-[[export, pure]] long string_rfind(string *str, const char *sub) { return find_(str.data(), str.len(), sub, 0, false, true); }
-[[export, pure]] long string_rfindi(string *str, const char *sub) { return find_(str.data(), str.len(), sub, 0, true, true); }
+[[export, pure]] long string_find(const string *str, const char *sub, size_t from = 0) { return find_(str.data(), str.len(), sub, from, false, false); }
+[[export, pure]] long string_findi(const string *str, const char *sub, size_t from = 0) { return find_(str.data(), str.len(), sub, from, true, false); }
+[[export, pure]] long string_rfind(const string *str, const char *sub) { return find_(str.data(), str.len(), sub, 0, false, true); }
+[[export, pure]] long string_rfindi(const string *str, const char *sub) { return find_(str.data(), str.len(), sub, 0, true, true); }
 // the same, as a position from 1 (0: it isn't there), true when found, even at the start:
 //   if (long at = s.pos("here")) puts(s.data() + at - 1);
-[[export, pure]] long string_pos(string *str, const char *sub, size_t from = 0) { return find_(str.data(), str.len(), sub, from, false, false) + 1; }
-[[export, pure]] long string_posi(string *str, const char *sub, size_t from = 0) { return find_(str.data(), str.len(), sub, from, true, false) + 1; }
-[[export, pure]] long string_rpos(string *str, const char *sub) { return find_(str.data(), str.len(), sub, 0, false, true) + 1; }
-[[export, pure]] long string_rposi(string *str, const char *sub) { return find_(str.data(), str.len(), sub, 0, true, true) + 1; }
+[[export, pure]] long string_pos(const string *str, const char *sub, size_t from = 0) { return find_(str.data(), str.len(), sub, from, false, false) + 1; }
+[[export, pure]] long string_posi(const string *str, const char *sub, size_t from = 0) { return find_(str.data(), str.len(), sub, from, true, false) + 1; }
+[[export, pure]] long string_rpos(const string *str, const char *sub) { return find_(str.data(), str.len(), sub, 0, false, true) + 1; }
+[[export, pure]] long string_rposi(const string *str, const char *sub) { return find_(str.data(), str.len(), sub, 0, true, true) + 1; }
 
 // how many times the char c is in it
-[[export, pure]] size_t string_count(string *str, int c) {
+[[export, pure]] size_t string_count(const string *str, int c) {
     size_t n = 0;
     const char *p = str.data();
     for (size_t i = 0, l = str.len(); i < l; i++) n += p[i] == (char)c;
@@ -527,7 +527,7 @@ int glyph_turn_;
     *p = q;
 }
 
-[[export]] array(string) string_glyphs(string *str) {   // each glyph, a string of its own
+[[export]] array(string) string_glyphs(const string *str) {   // each glyph, a string of its own
     array(string) out;
     const char *p = str.data(), *e = p + str.len();
     while (p < e) {
@@ -538,7 +538,7 @@ int glyph_turn_;
     return out;
 }
 
-[[export]] array(string) string_split(string *str, const char *delims, unsigned max_separators = 0) {
+[[export]] array(string) string_split(const string *str, const char *delims, unsigned max_separators = 0) {
     array(string) out = NULL;
     const char *p = str.data(), *e = p + str.len();
     while (p < e) {
@@ -554,7 +554,7 @@ int glyph_turn_;
 }
 
 // its lines, without their "\n" or "\r\n"; empty lines too (a last "\n" doesn't start one more)
-[[export]] array(string) string_lines(string *str) {
+[[export]] array(string) string_lines(const string *str) {
     array(string) out = NULL;
     const char *p = str.data(), *e = p + str.len();
     while (p < e) {
@@ -569,7 +569,7 @@ int glyph_turn_;
 
 // the strings of an array, with sep between them: {"20", "12"}.join("+") is "20+12"; one string: itself;
 // none: ""
-[[export]] string string_join_(string *items, size_t n, const char *sep) {
+[[export]] string string_join_(const string *items, size_t n, const char *sep) {
     string r;
     size_t sl = sep ? strlen(sep) : 0;
     for (size_t i = 0; i < n; i++) {

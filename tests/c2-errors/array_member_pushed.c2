@@ -1,0 +1,3 @@
+struct H { array(int) v; };
+int main() { H h = {{1}}; array(array(int)) r = {};
+    r.push(h.v); }

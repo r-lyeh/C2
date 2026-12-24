@@ -52,7 +52,7 @@ no #include needed, sqrt(2) = 1.414
 Two things are missing compared with C, on purpose:
 
 - **No `#include`s for the basics.** A `.c2` file always sees `<stdio.h>`, `<string.h>`,
-  `<stdlib.h>`, `<math.h>`, `<stdint.h>` and `<stddef.h>`, and the C functions that POSIX and Windows
+  `<stdlib.h>`, `<math.h>`, `<stdint.h>`, `<stddef.h>`, `<limits.h>` and `<float.h>`, and the C functions that POSIX and Windows
   name differently, under both names on both: `mkdir` and `_mkdir`, `getcwd` / `_getcwd`, `chdir`,
   `rmdir`, `unlink`, `access`, `isatty`, `fileno`, `getpid`, `sleep` / `usleep` / `Sleep`,
   `strcasecmp` / `_stricmp`, `strncasecmp` / `_strnicmp`, `popen` / `_popen`, `fseeko` / `_fseeki64`,
@@ -210,8 +210,8 @@ Output:
 The preprocessor learned new tricks too: `#embed` pastes a file's bytes into an initializer,
 `__VA_OPT__(x)` produces `x` only when a variadic macro got arguments, and `#elifdef` / `#elifndef`
 shorten `#elif defined(...)`. A `.c2` (or `.h2`) file has `__C2__` defined, to the language's version
-(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`104`:
-1.0.4), so a header shared with other compilers can tell them apart:
+(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`105`:
+1.0.5), so a header shared with other compilers can tell them apart:
 
 ```c
 // file: embed_me.txt
@@ -396,11 +396,57 @@ hi
 ```
 
 A module's names can be written qualified, `module.name`, with the module's file name or with a name of
-your own: `#import g = "lib/greet"`. The name comes first, so a list of imports lines up by what you
+your own, for this file: `#import g = "lib/greet"`. The name comes first, so a list of imports lines up by what you
 type.
 
-Exported names keep their C names, so the host and C code see them unchanged. Prototypes of C
+Two modules may export the same name: a function, a global, a type with its methods, an enum. A file that imports one of them
+writes the bare name, as if the other weren't there; one that imports both says which, `queue.size()` or `stack.size()`:
+
+```c
+// file: lib/queue.c2
+[[export]] int size() { return 1; }
+```
+
+```c
+// file: lib/stack.c2
+[[export]] int size() { return 2; }
+```
+
+```c
+// file: lib/report.c2
+#import "stack"
+[[export]] void report() { printf("report: %d\n", size()); }     // stack's, the one imported here
+```
+
+```c
+#import "lib/queue"
+#import "lib/stack"
+#import "lib/report"
+int main() {
+    printf("%d %d\n", queue.size(), stack.size());
+    report();
+}
+```
+
+Output:
+
+```text
+1 2
+report: 2
+```
+
+A bare `size()` in that last file is an error that lists both. The program's own functions, structs and enums come first: with a
+`size()` of its own, `size()` is that one and `queue.size()` the module's. Two modules that export the very same struct
+share it.
+
+Exported names keep their C names, so the host and C code see them unchanged (of several modules' `size`, the first one
+imported, or the program's). Prototypes of C
 functions stay public. A module's overloads of one name are all exported or all private.
+
+Exported functions of one name that take different parameters are no clash but overloads (chapter 5), wherever they are: a
+module can add `floordiv(Num, Num)` to another's `floordiv(double, double)`, or `sin(Num)` to C's. A call takes the best of
+those its file sees, that is its own, C's and those of the modules it `#import`s, and looks at the others only when none
+of these fits. So what a program adds to a name doesn't change the calls inside a module.
 
 A module's macros stay inside it too, unless `#export`ed, as a header's do.
 
@@ -470,7 +516,8 @@ Output:
 ### Locals start at zero
 
 In C, a local without an initializer holds whatever was in that memory, and reading it is a classic
-bug. In C², every local starts zeroed: numbers are 0, pointers NULL, structs and arrays all zeros.
+bug. In C², every local starts zeroed: numbers are 0, pointers NULL, structs and arrays all zeros (but
+for members with a default value, chapter 8).
 
 ```c
 struct Vec { float x, y; };
@@ -487,7 +534,7 @@ Output:
 ```
 
 A `goto` that jumps past such a declaration into its scope gets a warning, since the jump skips the
-zeroing.
+zeroing (a `string`, an array or anything else that owns memory does start empty).
 
 Zeroing costs time on big buffers you are about to fill anyway. `[[unclear]]` leaves one alone
 (`[[indeterminate]]` is the same, under its C++26 name):
@@ -613,6 +660,61 @@ Output:
 3 65 44 3.5
 ```
 
+### Lists where the type is known
+
+`{...}` isn't only for a variable's first value. Where a struct, an array or a container is expected, it is one: assigned,
+given to a function, as a parameter's default.
+
+```c
+struct vec2 { float x, y; };
+struct Path { vec2 at; int steps[4]; };
+void show(vec2 a, vec2 b = {}) { printf("%g %g, %g %g\n", a.x, a.y, b.x, b.y); }
+int main() {
+    Path p;
+    p.at = {1, 2};
+    p.steps = {5, 6};                       // the rest: 0
+    p.at = {p.at.y, p.at.x};
+    show(p.at);
+    show({y: 3}, {4, 5});
+    printf("%d %d\n", p.steps[1], p.steps[3]);
+}
+```
+
+Output:
+
+```text
+2 1, 0 0
+0 3, 4 5
+6 0
+```
+
+### Pointers aren't numbers
+
+C compilers used to let `int n = p;` pass, half of the address and all. Here a pointer becomes an integer, or
+an integer a pointer, only by a cast; `0` is still the null pointer, and `bool b = p;` still asks whether there is one:
+
+```c
+int main() {
+    int v[] = {7, 8}, *p = v;
+    intptr_t at = (intptr_t)p;
+    bool there = p;
+    printf("%d %d\n", *p, there && at != 0);
+}
+```
+
+Output:
+
+```text
+7 1
+```
+
+`int n = p;` is an error in `.c2`, as in gcc 14, and a warning in `.c`.
+
+So is a pointer to one type given as a pointer to another: `int *p = &a_double;`, or an `array(double)` where a function
+takes an `array(Num)`, which would read the bytes of one as the other. These need no cast: `void *` (either way), more
+`const`, integers that differ in their sign (`char *` and `unsigned char *`), a struct's pointer as its `super`'s (chapter
+8), and any function pointer for another.
+
 ## 5. Blocks and functions
 
 ### Declarations in conditions
@@ -708,8 +810,9 @@ closed
 3 lines
 ```
 
-The same works in `.c` files as `_Defer` (it is ISO's technical specification for C). It can't be
-combined with `goto` in the same function.
+The same works in `.c` files as `_Defer` (it is ISO's technical specification for C). A `goto` out
+of the block runs it too; one into the block, past the `defer`, is an error, and so are `goto *p` and
+`&&label` in a function with a `defer`.
 
 ### Recursion without a stack
 
@@ -821,6 +924,9 @@ finds the `int` one). Each function gets a symbol of its own, `<receiver>_<name>
 `str_show`. That is the name the host program (`C2_get`) and function pointers use; a bare `show` with
 no call is an error that lists them. A C library function keeps its own name next to overloads of it:
 `abs(-3)` is C's, `abs(v)` your vector's.
+
+A number that fits several by conversion takes the one of its kind that loses nothing: `7` or a `u32` the `i64` one, not the
+`double`; a `float` the `double` one.  A number that would be cut either way (`2.5` for an `int` or a `long`) is an error.
 
 Functions with the same first parameter can share a name too, when the rest of their parameters differ.
 Then every argument takes part in the choice:
@@ -1076,6 +1182,10 @@ Output:
 3 4 1
 ```
 
+A `switch` on an enum that has no `case` for some of its values, and no `default:`, gets a warning that
+names them, so adding a value shows where it isn't handled. A last enumerator that only counts the others
+(`DIR_COUNT`, `DIR_MAX`...) isn't missed.
+
 A struct of one member takes a value without braces: the value goes to that member. A value of the
 struct's own type is still copied whole:
 
@@ -1285,6 +1395,47 @@ It's the same as C's compound literal `(vec3){1, 2, 3}`, with the named-argument
 typedef's name: after `typedef struct { float x, y, z; } Vec3;`, `Vec3(1, 2, 3)` works too. The
 `name: value` form also works in `{ }` initializers: `Vec3 v = {z: 3};`.
 
+### Default values of members
+
+A member can say what it is when nobody gives it:
+
+```c
+static int next_id() { static int n; return ++n; }
+struct Mob {
+    int id = next_id(), hp = 100, armor;
+    string name = "orc";
+    float speed[2] = {1, 0.5};
+};
+int main() {
+    Mob a, b = {.hp = 7, .name = "elf"}, c = Mob(armor: 3);
+    printf("%d %d %d %s %g\n", a.id, a.hp, a.armor, a.name.data(), a.speed[1]);
+    printf("%d %d %d %s | %d %d %d\n", b.id, b.hp, b.armor, b.name.data(), c.id, c.hp, c.armor);
+    array(Mob) mobs = {};
+    mobs.resize(2);                          // two new ones, with their defaults
+    map(int, Mob) by_id = {};
+    by_id[9].armor = 1;                      // added when missing: with its defaults
+    printf("%d %s | %d %d\n", mobs[1].hp, mobs[1].name.data(), by_id[9].hp, by_id[9].armor);
+}
+```
+
+Output:
+
+```text
+1 100 0 orc 0.5
+2 7 0 elf | 3 100 3
+100 orc | 100 1
+```
+
+They hold wherever a value is made: variables, globals, `{ }` and `T(...)` (for what these leave out), arrays of them, a
+container's new items, and what is loaded from JSON and lacks the field. So such a variable doesn't start all zeros, but
+costs these stores. A default is any expression, evaluated each time that a value is made without it; its names are those
+of the file with the struct. It can't use the other members. A union's members have none.
+
+What C² doesn't make has none either: `malloc`, `calloc` and `memset` give the bytes they always did, and a value that was
+freed or moved out is all zeros. `m = {}` makes a new one, with the defaults.
+
+### Constructors of your own
+
 When building a `T` needs more than filling fields, write a function named like the type that returns
 one. It becomes `T`'s constructor, with defaults and named arguments:
 
@@ -1308,7 +1459,8 @@ already made a `T`: `string(f"{n} hp")` (chapter 11).
 
 A constructor function also converts: where a `T` is expected and the value isn't one, C² calls
 `T(value)`, when the constructor's first parameter takes that value and the others have defaults. That
-holds for initializers, arguments and `return`:
+holds for initializers, arguments and `return`: With several
+constructors, the one a call `T(value)` would pick.
 
 ```c
 struct meters { double v; };
@@ -1386,19 +1538,23 @@ The precise rules:
 - Passing a temporary to a function *lends* it: the function may use it but must not keep it, because
   it is freed when the statement ends.
 - A local variable (not a `static` one) is destroyed where its block ends, on every way out of it:
-  falling off the end, `break`, `continue`, `return`. Several are destroyed newest first, in one order
+  falling off the end, `break`, `continue`, `return`, `goto`, a `throw` (chapter 14). Several are destroyed newest first, in one order
   with the block's `defer`s (a variable declared after a `defer` is destroyed before it runs). `return x` and a `({ ... x; })` ending in `x` hand `x` out instead.
 - A destructor leaves the value empty for its scope's end: calling `x.free()` (or `T_free(&x)`) yourself
   is fine, and a value whose bytes are all zero (`T x = {0};`, one freed, one moved out) is not
   destroyed again. So a destructor doesn't need to handle an all-zero `T`, though making it safe is good
   practice.
-- An `array(T)`, `map` or `set` local (chapter 12) is freed the same way. It is a pointer, so storing it
-  in a member, a global or another such variable *moves* it there: the local is left empty (`h.bag = a;`
-  then `a.count()` is 0), and assigning to one frees its old contents first. Starting one as another's
-  alias (`array(int) a = h.bag;`) is an error, since both would free the same memory: write
-  `h.bag.copy()` for a copy of its own, or `array(int) *a = &h.bag;` to look at it. A plain pointer
-  into one (`int *p = a;`) only looks.
-- `goto` out of a block and a `throw` past it don't destroy its variables: free them yourself first.
+- An `array(T)`, `map` or `set` local (chapter 12) is freed the same way, with the items it has: an array of arrays frees
+  its rows. It is a pointer, so storing it *moves* it (see "When does a copy happen?", below). A plain pointer into one
+  (`int *p = a;`) only looks.
+- `goto` back to a label destroys what was declared after it. The exceptions are `goto *p` (GNU's computed
+  goto), which destroys nothing, and `goto` back into a block that has ended, past such a variable, which is
+  an error.
+- What a parameter by value owns is its *caller's*. The function may read it, and change an array's items or
+  the value of a key that is there; it can't grow, free, assign, return or keep an `array(T)`, `map` or
+  `set`, and the error says what to write: a pointer, `array(int) *a`, whose methods work the same
+  (`a.push(5)`), or a copy, `a.copy()`. A `string`, or a struct with a destructor, that the function changes
+  is copied when it starts, so `s += "!"` stays inside it; one it only reads isn't copied.
 - A global, a `static` local and a member are never destroyed for you (a struct's members are freed by
   its own destructor, below).
 
@@ -1448,6 +1604,54 @@ both. It also runs where no `=` is written (putting a value in a container, retu
 doesn't run for every `=` (`b = f()` moves). A `[[copy]]` describes what copying a `T` *means*; the
 compiler decides where that is needed.
 
+### When does a copy happen?
+
+In one sentence: **a new value moves; a named one is copied if it is a `string` or a struct, and moved, or refused, if it is
+an array, a map or a set.** A container may be large, so C² never copies one that you didn't ask for with `.copy()`.
+
+| You write | `string`, a struct with a copy | `array(T)`, `map`, `set` |
+|---|---|---|
+| `T b = make();` `b = make();` `xs.push(make());` | moved | moved |
+| `T b = a;` `b = a;` `h.m = a;` `xs.push(a);` `m[k] = a;` (`a` a local) | copied | moved: `a` is empty after it |
+| the same with a member, an item or `*p` instead of `a` | copied | an error: write `h.v.copy()` |
+| `f(a)` | lent: no copy, unless `f` changes it | lent: `f` can't grow or keep it |
+| `f(&a)` | a pointer | a pointer |
+| `return a;` (`a` a local) | moved | moved |
+| `return h.m;` | copied | an error: `return h.v.copy();` |
+| `for (T x : xs)` | lent, as a parameter is | lent |
+| `for (T *x : xs)` | a pointer | a pointer |
+| `let (a, b) = pair();` | moved | moved |
+| `H k = h;` (`h` has such members) | each member is copied | each member is copied, items and all |
+
+```c
+struct Team { string name; array(string) players; };
+int main() {
+    array(string) a = {"ann", "bob"};
+    Team t = {"red", a};                     // a string from text, and a moved in
+    printf("%zu %zu\n", a.count(), t.players.count());
+    Team u = t;                              // a struct: copied, players too
+    u.players[0] = "eve";
+    printf("%s %s\n", t.players[0].data(), u.players[0].data());
+    array(string) b = t.players.copy();      // = t.players would be an error
+    array(array(string)) all = {};
+    all.push(b);                             // moved: b is empty
+    all.push({"zoe"});
+    printf("%zu %zu %s\n", b.count(), all.count(), all[0][1].data());
+}
+```
+
+Output:
+
+```text
+0 2
+ann eve
+0 2 bob
+```
+
+What was in the place before is freed: `h.v = make();`, `m[k] = a;` and `m.set(k, a)` do it as `s = "x";` does. So memory
+from `malloc` must be zeroed before a value that owns something is assigned to it (`calloc`, or `memset`).
+To look at a large struct without copying it, take a pointer: `Team *p = &teams[i];`.
+
 ### Structs that own things
 
 Most owning types are built from other owning types: a `player` with a `string` name and an inventory
@@ -1478,8 +1682,58 @@ Output:
 Ada the Bold | Eda the Bold
 ```
 
-A struct that defines its own `T_free` or `T_copy` keeps them. Unions are left alone (C² can't know
-which member is in use), as is a struct declared before its members' destructors.
+A struct that defines its own `T_free` or `T_copy` keeps them. A plain union is left alone (C² can't know
+which member is in use; a tagged one, next, knows), as is a struct declared before its members' destructors.
+
+### Tagged unions
+
+A value that is one of several things (a number or a text or a list; a click or a key) is a union and an
+enum that says which member it holds, kept in step by hand. `[[tagged]]` on a union keeps them for you,
+so its members can own memory, a `string`, an `array(T)`, a struct with either:
+
+```c
+#import "runtime"
+[[tagged]] union Value {
+    double number;                                // the first member: what an empty Value holds, 0 here
+    string text;
+    array(Value) list;
+};
+void show(Value v) {
+    switch (v) {                                  // by the member it holds
+    case number: printf("%g", v.number); break;
+    case text:   printf("'%s'", v.text.data()); break;
+    case list:   for (int i = 0; i < v.list.count(); i++) { printf("%s", i ? " " : ""); show(v.list[i]); } break;
+    }
+}
+int main() {
+    Value a = {.text = "hello"}, b = Value(number: 1.5), all;
+    all.list = {};                                // assigning a member: it holds that one from here
+    all.list.push(a);                             // (a copy)
+    all.list.push(b);
+    a.number = 42;                                // the text is freed
+    show(a); printf(" | "); show(all); puts("");
+    printf("%d %s\n", a.tag == Value_number, f"{all}");
+}                                                 // what each holds is freed
+```
+
+Output:
+
+```text
+42 | 'hello' 1.5
+1 Value { list = [Value { text = "hello" }, Value { number = 1.5 }] }
+```
+
+- Assigning a member, `v.text = x`, frees what `v` held and makes `text` the one it holds. The value is
+  worked out first, so it may read `v` (`v.text = v.list[0].text`). `{...}` works there too: `v.pos = {1, 2}`.
+- Any other use of a member (`v.text`, `v.text += "!"`, `&v.text`, `v.pos.x = 3`) needs it to be the one
+  held: if it isn't, the program stops with the line, the member it holds and the one asked for. That is a
+  compare per use.
+- `switch (v)` takes the members' names as its cases, and one left out, with no `default:`, gets a warning.
+  Elsewhere `v.tag` is an `enum Value_tag { Value_number, Value_text, Value_list }`; it can only be read.
+- An empty one (`Value v;`, `{}`, one freed) holds its first member, zero. If "nothing" should be told
+  apart, make that the first member: `bool none;`.
+- Printing, saving and loading (`{ text: "hello" }`), hashing, map keys and hot reload go by the member
+  held. In memory it is a struct: the union, then the tag, an `int`.
 
 ### Taking a struct apart
 
@@ -1946,7 +2200,7 @@ all four can be assigned: `a.back() += 5`), `array_count`, `array_cap` (or
 `array_capacity`), `array_reserve`, `array_resize`, `array_insert`, `array_erase`, `array_clear`,
 `array_copy`, `array_find`, `array_has`, `array_sort`, `array_reverse` (in place: the elements move,
 nothing is copied or destroyed), `array_foreach`, `array_data`, `array_begin`,
-`array_end` and `array_free`. Pushing a named owning value stores a copy (chapter 9); `array_pop`
+`array_end` and `array_free`. Pushing a named `string` or struct stores a copy, and a named array moves in (chapter 9); `xs.push({1, 2})` makes the item of a list; `array_pop`
 moves it out. `a[-1]` is the last element (a negative constant index counts from the end, as on a
 `string`). `array_copy` copies each element too (a `string` through its `[[copy]]`), and
 `array_find(a, v)` gives the index of the first element equal to `v`, or -1; elements compare as map
@@ -2317,7 +2571,7 @@ end of turn
 try: 1
 ```
 
-On the way out, every function runs its `defer`s and destroys its temporaries, exactly as a `return`
+On the way out, every function runs its `defer`s and destroys its variables and temporaries, exactly as a `return`
 would, so a throw doesn't leak. How it works: `throw` sets a flag, and the compiler follows each call
 that might lead to a `throw()` with a check of that flag (one load and one branch); a set flag returns
 from the function. It works out which calls those are from the whole program: a call to a function
@@ -2536,7 +2790,7 @@ A struct is an object, an array or `array(T)` a list, an enum its name, text a s
 text or enum keys is an object, any other map a list of `[key, value]` pairs, and a set a list.
 `[[name("health")]]` saves a field under another name (so the C name can change without breaking
 old saves), and `[[skip]]` leaves one out. Pointers aren't followed, so they are left out (a `char *`
-is saved as its text), as are unions, whose member in use isn't known. Floats are written with the
+is saved as its text), as are plain unions, whose member in use isn't known (a `[[tagged]]` one's is). Floats are written with the
 fewest digits that read back as the same value.
 
 `save_json5` writes `path.tmp` first and only then puts it in place of `path`, so a crash or a full
@@ -3105,6 +3359,7 @@ know, since that is usually a typo that would otherwise silently do nothing.
 | Attribute | Goes on | What it does | See |
 |---|---|---|---|
 | `[[export]]` | a function, global, struct, union, enum or typedef | makes a module's name visible to the files that `#import` it (a macro: `#export NAME`) | [3](#3-headers-and-modules) |
+| `[[tagged]]` | a union | it knows which member it holds, and owns it | [9](#9-owning-values) |
 | `[[unclear]]`, `[[indeterminate]]` | a local variable | leaves it uncleared (locals start at zero) | [4](#4-types-and-data) |
 | `[[nodiscard]]` | a function | warns when a call's result is thrown away | [4](#4-types-and-data) |
 | `[[deprecated("why")]]` | a function | warns at each call, with the reason | [4](#4-types-and-data) |
@@ -3114,7 +3369,7 @@ know, since that is usually a typo that would otherwise silently do nothing.
 | `[[complete]]` | a function | every call gives every argument: leaving one to its default is an error | [5](#5-blocks-and-functions) |
 | `[[suffix]]` | a function of one number | a unit: `10km` calls `km(10)`; pure, strictly | [10](#units) |
 | `[[weak]]` | a function | a default: a definition of the same function without it replaces it, and `name.weak()` calls the default | below |
-| `[[math(precise)]]`, `[[math(libc)]]`, `[[math(fast)]]` | a function | which `sin`, `pow`... its calls reach: C²'s own (the same bits everywhere), the C library's, or faster ones | below |
+| `[[math(precise)]]`, `[[math(libc)]]` | a function | which `sin`, `pow`... its calls reach: C²'s own (the same bits everywhere) or the C library's | below |
 | `[[free]]`, `[[destructor]]` | a `void T_free(T *)` | frees a `T`: temporaries, owned fields, `x.free()` | [9](#9-owning-values) |
 | `[[copy]]` | a `T T_copy(const T *)` | copies a `T`, so that two never share what the destructor frees | [9](#9-owning-values) |
 | `[[operator+]]` (and `- * / % == < <= > >= [] += -= *= /= %=`) | a function | makes the operator call it for structs | [10](#10-operators) |
@@ -3192,8 +3447,7 @@ them. `-det` also makes an integer division by zero crash on every machine (ARM'
 a float converted to an integer the same when it doesn't fit.
 
 One function can choose for itself, with or without `-det`: `[[math(precise)]]` makes its calls reach
-C²'s functions, `[[math(libc)]]` the C library's, and `[[math(fast)]]` faster ones where there are (there
-are none yet: it warns, and uses the C library's).
+C²'s functions, `[[math(libc)]]` the C library's.
 
 ### Kept across reloads
 

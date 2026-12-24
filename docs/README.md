@@ -385,8 +385,9 @@ c2 -i file.c [args...]    the same with MIR's interpreter (no machine-code gener
 c2 -C -b file.c > out.c   translate to C (no JIT at all), the runtime in it: cc -O3 out.c -lm
 c2 -C file.c > out.c      the same, without the runtime: compile it with c2_rt.c (c2 -b, or --bootstrap)
 c2 -C --target linux f.c  the same, for one OS only (windows, macos, linux; the default writes all three)
+c2 -C -b --target wasm f.c2 > f.c   for WebAssembly: emcc -O2 -sMEMORY64=1 f.c -o f.html (a page: tour/web/sand.c2)
 c2 -C -prefix ui_ ui.c2   the same, with what it defines named ui_... (ui_init, ui_main): scripts link together
-c2 -O0..-O3 file.c        optimization level: C²'s IR passes from -O1, unrolling and recursion from -O2, and MIR's (default -O2; lower compiles faster)
+c2 -O0..-O3 file.c        optimization level: C²'s IR passes from -O1, unrolling, recursion and functions called once from -O2, and MIR's (default -O2; lower compiles faster)
 c2 -eager file.c          generate every function's code before main (the default: each at its first call)
 c2 -noruntime file.c2     a .c2 program without the runtime (which it otherwise gets without #import)
 c2 -g file.c              keep a script call stack: a crash prints where each function was
@@ -415,7 +416,7 @@ options: -Idir, -Dname[=value]
 | ppc64le | Linux | needs its `va_list` layout and predefined macros |
 | s390x | Linux | needs its `va_list` layout, predefined macros and big-endian `__BYTE_ORDER__` |
 | riscv64 | Linux | needs its `va_list` layout and predefined macros |
-| WebAssembly | Many | not supported (yet)
+| WebAssembly | browsers, Node | by C: `c2 -C --target wasm`, then emscripten (no JIT there; threads and coroutines not tried or not working yet).  64-bit memory: Chrome 133, Firefox 134, Node 24; for Safari `-sMEMORY64=2`, until its preview's is out.  A program in a page: tour/web/sand.c2 |
 | 32-bit CPUs | Many | not supported (C² assumes 64-bit pointers).
 
 </details>
@@ -424,30 +425,33 @@ options: -Idir, -Dname[=value]
 
 `make bench [name]`; C² is timed compiling and running, gcc only running.  The last column divides the
 best of the four gcc times by C²'s: above 1.00x C² is faster.  Best of three runs (`array`, which waits for memory: the
-median of six; `gcc -O3` rearranges its two loops, and hardly waits).
+median of six; `gcc -O3` rearranges its two loops, and hardly waits).  "Compiling" is the part of C²'s time before `main()`, at most
+(`c2 -eager --stats`: every function's machine code; by default, only of those that are called); gcc took 34 to 97 ms for each of the
+small ones, and 1.7 and 1.9 s for bzip2 and minilua, not counted here.  Where a program's code lands in memory moves its time, by up to
+20%.
 
-|   Benchmark (Linux x86-64, Dec/2026) |     gcc |   gcc -O1 |   gcc -O2 |    gcc -O3 |        C² | gcc / C² |
-|-------------------------------------:|--------:|----------:|----------:|-----------:|----------:|---------:|
-|                                array |   5.91s |     2.06s |     1.86s |  **0.51s** |     1.70s |    0.30x |
-|                         binary-trees |   3.04s |     2.74s |     2.30s |      2.34s | **2.01s** |    1.14x |
-|                                  fib |   2.62s |     1.53s | **0.52s** |      0.59s |     1.02s |    0.51x |
-|                      funnkuch-reduce |   2.35s | **2.01s** |     2.14s |      2.43s |     2.08s |    0.97x |
-|                                 hash |   4.93s |     4.18s |     4.39s |      4.25s | **3.95s** |    1.06x |
-|                                hash2 |   7.14s |     3.83s |     3.75s |  **3.46s** |     4.66s |    0.74x |
-|                             heapsort |   9.09s |    10.90s |     6.70s |      6.68s | **6.10s** |    1.10x |
-|                                lists |   6.85s |     3.27s |     3.01s |  **2.78s** |     3.56s |    0.78x |
-|                           mandelbrot |   5.48s |     2.61s |     2.53s |  **2.52s** |     2.80s |    0.90x |
-|                               matrix |  16.38s |     5.73s | **2.50s** |  **2.50s** |     2.85s |    0.88x |
-|                          method-call |   3.28s |     3.01s | **2.84s** |      3.20s |     3.99s |    0.71x |
-|                                nbody |   7.43s |     2.25s | **2.23s** |      2.46s |     2.37s |    0.94x |
-|            particles (struct locals) |  10.57s | **1.66s** |     1.75s |      1.75s |     2.14s |    0.78x |
-|                                sieve |  10.43s |     2.12s | **1.74s** |  **1.74s** |     2.66s |    0.65x |
-|           smallpt (structs by value) |  13.60s |     5.39s |     4.41s |  **4.07s** |     5.59s |    0.73x |
-|                        spectral-norm |   8.46s | **4.18s** |     4.19s |  **4.18s** |     4.80s |    0.87x |
-|                               strcat |   5.03s | **4.15s** |     4.42s |      4.41s |     5.12s |    0.81x |
-| minilua (Lua 5.1 running mandelbrot) |   3.52s | **2.64s** |     2.69s |      2.83s |     2.99s |    0.88x |
-|                                bzip2 |   2.56s |     1.44s | **1.39s** |      1.42s |     1.69s |    0.82x |
-|             **19 benchmarks, total** | 128.67s |    65.70s |    55.36s | **54.12s** |    62.08s |    0.87x |
+|   Benchmark (Linux x86-64, Dec/2026) |     gcc |   gcc -O1 |   gcc -O2 |    gcc -O3 |        C² | gcc / C² | compiling |
+|-------------------------------------:|--------:|----------:|----------:|-----------:|----------:|---------:|----------:|
+|                                array |   5.50s |     1.81s |     1.80s |  **0.51s** |     1.63s |    0.31x |      2 ms |
+|                         binary-trees |   2.43s |     2.19s |     1.86s |  **1.80s** |     1.83s |    0.98x |      3 ms |
+|                                  fib |   2.62s |     1.52s | **0.52s** |      0.59s |     0.80s |    0.65x |      1 ms |
+|                      funnkuch-reduce |   2.34s | **2.02s** |     2.14s |      2.43s |     2.15s |    0.94x |      3 ms |
+|                                 hash |   4.71s |     3.90s |     3.95s |      3.95s | **3.68s** |    1.06x |      6 ms |
+|                                hash2 |   7.07s |     3.86s |     3.75s |  **3.44s** |     4.40s |    0.78x |      6 ms |
+|                             heapsort |   7.89s |     8.12s |     5.54s |      5.29s | **4.89s** |    1.08x |      2 ms |
+|                                lists |   6.84s |     3.27s |     2.99s |  **2.78s** |     3.29s |    0.84x |      4 ms |
+|                           mandelbrot |   5.47s |     2.61s | **2.52s** |  **2.52s** |     2.73s |    0.92x |      2 ms |
+|                               matrix |  16.52s |     5.71s |     2.50s |  **2.49s** |     2.85s |    0.87x |      2 ms |
+|                          method-call |   3.26s |     2.92s | **2.81s** |      3.16s |     3.79s |    0.74x |      2 ms |
+|                                nbody |   7.43s |     2.25s | **2.24s** |      2.45s |     2.27s |    0.99x |      4 ms |
+|            particles (struct locals) |  10.61s | **1.66s** |     1.75s |      1.74s |     1.85s |    0.90x |      2 ms |
+|                                sieve |  10.42s |     2.12s | **1.74s** |  **1.74s** |     1.76s |    0.99x |      2 ms |
+|           smallpt (structs by value) |  13.59s |     5.40s |     4.41s |  **4.07s** |     4.35s |    0.94x |     10 ms |
+|                        spectral-norm |   8.45s | **4.18s** | **4.18s** |  **4.18s** |     4.39s |    0.95x |      3 ms |
+|                               strcat |   4.95s | **4.08s** |     4.32s |      4.33s |     5.01s |    0.81x |      2 ms |
+| minilua (Lua 5.1 running mandelbrot) |   3.51s | **2.63s** |     2.68s |      2.79s |     2.87s |    0.92x |    216 ms |
+|                                bzip2 |   2.55s |     1.43s | **1.39s** |      1.40s |     1.63s |    0.85x |    128 ms |
+|             **19 benchmarks, total** | 126.16s |    61.68s |    53.09s | **51.66s** |    56.57s |    0.91x |    398 ms |
 
 </details>
 
@@ -460,12 +464,12 @@ in order; a test whose `.expecterr` has an error is meant not to compile.  Our o
 
 | Suite | Tests | Windows | Linux | Notes |
 |---|---|---|---|---|
-| `c2-tour` | 68 | 100% | 100% | the [tour/ demos](../tour/): each must compile and exit with 0 (the 3 SDL3 ones are skipped) |
-| `c2-book` | 98 | 100% | 100% | the [book's examples](LANGUAGE.md) and the [quick reference's](QUICKREF.md): each must print what it shows; and both documents through `c2 --each` |
-| `tests/c2` | 278 | 100% | 100% | C² features and runtime (`// shape:` lines: the code's size, its checks, its loops; `NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal; `pkg_local.py`: `c2 pkg` on a GitHub of files; `c2 --self-test`) |
-| `tests/c2-errors` | 122 | 100% | 100% | C² compile errors and warnings |
+| `c2-tour` | 71 | 100% | 100% | the [tour/ demos](../tour/): each must compile and exit with 0 (the 3 SDL3 ones are skipped) |
+| `c2-book` | 104 | 100% | 100% | the [book's examples](LANGUAGE.md) and the [quick reference's](QUICKREF.md): each must print what it shows; and both documents through `c2 --each` |
+| `tests/c2` | 311 | 100% | 100% | C² features and runtime (`// shape:` lines: the code's size, its checks, its loops; `NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal; `pkg_local.py`: `c2 pkg` on a GitHub of files; `c2 --self-test`) |
+| `tests/c2-errors` | 149 | 100% | 100% | C² compile errors and warnings |
 | `tests/c2-abi` | 548 checks (460 on Windows) | 100% | 100% | host ⇄ script calls, typed host symbols, `C2_load`, a script compiled ahead of time |
-| `tests/c2-reload` | 398 checks | 100% | 100% | hot reload and crash containment, in JIT, interpreter and lazy modes; threads |
+| `tests/c2-reload` | 410 checks | 100% | 100% | hot reload and crash containment, in JIT, interpreter and lazy modes; threads |
 | `tests/c2-debug` | 13 | 100% | 100% | `-g` crash reports: the call stack printed must be the expected one |
 | `tests/andrewchambers_c` | 67 | 100% | 100% | |
 | `tests/lacc` | 266 | 100% | 100% | C89 to C11 and GCC's keywords; 8 skipped (`NAME.skip`): variable-length arrays past the first dimension, printf's `%p`, undefined conversions |

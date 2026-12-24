@@ -9,50 +9,38 @@ step); the machinery underneath changes.  In this order (done Dec/2026: step 1, 
 compile, its memory in reused chunks; step 2, a tuple's list read directly, the full syntax tree postponed;
 step 4: the runtime on demand, its snapshot's first half, deferred bodies skipped in the text; names' cost;
 threads; the self-test at build time; tests of the code's shape; now: our own IR):
-- **Our own small IR between the tree and MIR** (L): destroying locals and running defers on the ways out
-  as one pass (today spread through statement emission: the shared and chained unwind pieces); dropping
-  repeated stale-container checks (`__c2_cread_`); copy propagation; inlining small functions and loop work
-  MIR doesn't do (bench: fib 0.32x, sieve 0.48x, nbody 0.49x of cc -O2).  Dec/2026, measured: MIR
-  already inlines direct calls of up to 50 instructions (a small `add` in a loop: no cost); its
-  `inline` call (up to 200) made a call-heavy loop slower (1.53 to 1.90 s), and gcc ran it in 0.21 s.
-  The machine code of sieve and fib is close to the MIR given (fib's one call goes through a thunk);
-  what's missing is what MIR doesn't do: loop-invariant code motion (matrix: `m1[i]` and the
-  `ext32` of `i` and `j` again each time round the inner loop), keeping a global's address out of a
-  loop (hoisting it to the function's entry: sieve 4% faster, nbody 13% slower, so only a loop's
-  preheader will do), real inlining.  Those want the IR: its loops, not single-pass text.
-  Begun Dec/2026: (1) the IR: a function's code is kept (IrIns: code and operands, labels, text mode's
-  locals) and goes out to MIR at its end (`ir_flush`), the same either way (`-S` unchanged, compile ~1%
-  more instructions); (2) its first pass, `ir_licm`: loops found from c2's rotated shape (a label, the
-  last branch back to it, nothing outside jumping in), what's invariant and worth a register (loads,
-  multiplies, conversions, floating point, and what they need) moved before it once (matrix 0.57x to
-  0.72x, heapsort 0.94x to 1.04x; total 0.79x to 0.82x); (3) copy propagation, `ir_copyprop`
-  (shorter MIR, the same speed: MIR's allocator had joined most copies).  Looked at and not worth it
-  now: a pass for repeated stale checks (`__c2_cread_`: indexing has none, a for's condition and a
-  for-each have one each already; they're left at method calls), common subexpressions in a block
-  (MIR's CSE does them: matrix's two `ext32 k` are one `movslq`).  What's left of the gap is MIR's
-  back end: fib's call through a thunk, sieve's byte loop (gcc unrolls and widens it), nbody's
-  floating point.  Then (4) common subexpressions in a block, (5) dead code, (6) innermost loops'
-  int counters kept 64-bit (matrix 0.72x to 0.85x; the 16 benchmarks 0.83x); (7) small innermost
-  loops unrolled four times (sieve 0.49x to 0.59x); (8) a recursive function's self call compiled into
-  it, three levels (fib 0.35x to 0.52x; two levels were slower than one: MIR's allocation); (9) loads
-  kept across stores into other globals (nbody 2%).  What's left of the gap is MIR's own: nbody and
-  particles call `sqrt` (MIR has no square-root instruction: a call, with every xmm register saved around
-  it; gcc: one `sqrtsd`), fib and method-call pay for calls (MIR's go through a thunk), sieve's stores
-  through a constant address (`movabs` each time).  Done since: MIR's `dsqrt` / `fsqrt` (nbody 0.55x
-  to 0.83x).  The other targets have them too, and the pull request is ready (3rd/mir-patches/).  Dec/2026,
-  measured, against what's said above: calls through a thunk cost fib nothing (once linked, MIR makes
-  direct calls direct); only calls through a function's pointer take the extra jump (method-call 8%), and
-  storing the function's own address instead has to reach every address held (code, static tables,
-  `C2_get`, `[[persist]]`, the REPL's later links) or `f == g` breaks: not worth it.  fib: deeper than three
-  levels gains nothing (4 to 8: 1.01 to 1.08 s): registers run out; gcc without inlining takes 1.78 s, c2
-  1.02.  sieve: mostly branches mispredicted in short loops.  Done: float constants out of loops, one
-  test per four rounds.  A single benchmark's time moves ~5% with where its code lands: compare medians over
-  a few paddings.  Next here: (f)
-  the ways out (destructors, defers) compiled once each and shared by every exit, in the IR (today a
-  defer is compiled again at each exit; a function's code size and compile time, not its speed: (L),
-  each exit kind needs its own end of the chain); (g) the stale checks need facts along paths
-  (`a` not null here) the IR doesn't keep yet: not worth it alone.  A temporary written twice (?:'s result) or a
-  named variable never moves now: the pass has no dataflow yet, only "written once in the function".
+- **C²'s optimizer: what's left** (M each) *(MR)*.  A function's code is kept (`IrIns`) and goes through c2's own passes at
+  its end (`ir_flush`) before MIR allocates registers and writes the machine code.  Done: see CHANGELOG.md, 1.0.3 to 1.0.5.
+  Against `gcc -O2` (Dec/2026, README.md's table): fib 2.3 times its time, method-call 1.35 (nothing left in its code), hash2 1.17,
+  bzip2 1.17 (1.10 without the time it takes to compile), strcat 1.16, smallpt 1.11, minilua 1.1 (1.27 where it
+  landed for that table), the rest up to 1.10; four are faster than gcc's.  In order of what they should give:
+  1. bzip2: its sort (10% behind gcc's) keeps more in registers than there are; `sendMTFValues` (27% behind);
+  2. a loop's counter gone when only its test needs it, after `ir_reduce` made pointers; unsigned counters;
+  3. small integer `?:` (min, max) without a branch (MIR has no cmov; worth it for data no one can guess only);
+  4. 64-bit `/` by a constant (MIR has no high half of a product);
+  5. an algebra table (ir has 1082 rules: `(x + 1) + 2`, `x & 255 & 15`...); constants through branches;
+  6. the ways out (destructors, defers) compiled once and shared by every exit: size and compile time, not speed (L); repeated
+     stale checks (`__c2_cread_`): they need facts along paths (`a` isn't null here).
+- **What the optimizer's measurements taught** (Dec/2026), so as not to try again:
+  - Where the code lands moves a time more than most passes: minilua takes 2.7 to 3.4 s when `luaV_execute` moves by a few
+    bytes, a loop with branches on random data 0.8 to 1.4 s.  It's the branch predictor; keeping branches off 32-byte lines
+    changed nothing.  Compare medians over 16 places (`nop`s before the function), not one run.
+  - Inlining a static function called from one place: up to 80 instructions, most of the gain; up to 600, start-up and compile
+    time grow (15% with `-eager`) and nothing more is gained: the caller runs out of registers.
+  - A recursive function's calls to itself inlined: three levels, sharing one sum (one register each was too many).
+    Two are slower, and four to twelve gain nothing.
+  - A branch whose result makes an address must stay a branch (heapsort: 3x slower without), and a loop's end that reads
+    memory isn't copied (`p = p->next`: hash2 slower).
+  - Outer loops' counters aren't kept in 64 bits: held through the inner loop, they cost it a register (matrix 50% slower).
+  - Calls through MIR's thunk cost nothing once linked; only those through a function's pointer jump twice (method-call 8%).
+    Storing the function's own address would have to reach every copy of it (tables, `C2_get`, `[[persist]]`, the REPL), or
+    `f == g` breaks.
+  - Local arrays in one block instead of a register each: four registers less in bzip2's sort, and no gain.  Its time was elsewhere.
+  - `maxsd` in `if (x > m) m = x;`: 3 times slower than the branch, as each round waits for the last one's m.
+  - `--stats` counts allocations: right for the compile time, not for a run's (binary-trees 5 times slower).
+  - A pass that moves a value has to ask where else the variable lives.  Keeping a counter in 64 bits broke one that goes on
+    from one run of the inner loop to the next (`b[j++]` in two loops): the test suite found it, the random programs couldn't,
+    as they had no such counter.  A new pass wants its shape in the generator first (`tests/fuzzgen.py` has these since).
 - **The runtime compiled once** (M): runtime/*.c2 are compiled again on every run (runtime_2611's largest
   functions are serial.c2's `call_text`, `ev_primary`, `load`).  Cache it per runtime version, or generate a
   function only when first called by default.  Dec/2026: heap.c2's allocator slots' functions compiled
@@ -136,8 +124,7 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   program, determinism (`-det`), debug hooks, function lists, diagnostics.  Open:
   - **A real sandbox** (L): safe mode + a capped arena + an instruction/time budget (a counter on loop
     back-edges and calls, like Lua's count hook).
-  - **Faster code** (L): MIR is about half of `gcc -O2` on some code (ed25519: 12 ms vs 6).  Inlining
-    small functions in C² itself (before MIR) is the cheapest lever.
+  - **Faster code**: ed25519 took 12 ms against `gcc -O2`'s 6 then; not measured again since C² has its own optimizer.
   - **Ahead of time (`c2 -C`)** (S): say in the output's header that `c2_rt.c` needs `-std=c11`
     (`timespec_get`) and coroutines `minicoro.h` on the include path; run the tour both ways in `make test`.
   - **WASM** (M): `-C` output through emscripten, plus minicoro's WASM backend; a demo settles it.
@@ -171,8 +158,6 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   - To check: c2 on the PATH (or its place in a setting); Windows' firewall prompt (localhost shouldn't).
   - Besides: native JIT frames for gdb would need MIR to emit DWARF/PDB (not soon; `c2 -C` output with
     `#line` already works in gdb).
-- **[[math(fast)]]** (M): faster math functions where there are (SIMD over arrays, approximations with a
-  stated error, the CPU's instructions); today it warns and uses the C library's.
 - **The runtime inside c2**: one file to ship, the runtime always matching the compiler.  A generated
   `runtime_embed.c` (each `runtime/*.c2` as a string, ~130 KB, committed so `cl c2.c` keeps working); a
   `runtime/` folder on disk wins, else the built-in copy; messages name `<runtime>/string.c2:42`;
@@ -264,14 +249,20 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   Kept instead: destructuring and for-each write the C they stand for and read it (as a macro would);
   generics keep their bodies as text, read again per version (as templates are).
 - **A less trusted MIR** (L), for 1.0.5 *(MR)*: MIR miscompiled three times at `-O2` (3rd/mir-patches/0001 to 0003),
-  both in optional passes.  (1) A fuzzer for all of C² (-O0, -O2, -i, gcc), in CI on the three OSes; (2) value
-  numbering and loop motion in our own IR, then MIR's off, if the benchmarks hold (at `-O1` smallpt.c takes
-  12.1 s, not 5.6); (3) 3rd/mir* as our fork.
+  both in optional passes.  (1) A fuzzer for all of C² (-O0, -O2, -i, gcc), in CI on the three OSes; (2) done in 1.0.5: MIR's SSA
+  form and every pass on it are off where `ir_ssa` ran; left: jumps, coalescing, registers, machine code; (3) 3rd/mir* as our fork.
 - **What the imported tests found** (Dec/2026, tests/{rcc,tcc,cpp}/*.skip) *(MR)*, and is left.  Not reported: a struct, enum
   or member defined twice, a function redeclared otherwise, `void` variables, static after non-static, duplicate
   `_Generic` types.  Not taken: VLAs of two variable dimensions, `__label__`, zero-size arrays, `cleanup` in a function
   with `goto`.  Ignored, with a warning: `packed`, `aligned`, `alias`, `mode`, `vector_size`, `musttail`.  `setjmp` /
   `longjmp` are the host's, with a warning.
+- **From a review of C² by its first big port** (Dec/2026), what is left:
+  - **A warning for big copies** (S): `-v`, or a warning, for a copy of a struct with containers that nobody asked for (`Team u = t;`).
+  - **Nested functions** see no locals of the function around them, by design: the error should say so, by the variable's name.
+- **Small structs passed by value on Linux and macOS** (M): `noise((vec3){x, y, z})` writes three floats and the call reads them
+  back 8 bytes at a time, which waits for the writes: a loop of such calls takes 1590 ms, 944 with three floats as arguments
+  (gcc -O2: 1200 both ways).  Either pack two floats in a register (`unpcklps`) at the call, or give functions never called through
+  a pointer their members as arguments.  On Windows (a pointer to a copy) it costs nothing.
 - **Virtual memory for the runtime** *(MR)*, from gingerbill's "Memory Allocation Strategies", part 8 (gingerbill.org, 11/Dec/2026):
   take addresses first (reserve), memory as it is used (commit).  By value for us:
   - `arena_allocator(NULL, size)` (S): an arena that grows and never moves.  Ours has a buffer of a fixed size, the caller's.
@@ -286,20 +277,32 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
 - **OpenMP, the rest** (S each), if missed; `parallel for` is done in 1.0.4 *(MR)*.  `#pragma omp parallel { ... omp for ... }` (a
   team that goes from loop to loop), `sections`, `task`; `omp_get_thread_num()` and its like from `<omp.h>`; `threadprivate`
   (today it makes every loop of the file plain); `atomic` as one instruction, not a lock; `for (string s : names)` (a pointer, `for (auto *s : names)`, runs in parallel).
-- **Optimizations to add** (M each), for 1.0.5 *(MR)*: from reading github.com/dstogov/ir and MIR; the gain is c2's time with the
-  source changed by hand to what the pass would leave (x86-64, a loop over 4096 ints):
-  1-3. done in 1.0.4: fill and copy loops, `if (x) n++` without a branch, `/` and `%` by a constant.  Left of them: pointer
-     loops (`*p++ = 0`), small `?:` (min, max, cmov: MIR has none), 64-bit division (no high half of a product in MIR).
-     A branch whose result makes an address must stay (heapsort: 3x slower without);
-  4. a value only one branch uses, computed in it (sinking; ir's global code motion): 2.1x;
-  5. done in 1.0.4 (`ir_reduce`).  Left: the counter gone too, when only the loop's test needs it; unsigned counters;
-  6. x86's own instructions (MIR's patterns): `rol`, `add [mem], reg`;
-  7. done in 1.0.4 (`ir_unswitch`).
-  Then: an algebra table (ir has 1082 rules: `(x + 1) + 2`, `x & 255 & 15`...) and constant propagation through branches.
-  SSA form is there since 1.0.4 (`ir_ssa`), and with it 4 for what one branch uses, and part of the constants and the algebra
-  (`ssa_simplify`).  Next: 6, and MIR at its -O1 behind it: all of minilua compiled 16% sooner, but loops of doubles run
-  up to 3 times slower (particles), which has to be understood first.
-- **Other backends** (L), for 1.0.5 *(MR)*: MIR stays the default; others are compiled in with a make flag
+- **WebAssembly**, wanted (Dec/2026).  In order:
+  1. By C: done but for the edges (1.0.5): `c2 -C -b --target wasm`, then `emcc -sMEMORY64=1` (64-bit pointers, as
+     browsers have them since 2025).  tests/wasm.py: 180 of tests/c2 pass with emscripten 3.1.6 (2022), and 71 random programs.  Its time is
+     1.6 to 4 times the JIT's (fib: 0.7).  Left:
+     - (S) Safari: `-sMEMORY64=2` until its 64-bit memory (in Technology Preview 251) is in a release; then drop 2 from the docs and wasm.py.
+     - (S) coroutines (`-sASYNCIFY`: minicoro has emscripten's fibers), threads (`-pthread`, SharedArrayBuffer);
+     - (S) `struct stat` as musl has it, not Linux's.
+  2. (L) `c2 -wasm prog.wasm`: a module from c2's IR, without other tools.  Our IR has what's needed (typed registers: locals;
+     loads and stores with a displacement; calls by prototype, with true types since 1).  New: control flow without goto (blocks and
+     loops, from the dominators that `ir_ssa` has; a loop entered in two places: a dispatch variable), a stack in memory for
+     locals whose address is taken, function pointers as table indexes, `<stdio.h>` on WASI or JavaScript.
+  3. (M, after 2) c2 itself in a browser: c2.h compiled by 1, which makes modules by 2 and starts them (no JIT memory there, and
+     MIR's interpreter calls C through machine code made on the spot, so `-i` isn't a way): a playground, the tour live.
+- **Compiling many scripts at once in a host** (S), looked at in Dec/2026 (an editor with 17 plugins, four compiling at a time).  A host's
+  `C2_compile` makes the machine code of every function, and -g doubles it.  `C2_set_lazy(c2, 1)` and `C2_runtime(c2, 2)` take the 17
+  from 3.5 s to 0.7 s; MIR's allocations and protection changes are done (1.0.5).  Left: lazy, or at least the runtime on demand, as
+  the default for hosts; the thunks `eval` calls (a third of the code of such a plugin) only when asked for.
+- **A shadertoy app** (M), an idea (Dec/2026), not started: a small `.c2` program that `#import`s SDL3 (loaded at run time) and
+  implements Shadertoy's inputs (`iResolution`, `iTime`, `iMouse`, `iChannel0..3`, `mainImage`), to open and write shadertoys: a text editor
+  over the picture, its background transparent, the shader compiled again as you type (the last one that compiled stays on while the text
+  has an error, shown at its line).
+- **`try { } catch (e) { }`** (M), postponed (Dec/2026): a block form of `try expr else ...`, for code that isn't one expression.
+- **Arrays that check their bounds by default** (S), postponed (Dec/2026): strings do; `array(T)` and `T[N]` only under `-gg`.  To
+  measure first: the benchmarks with the checks on, and how many the optimizer can drop (`for (i < a.count())`).
+- **`f(a, b ... x)`** (S to M), postponed (Dec/2026): think again how a call names the parameters it skips or repeats.
+- **Other backends** (L), postponed (Dec/2026: c2's own optimizer first) *(MR)*: MIR stays the default; others are compiled in with a make flag
   (`make BACKENDS="ir qbe"`: `-DC2_BACKEND_IR`...) and picked with `c2 -backend ir`.  The seam is `ir_flush` /
   `ir_out`: a function's IR, whole.  MIR keeps the data, imports, linking, thunks and `-i`; a backend gives a
   function's code and the thunk points at it, and a function it can't do (long double, a struct's ABI) stays

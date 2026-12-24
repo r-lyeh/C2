@@ -1,0 +1,3 @@
+#import "b"
+[[export]] int size() { return 7 * b.size(); }
+[[export]] int both7() { return size(); }

@@ -14,6 +14,21 @@ been sent upstream.  When updating a library, keep these unless upstream has the
 | `mir.c`, `mir-gen.c` | build guards at the top (NDEBUG, gcc's `no-tree-sra`, char signed), `return NULL` after an assert | ours: c2's build |
 | `mir-x86_64.c` | Windows lazy-generation stub: address offsets, and stack alignment at the hook call | upstream since Dec/2026 (ccdb2e4): ours dropped |
 | `mir-gen-aarch64.c` | Apple `va_start` skips the named arguments passed on the stack | upstream since Dec/2026 (b61570d): ours dropped |
+| `mir-gen.c`, `mir.h` | `MIR_VALUES_DONE` (`max_opt`): no SSA form and its passes for a function c2 optimized: `MIR_simplify` keeps its addresses whole, `split_addresses` splits those the target can't take | ours |
+| `mir.h`, `mir.c`, `mir-interp.c`, `mir-gen-x86_64.c` | `ROL`, `ROLS` (rotate left) and `TBEQ`, `TBEQS`, `TBNE`, `TBNES` (branch on op1 & op2), x86-64 and the interpreter | ours |
+| the same and `mir-gen-aarch64.c` | `ROR`, `RORS` (rotate right) and `FBNLT`, `DBNLT`, `FBNLE`... `DBNGE` (branch when not <, <=, >, >=: so when unordered too), x86-64, aarch64 and the interpreter | ours |
+| the same | `FMIN`, `DMIN`, `FMAX`, `DMAX` (a < b ? a : b, a > b ? a : b; NaN and -0 as in C), x86-64, aarch64 and the interpreter | ours |
+| `mir-gen.c` | `remove_zero_extensions`: `uext32` of a value whose definitions all leave zeros in the upper half (x86-64, aarch64) is a move, which coalescing removes | ready: patch 0016 below |
+| `mir-code-alloc-default.c` | Windows: `VirtualFree` with `MEM_RELEASE` needs a size of 0: generated code was never freed | ready: patch 0017 below |
+| `mir.c`, `mir.h`, `mir-gen.c` | `MIR_set_code_batch`: pages of code become writable once per link; code holders of at least 64 KB | ready: patch 0018 below |
+| `mir-gen.c` | the cost of splitting live ranges is counted in executions, as what it's compared with | ready: patch 0019 below |
+| `mir-gen-x86_64.c`, `mir.c` | float and double constants stay immediates: read from the constant pool where they're used (0.0: `pxor`); loops aligned to 16 bytes | ours |
+| `mir.h`, `mir.c`, `mir-interp.c`, `mir-gen-x86_64.c`, `mir-gen-aarch64.c` | `FFLOOR`, `DFLOOR`, `FCEIL`, `DCEIL`, `FTRUNC`, `DTRUNC` (`roundss`/`roundsd`, needs SSE4.1; `frintm`, `frintp`, `frintz`) | ours |
+| `mir-gen.c` | `coalesce`: a float that doesn't live across calls isn't joined with one that does, where no FP register is saved by the callee | ours |
+| `mir-gen.c` | `combine_rmw`: `[m] = [m] op x` is one instruction (x86-64) | ours |
+| `mir-gen.c` | `obsolete_var_p`: a load is combined past other reads of its address's register | ready: patch 0015 below |
+| `mir.c` | in a function c2 optimized, only callees of up to 20 instructions are inlined: c2 inlined before it | ours |
+| `mir-gen.c` | `set_bb_weights`: a `switch`'s weight divided between its cases | ready: patch 0014 below |
 | `stb_sprintf.h` | a NaN prints without its sign | ours: x86's default NaN is negative, ARM's positive |
 | `minicoro.h` | none: v0.2.0 as released | |
 | `zloc.h` | none (C² supplies the missing functions in `runtime/tlsf.c2`) | not yet: issue 3 below (peterigz/zloc) |
@@ -56,6 +71,8 @@ Each applies alone.
   called through its own main (C²'s is in tests/c2-reload, `[interp]`: it passes on Windows with the fix).
 - `0005-x86_64-Windows-touch-each-page-when-the-stack-grows-.patch`: more than a page of locals could be an access violation
   on Windows, which grows a stack one guard page at a time (C²'s tests pass on Windows with it, Dec/2026).
+- `0017-Windows-free-the-pages-of-generated-code.patch`: `MIR_finish` left all the generated code of a context mapped: a leak for
+  a program that compiles again and again.  From the documentation of `VirtualFree`; not yet run on a real Windows.
 
 **The generator crashes, or refuses valid code:**
 
@@ -78,6 +95,18 @@ Each applies alone.
   one memory operand: 1.3 times slower than of a parameter.
 - `0012-x86_64-no-false-dependency-in-the-result-of-a-compar.patch`: `x = a < b` waited for the old
   value of x: conditional sums 1.8 times slower.
+- `0014-mir-gen-divide-the-weight-of-a-switch-between-its-ca.patch`: (send it before 0011) the register allocator took a small
+  loop in one case of an interpreter's `switch` for hotter than the interpreter's loop: minilua 12% faster with c2m (3.48 s,
+  3.07; the same over 16 places of the code in memory).
+- `0016-mir-gen-remove-zero-extensions-of-32-bit-results.patch`: an unsigned 32-bit index isn't extended again when what
+  computes it has zeroed the upper half already: hash2 12% faster with c2m.
+- `0015-mir-gen-combine-a-load-past-other-reads-of-its-addre.patch`: a load is part of the
+  instruction that uses it when what is between them only reads the register of its address: spectral-norm 7% faster with c2m,
+  the other benchmarks within 3% either way.
+- `0018-MIR_set_code_batch-make-pages-of-generated-code-writ.patch`: 97 thousand `mprotect` calls, 14 thousand now, for c2m -eg
+  compiling itself; on Windows each one makes the process's other threads wait.  The same output on c-tests/new and lacc (-eg, -el, -eb).
+- `0019-mir-gen-count-the-cost-of-splitting-live-ranges-in-e.patch`: loop levels were compared with numbers of executions, so
+  a split in an inner loop looked almost free: minilua 6.5% faster with c2m, the other benchmarks within 2% either way.
 - `0013-Add-FSQRT-and-DSQRT.patch`: the instructions on all five targets (x86_64, aarch64, ppc64, riscv64,
   s390x), the interpreter, mir2c, MIR.md, and c-tests/mir/sqrt.mir (exact results, the same register in
   and out, a NaN for a negative argument).  Run on x86_64 (`-ei`, `-eg` at `-O0`/`-O3`, `-el`, `-eb`,

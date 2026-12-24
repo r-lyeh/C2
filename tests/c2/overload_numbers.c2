@@ -1,0 +1,15 @@
+// a number that fits several overloads by conversion: the one of its kind that loses nothing
+struct Num { double v; };
+[[operator+]] void add(Num a, i64 b) { printf("i64 "); }
+[[operator+]] void add(Num a, double b) { printf("double "); }
+[[operator-]] void sub(Num a, int b) { printf("int "); }
+[[operator-]] void sub(Num a, i64 b) { printf("i64 "); }
+[[operator-]] void sub(Num a, double b) { printf("double "); }
+void p(i64 a) { printf("i64 "); }
+void p(double a) { printf("double "); }
+int main() {
+    Num n = {1}; u8 c = 1; u32 u = 1; size_t z = 1; i64 k = 1; float f = 1;
+    n + 1; n + c; n + u; n + z; n + k; n + f; n + 1.5; puts("");
+    n - 1; n - c; n - u; n - z; n - k; n - f; n - 1.5; puts("");
+    p(1); p(c); p(u); p(k); p(f); p(1.5); puts("");
+}

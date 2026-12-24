@@ -1,0 +1,1 @@
+:1: error: a [[tagged]] union needs a name: [[tagged]] union Value { ... };

@@ -1,0 +1,4 @@
+static int count = 10;
+static int bump() { return count += 5; }
+[[export]] struct Mob { int id = bump(), hp = 20; string s = f"mob{count}"; };
+[[export]] struct Nest { Mob m = {.hp = 3}; array(Mob) all; };

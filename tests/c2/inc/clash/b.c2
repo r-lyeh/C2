@@ -1,0 +1,13 @@
+[[export]] int count = 20;
+[[export]] struct P { string y; };
+[[export]] int P_len(P *p) { return p->y.len(); }
+[[export]] int P_twice(P *p) { return 2 * p->len(); }
+[[export]] enum Kind { Tiny, Small = 7, Huge };
+[[export]] typedef const char *id;
+[[export]] struct Same { float x,
+                          y; };
+[[export]] int size() { count++; return 2; }
+[[export]] int both() { return size() + count; }
+[[export]] float sy(Same s) { return s.y; }
+[[export]] int show(P *p) { return 1000 + p->y.len(); }
+[[export]] int width() { return -size(); }

@@ -1,0 +1,6 @@
+// a name that two imported modules export: which one?
+#import "../c2/inc/clash/a"
+#import "../c2/inc/clash/b"
+int main() {
+    return size();
+}

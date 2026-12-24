@@ -1,0 +1,8 @@
+// overloads of one name in several modules, the program and C: a call takes the best of those its file sees
+#import "inc/mix/v1"
+#import "inc/mix/v2"
+void show(V v, V w = 0) { printf("%d %d\n", v.a, w.a); }
+int mix(int a, int b) { return 1000; }
+int main() { show("abc"); show(7, "x"); show(true); show(0);
+  printf("%g %d %d %d\n", mix(1.0, 2.0), mix(V(3LL), V(4LL)).a, mix(1, 2), uses(5));
+  printf("%d %d %g %d\n", abs(-4), abs(V(-5LL)).a, sqrt(16.0), root(81)); }

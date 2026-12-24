@@ -1,0 +1,1 @@
+:2: error: goto back into a block that has ended, past a defer or a variable that owns memory

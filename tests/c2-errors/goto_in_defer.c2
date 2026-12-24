@@ -1,0 +1,1 @@
+int main() { defer { goto l; } l: return 0; }

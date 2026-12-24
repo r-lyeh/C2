@@ -283,7 +283,7 @@ sq . 1/1
 ## More attributes
 
 `[[nodiscard]]` `[[deprecated("why")]]` `[[unclear]]` (no zeroing) `[[unroll(4)]]` `[[tail]]`
-`[[complete]]` (every argument given) `[[inline]] for (f : T.fields())` `[[suffix]]` (a unit: `10km` is `km(10)`) `[[name("x")]]` `[[comment("x")]]` `[[math(precise|libc|fast)]]`
+`[[complete]]` (every argument given) `[[inline]] for (f : T.fields())` `[[suffix]]` (a unit: `10km` is `km(10)`) `[[name("x")]]` `[[comment("x")]]` `[[math(precise|libc)]]`
 `[[persist]]` (kept across reloads) `[[operator[]]]` `[[operator==]]` ... `__VA_OPT__` `#embed`
 `#export MACRO` (a header's macros stay home) `#pragma comment(lib, "SDL3")` `__C2__` `__C2C__`
 `[[allocator(a)]]` (a container's, string's or `#import`'s own)

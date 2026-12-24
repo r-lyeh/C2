@@ -101,7 +101,8 @@ size_t up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
         u64 h = 0x84222325cbf29ce4ull;
         for (int i = 0; i < t.count; i++) {
             const c2field *f = &t.fields[i];
-            if ((f.flags & C2_SKIP) || !f.type) continue;
+            if ((f.flags & C2_SKIP) || !f.type || !field_held(t, p, i)) continue;
+            if (f.flags & C2_CASE) h = combine(h, hash64((u64)i));
             if (f.bits) {
                 u64 u = (u64)int_of(f.type, (const char *)p + f.offset);
                 h = combine(h, hash64((u >> f.bitpos) & ((1ull << f.bits) - 1)));
@@ -163,6 +164,8 @@ size_t up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
         for (int i = 0; i < t.count; i++) {
             const c2field *f = &t.fields[i];
             if ((f.flags & C2_SKIP) || !f.type) continue;
+            if (field_held(t, a, i) != field_held(t, b, i)) return false;
+            if (!field_held(t, a, i)) continue;
             if (f.bits) {
                 u64 x = (u64)int_of(f.type, (const char *)a + f.offset), y = (u64)int_of(f.type, (const char *)b + f.offset);
                 u64 m = ((1ull << f.bits) - 1) << f.bitpos;

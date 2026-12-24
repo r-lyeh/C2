@@ -1,0 +1,2 @@
+[[tagged]] union V { int a; float b; };
+int main() { V v; switch (v) { case c: break; } }

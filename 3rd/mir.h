@@ -100,7 +100,10 @@ typedef enum {
   REP3 (INSN_EL, F2I, D2I, LD2I),    /* Float or (long) double to integer conversion */
   REP6 (INSN_EL, F2D, F2LD, D2F, D2LD, LD2F, LD2D), /* Float, (long) double conversions */
   REP5 (INSN_EL, NEG, NEGS, FNEG, DNEG, LDNEG),     /* Changing sign */
+  REP4 (INSN_EL, FMIN, DMIN, FMAX, DMAX), /* C²: a < b ? a : b, a > b ? a : b (x86-64, aarch64) */
   REP2 (INSN_EL, FSQRT, DSQRT),                     /* C²: square root (one instruction on x86-64, aarch64) */
+  /* C²: rounding down, up and to zero (x86-64 with SSE4.1, aarch64, the interpreter): */
+  REP6 (INSN_EL, FFLOOR, DFLOOR, FCEIL, DCEIL, FTRUNC, DTRUNC),
   REP4 (INSN_EL, ADDR, ADDR8, ADDR16, ADDR32), /* reg addr in natural mode or given integer mode */
   /* 3 operand insn: */
   REP5 (INSN_EL, ADD, ADDS, FADD, DADD, LDADD),              /* Addition */
@@ -110,6 +113,7 @@ typedef enum {
   REP4 (INSN_EL, MOD, MODS, UMOD, UMODS),                    /* Modulo */
   REP6 (INSN_EL, AND, ANDS, OR, ORS, XOR, XORS),             /* Logical */
   REP6 (INSN_EL, LSH, LSHS, RSH, RSHS, URSH, URSHS),         /* Left and right shifts */
+  REP4 (INSN_EL, ROL, ROLS, ROR, RORS), /* C²: rotate left (x86-64 only), right (and aarch64) */
   REP5 (INSN_EL, EQ, EQS, FEQ, DEQ, LDEQ),                   /* Equality */
   REP5 (INSN_EL, NE, NES, FNE, DNE, LDNE),                   /* Inequality */
   REP7 (INSN_EL, LT, LTS, ULT, ULTS, FLT, DLT, LDLT),        /* Less then */
@@ -128,6 +132,9 @@ typedef enum {
   REP7 (INSN_EL, BLE, BLES, UBLE, UBLES, FBLE, DBLE, LDBLE),
   REP7 (INSN_EL, BGT, BGTS, UBGT, UBGTS, FBGT, DBGT, LDBGT),
   REP7 (INSN_EL, BGE, BGES, UBGE, UBGES, FBGE, DBGE, LDBGE),
+  REP4 (INSN_EL, TBEQ, TBEQS, TBNE, TBNES), /* C²: branch when op1 & op2 is 0, or isn't (x86-64 only) */
+  /* C²: branch when not op1 < op2 (<=, >, >=): with a NaN too (x86-64 and aarch64 only) */
+  REP8 (INSN_EL, FBNLT, DBNLT, FBNLE, DBNLE, FBNGT, DBNGT, FBNGE, DBNGE),
   REP2 (INSN_EL, BO, UBO),   /* branch on overflow: prev insn should be an overflow insn */
   REP2 (INSN_EL, BNO, UBNO), /* branch on not overflow: prev insn should be an overflow insn */
   INSN_EL (LADDR),           /* put label address (2nd op) into the 1st op */
@@ -310,7 +317,8 @@ typedef struct MIR_func {
   char vararg_p;                  /* flag of variable number of arguments */
   char expr_p;                    /* flag of that the func can be used as a linker expression */
   char jret_p;                    /* flag of jcall/jret func, set up after MIR_func_finish */
-  char max_opt;                   /* C²: 0, or 1 + the generator's highest optimization level for it */
+  char max_opt;                   /* C²: 0, or 1 + the generator's highest optimization level for it, or: */
+#define MIR_VALUES_DONE 100     /* optimized already: no SSA form and its passes, addresses kept whole */
   VARR (MIR_var_t) * vars;        /* args and locals but temps */
   VARR (MIR_var_t) * global_vars; /* can be NULL */
   void *machine_code;             /* address of generated machine code or NULL */
@@ -439,7 +447,7 @@ static inline int MIR_FP_branch_code_p (MIR_insn_code_t code) {
           || code == MIR_DBNE || code == MIR_LDBNE || code == MIR_FBLT || code == MIR_DBLT
           || code == MIR_LDBLT || code == MIR_FBLE || code == MIR_DBLE || code == MIR_LDBLE
           || code == MIR_FBGT || code == MIR_DBGT || code == MIR_LDBGT || code == MIR_FBGE
-          || code == MIR_DBGE || code == MIR_LDBGE);
+          || code == MIR_DBGE || code == MIR_LDBGE || (code >= MIR_FBNLT && code <= MIR_DBNGE));
 }
 
 static inline int MIR_call_code_p (MIR_insn_code_t code) {
@@ -453,7 +461,8 @@ static inline int MIR_int_branch_code_p (MIR_insn_code_t code) {
           || code == MIR_BLES || code == MIR_UBLE || code == MIR_UBLES || code == MIR_BGT
           || code == MIR_BGTS || code == MIR_UBGT || code == MIR_UBGTS || code == MIR_BGE
           || code == MIR_BGES || code == MIR_UBGE || code == MIR_UBGES || code == MIR_BO
-          || code == MIR_UBO || code == MIR_BNO || code == MIR_UBNO);
+          || code == MIR_UBO || code == MIR_BNO || code == MIR_UBNO || code == MIR_TBEQ
+          || code == MIR_TBEQS || code == MIR_TBNE || code == MIR_TBNES);
 }
 
 static inline int MIR_branch_code_p (MIR_insn_code_t code) {
@@ -543,6 +552,10 @@ extern MIR_error_func_t MIR_get_error_func (MIR_context_t ctx);
 extern void MIR_set_error_func (MIR_context_t ctx, MIR_error_func_t func);
 
 extern MIR_alloc_t MIR_get_alloc (MIR_context_t ctx);
+/* Between MIR_set_code_batch (ctx, TRUE) and MIR_set_code_batch (ctx, FALSE), e.g. around MIR_link
+   with an eager generation interface, pages of generated code become writable once instead of twice
+   per each written piece of code.  Return the previous state.  */
+extern int MIR_set_code_batch (MIR_context_t ctx, int on_p);
 
 extern int MIR_get_func_redef_permission_p (MIR_context_t ctx);
 extern void MIR_set_func_redef_permission (MIR_context_t ctx, int flag_p);

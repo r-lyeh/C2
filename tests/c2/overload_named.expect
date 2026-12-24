@@ -1,0 +1,11 @@
+str x 2 0
+int 1 1 4
+ps q 3
+pi 2 3
+ns s 2 1
+nn 4 1 0
+ns s 2.5 0
+bs m 0 1
+bn 3 2 0
+str x 2 0
+int 3 1 9

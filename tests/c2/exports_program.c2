@@ -1,0 +1,19 @@
+// the program's own names against its modules' exports; a module that wraps one of the same name; generics per module
+#import "inc/clash/a"
+#import "inc/clash/b"
+#import "inc/clash/wrap"
+#import "inc/clash/gen_min"
+#import "inc/clash/gen_max"
+#import "inc/clash/hook"
+#import "inc/clash/hook_mine"
+int hook() { return 5; }                // [[weak]] ones are replaced, as ever
+struct P { double own; };
+enum Kind { Mine };
+int size() { return 5; }
+int main() {
+    P p = {1.5}; Kind k = Mine;
+    printf("%g %s %d %d %d %d\n", p.own, k.name(), size(), a.size(), b.size(), wrap.size());
+    b.P q; q.y = f"abc"; printf("%d %d %d\n", q.len(), wrap.both7(), a.count);
+    printf("%d %d %d\n", gen_min.pick(1, 2), gen_max.pick(1, 2), max3(1, 9, 3));
+    printf("%d\n", hooks());
+}

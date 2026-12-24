@@ -1,0 +1,17 @@
+// { ... } where the type is known: assigned, as an argument, as a parameter's default; arrays of constructor calls
+struct vec3 { float x, y, z; };
+vec3 vec3(float x = 1, float y = 2, float z = 3) { return (vec3){x, y, z}; }
+struct Box { vec3 lo, hi; string n; };
+struct S { int v[4]; string names[2]; array(int) xs; };
+vec3 g[] = {vec3(1, 2, 3), vec3(4, 5, 6)};
+void f(vec3 a = {}, vec3 b = {1, 2}) { printf("%g %g|", a.x, b.y); }
+void name(Box b) { printf("%s|", b.n); }
+int main() {
+    vec3 v; v = {5, 6}; printf("%g %g|", v.y, v.z); v = {v.y, v.x}; printf("%g %g|", v.x, v.y); v = {z: 7}; printf("%g %g|", v.x, v.z);
+    f(); f({3, 4}); f({3}, b: {8, 9}); name({n: f"box{1}"}); puts("");
+    S s; s.v[3] = 5; s.v = {1, 2}; printf("%d %d|", s.v[1], s.v[3]); s.v = {}; printf("%d|", s.v[1]);
+    s.names = {f"a{1}", f"b{1}"}; s.names = {s.names[1]}; printf("%s %zu|", s.names[0], s.names[1].len()); s.xs = {4, 5}; printf("%zu %d\n", s.xs.count(), s.xs[0]);
+    vec3 l[] = {vec3(1, 2, 3), vec3(4, 5, 6)}, m[2] = {vec3(7, 8, 9)}; static vec3 st[] = {vec3(5), vec3(6)};
+    Box b[] = {{vec3(1), vec3(2), f"n{1}"}, {vec3(3), vec3(4)}};
+    printf("%zu %g %zu %g %g %g %g %s\n", countof(g), g[1].y, countof(l), l[1].z, m[0].x, st[1].x, b[1].lo.x, b[0].n);
+}

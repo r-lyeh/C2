@@ -1,0 +1,2 @@
+[[export]] T pick(T a, T b) { return a < b ? b : a; }
+[[export]] int max3(int a, int b, int c) { return pick(a, pick(b, c)); }

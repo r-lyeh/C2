@@ -33,7 +33,7 @@ map(u64, intern_node *) intern_tab_;            // memhash(text) -> a chain of t
     intern_tab_.set(h, n);
     return n->text;
 }
-[[export]] const char *intern(string *s) { return intern(s.data(), s.len()); }
+[[export]] const char *intern(const string *s) { return intern(s.data(), s.len()); }
 
 // how many texts are interned
 [[export]] size_t intern_count(void) {

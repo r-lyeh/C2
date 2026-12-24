@@ -1,0 +1,6 @@
+// 0 goes through a constructor as 1 does; unsized arrays of converted items
+struct One { int v; };
+One One(int v) { One o = {}; o.v = v * 2 + 1; return o; }
+void f(One o) { printf("%d ", o.v); }
+static string names[] = {"a", "b", "c"};
+int main() { f(1); f(0); One z = 0; f(z); z = 3; f(z); z = 0; f(z); printf("%zu %s\n", countof(names), names[2].data()); }

@@ -1,0 +1,1 @@
+:2: error: 'a' is its caller's array, passed by value: growing it here would leave the caller with freed memory.  Take a pointer (array(...) *a: its methods work the same), or change a copy of your own (a.copy())

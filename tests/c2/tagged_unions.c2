@@ -1,0 +1,59 @@
+// [[tagged]] union: it knows which member it holds, and owns it
+#import "runtime"
+static char room[1 << 16];
+[[tagged]] union Value {
+    double number;
+    string text;
+    array(Value) list;
+    struct { int x, y; } at;
+    map(string, int) table;
+};
+struct Named { string name; Value v; };
+void show(Value v) {
+    switch (v) {
+    case number: printf("%g", v.number); break;
+    case text: printf("'%s'", v.text.data()); break;
+    case list: printf("["); for (int i = 0; i < v.list.count(); i++) { if (i) printf(", "); show(v.list[i]); } printf("]"); break;
+    case at: printf("(%d %d)", v.at.x, v.at.y); break;
+    case table: printf("%d keys", (int)v.table.count()); break;
+    }
+}
+Value make(int k) {
+    Value v;
+    if (k == 0) v.number = 1.5;
+    if (k == 1) v.text = f"made with {k}, long enough for the heap";
+    if (k == 2) { v.list = {}; v.list.push(make(0)); v.list.push(make(1)); }
+    if (k == 3) v.at = {3, 4};
+    if (k == 4) { v.table = {}; v.table["a"] = 1; }
+    return v;
+}
+void change(Value v) { v.text = "changed here, only here, and long enough"; show(v); }
+int main() {
+    allocator frame = arena_allocator(room, sizeof room, "room");
+    allocator_push(frame);
+    {
+        for (int i : 0..5) { Value v = make(i); show(v); puts(""); }
+        Value a = {.text = "hi there, a text long enough for the heap"}, z, five = {5}, n = Value(text: "named");
+        show(a); show(z); show(five); show(n); puts("");
+        Value b = a;
+        b.text += "!";
+        show(b); change(b); show(b); puts("");
+        a = make(2);
+        a.list.push(a);
+        a.list[0].text = a.list[1].text;
+        show(a); printf(" %d %d\n", a.tag == Value_list, b.tag);
+        a.text = a.list[1].text;                     // read before it goes
+        show(a); puts("");
+        array(Value) all = {};
+        all.push(a); all.push(b); all.push(make(4));
+        array(Value) more = all.copy();
+        more[0].number = 7;
+        for (Value v : more) { show(v); printf(" "); } puts("");
+        Named q = {"q", {.text = "inside a struct, long enough for the heap"}}, r = q;
+        r.v.number = 2; r.v.number += 1;
+        show(q.v); show(r.v); puts("");
+        Value *p = &a; p.number = 3; show(*p); switch (*p) { case text: puts("?"); break; default: puts(" ok"); }
+    }
+    printf("%zu bytes left\n", frame.used());
+    allocator_pop();
+}

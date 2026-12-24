@@ -1,0 +1,12 @@
+[[export]] int count = 10;
+[[export]] struct P { int x; };
+[[export]] int P_len(P *p) { return p->x; }
+[[export]] enum Kind { Small, Big };
+[[export]] typedef int id;
+[[export]] struct Same { float x, y; };
+[[export]] int size() { count++; return 1; }
+[[export]] int both() { return size() + count; }
+[[export]] int only_a() { return 100; }
+[[export]] float sx(Same s) { return s.x; }
+[[export]] int show(P *p) { return p->x; }
+[[export]] int width() { return size(); }

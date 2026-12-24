@@ -1,0 +1,17 @@
+// pointers that convert without a cast: void *, another sign, more const, a super's, any function's; maps of the same types
+struct A { int x; };
+struct D { A super; int k; };
+struct E { D super; };
+static int get(const A *a) { return a.x; }
+static int total(map(string, array(int)) m) { int n = 0; map_foreach(m, kv) n += (int)kv.value.count(); return n; }
+static int by_int(const int *a, const int *b) { return *a - *b; }
+int main() {
+    array(int) a = {3, 1, 2};
+    const int *p = a; void *v = a; unsigned *u = v;
+    char s[4] = "abc"; unsigned char *b = s;
+    E e = {}; e.x = 7;
+    int g[2][3] = {{1, 2, 3}, {4, 5, 6}}; int (*row)[3] = g;
+    qsort(a, a.count(), sizeof *a, by_int);
+    map(string, array(int)) m = {}; m["k"] = {1, 2};
+    printf("%d %u %c %d %d %d\n", p[0], u[2], b[1], get(&e), row[1][0], total(m));
+}

@@ -1,0 +1,124 @@
+From ab1e07e2766b6c5744992ab3e168e08236667682 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:14:57 +0100
+Subject: [PATCH] mir-gen: remove zero extensions of 32-bit results
+
+On x86_64 and aarch64 a 32-bit insn leaves zeros in the upper half of its
+result's register, so in
+
+  adds i, i, 1
+  uext32 t, i
+  mov c, u8:(p, t)
+
+the uext32 does nothing, but it took an insn and a register for each
+unsigned index.  When all the definitions of a variable leave zeros there
+(32-bit insns, loads of unsigned values, comparisons aside), uext32 of it
+becomes a move, and the coalescing removes it.  It's done after everything
+which changes values: adds x, y, 0 has become mov x, y by then, which
+doesn't zero.
+
+c2m -O2 on x86_64: hash2 12% faster (5.92 s, 5.20); bzip2, minilua and
+sieve the same.  The same output on c-tests/lacc and c-tests/new.
+---
+ mir-gen.c | 78 +++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 78 insertions(+)
+
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..21dff35d 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -7004,6 +7004,83 @@ static void scan_collected_moves (gen_ctx_t gen_ctx) {
+   }
+ }
+ 
++/* 32-bit insns zero the upper half of the result (riscv64's extend its sign, s390x's keep it) */
++#if defined(__x86_64__) || defined(_M_AMD64) || defined(__aarch64__) || defined(_M_ARM64)
++#define TARGET_ZERO_UPPER TRUE
++#else
++#define TARGET_ZERO_UPPER FALSE
++#endif
++
++/* a register's upper 32 bits are zero after INSN whatever it computes: 32-bit insns of the
++   64-bit targets, loads of unsigned values, results of comparisons.  Moves are for the caller. */
++static int zero_upper_insn_p (MIR_insn_t insn) {
++  switch (insn->code) {
++  case MIR_ADDS:
++  case MIR_SUBS:
++  case MIR_MULS:
++  case MIR_ANDS:
++  case MIR_ORS:
++  case MIR_XORS:
++  case MIR_LSHS:
++  case MIR_RSHS:
++  case MIR_URSHS:
++  case MIR_NEGS:
++  case MIR_UEXT8:
++  case MIR_UEXT16:
++  case MIR_UEXT32: return TRUE;
++  case MIR_AND:
++    return insn->ops[2].mode == MIR_OP_INT && insn->ops[2].u.i >= 0 && insn->ops[2].u.i <= UINT32_MAX;
++  case MIR_URSH:
++    return insn->ops[2].mode == MIR_OP_INT && insn->ops[2].u.i >= 32 && insn->ops[2].u.i < 64;
++  case MIR_MOV:
++    if (insn->ops[1].mode == MIR_OP_INT) return insn->ops[1].u.i >= 0 && insn->ops[1].u.i <= UINT32_MAX;
++    return (insn->ops[1].mode == MIR_OP_VAR_MEM
++            && (insn->ops[1].u.var_mem.type == MIR_T_U8 || insn->ops[1].u.var_mem.type == MIR_T_U16
++                || insn->ops[1].u.var_mem.type == MIR_T_U32));
++  default: return FALSE;
++  }
++}
++
++/* uext32 d, s is a move when each definition of s leaves zeros in its upper 32 bits: the
++   coalescing removes it.  Done when nothing changes values any more (adds x, y, 0 has become
++   mov x, y; adds of constants mov x, <sign-extended constant>). */
++static void remove_zero_extensions (gen_ctx_t gen_ctx) {
++  MIR_insn_t insn;
++  MIR_reg_t var;
++  int op_num;
++  insn_var_iterator_t iter;
++  int change_p = FALSE;
++
++  for (insn = DLIST_HEAD (MIR_insn_t, curr_func_item->u.func->insns); insn != NULL && !change_p;
++       insn = DLIST_NEXT (MIR_insn_t, insn))
++    change_p = insn->code == MIR_UEXT32 && insn->ops[1].mode == MIR_OP_VAR;
++  if (!change_p) return;
++  bitmap_clear (temp_bitmap); /* variables which can have something in the upper bits */
++  for (MIR_reg_t i = 0; i <= MAX_HARD_REG + curr_func_item->u.func->nargs; i++)
++    bitmap_set_bit_p (temp_bitmap, i); /* hard registers and arguments, which are defined later */
++  for (int first_p = TRUE; change_p; first_p = FALSE) {
++    change_p = FALSE;
++    for (insn = DLIST_HEAD (MIR_insn_t, curr_func_item->u.func->insns); insn != NULL;
++         insn = DLIST_NEXT (MIR_insn_t, insn)) {
++      if (insn->code == MIR_MOV && insn->ops[0].mode == MIR_OP_VAR
++          && insn->ops[1].mode == MIR_OP_VAR) {
++        if (bitmap_bit_p (temp_bitmap, insn->ops[1].u.var)
++            && bitmap_set_bit_p (temp_bitmap, insn->ops[0].u.var))
++          change_p = TRUE;
++      } else if (first_p && !zero_upper_insn_p (insn)) {
++        FOREACH_OUT_INSN_VAR (gen_ctx, iter, insn, var, op_num) {
++          if (bitmap_set_bit_p (temp_bitmap, var)) change_p = TRUE;
++        }
++      }
++    }
++  }
++  for (insn = DLIST_HEAD (MIR_insn_t, curr_func_item->u.func->insns); insn != NULL;
++       insn = DLIST_NEXT (MIR_insn_t, insn))
++    if (insn->code == MIR_UEXT32 && insn->ops[0].mode == MIR_OP_VAR
++        && insn->ops[1].mode == MIR_OP_VAR && !bitmap_bit_p (temp_bitmap, insn->ops[1].u.var))
++      insn->code = MIR_MOV;
++}
++
+ static void coalesce (gen_ctx_t gen_ctx) {
+   MIR_context_t ctx = gen_ctx->ctx;
+   MIR_reg_t reg, sreg, dreg, first_reg, first_sreg, first_dreg, sreg_var, dreg_var;
+@@ -9523,6 +9600,7 @@ static void *generate_func_code (MIR_context_t ctx, MIR_item_t func_item, int ma
+       print_CFG (gen_ctx, TRUE, FALSE, TRUE, TRUE, NULL);
+     });
+   }
++  if (optimize_level >= 2 && TARGET_ZERO_UPPER) remove_zero_extensions (gen_ctx);
+   target_machinize (gen_ctx);
+   make_io_dup_op_insns (gen_ctx);
+   DEBUG (2, {
+-- 
+2.43.0
+

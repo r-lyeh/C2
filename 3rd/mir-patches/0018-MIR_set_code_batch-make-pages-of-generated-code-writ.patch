@@ -1,0 +1,217 @@
+From eba57db4fc314a74a88cd605ab5e85d1248cd788 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 07:38:23 +0100
+Subject: [PATCH] MIR_set_code_batch: make pages of generated code writable
+ once
+
+Each piece of code written (a function, a thunk, a wrapper, a thunk
+redirection, the addresses of a function) changed the protection of its
+pages twice.  For c2m -eg compiling itself and MIR it was 97 thousand
+calls of mprotect.  On Windows each one also makes the other threads of
+the process wait, e.g. those which compile at the same time.
+
+Between MIR_set_code_batch (ctx, TRUE) and (ctx, FALSE) a code holder
+becomes writable once, and executable only at the end.  c2m uses it around
+MIR_link, and the lazy generation around each function: 14 thousand calls.
+Nothing changes without a batch, nor on Apple Silicon, where the protection
+is a per thread switch.
+
+Holders are at least 64KB now, so small functions share them: on Windows
+each mapping takes 64KB of the address space anyway.
+---
+ c2mir/c2mir-driver.c |  2 ++
+ mir-gen.c            |  3 ++
+ mir.c                | 65 +++++++++++++++++++++++++++++++++++++++++---
+ mir.h                |  4 +++
+ 4 files changed, 70 insertions(+), 4 deletions(-)
+
+diff --git a/c2mir/c2mir-driver.c b/c2mir/c2mir-driver.c
+index a8a1877b..45a491da 100644
+--- a/c2mir/c2mir-driver.c
++++ b/c2mir/c2mir-driver.c
+@@ -941,11 +941,13 @@ int main (int argc, char *argv[], char *env[]) {
+           MIR_gen_set_debug_file (main_ctx, stderr);
+           MIR_gen_set_debug_level (main_ctx, gen_debug_level);
+         }
++        MIR_set_code_batch (main_ctx, TRUE);
+         MIR_link (main_ctx,
+                   gen_exec_p        ? MIR_set_gen_interface
+                   : lazy_gen_exec_p ? MIR_set_lazy_gen_interface
+                                     : MIR_set_lazy_bb_gen_interface,
+                   import_resolver);
++        MIR_set_code_batch (main_ctx, FALSE);
+         if (options.verbose_p)
+           fprintf (stderr, "MIR link finish        -- %.0f usec\n", real_usec_time () - start_time);
+         fun_addr = main_func->addr;
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..b19a31fc 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -9878,7 +9878,10 @@ static void generate_func_and_redirect (MIR_context_t ctx, MIR_item_t func_item,
+ }
+ 
+ static void *generate_func_and_redirect_to_func_code (MIR_context_t ctx, MIR_item_t func_item) {
++  int batch_p = MIR_set_code_batch (ctx, TRUE);
++
+   generate_func_and_redirect (ctx, func_item, TRUE);
++  if (!batch_p) MIR_set_code_batch (ctx, FALSE);
+   return func_item->u.func->machine_code;
+ }
+ 
+diff --git a/mir.c b/mir.c
+index cfb70cfe..b2b1fe0d 100644
+--- a/mir.c
++++ b/mir.c
+@@ -4394,6 +4394,7 @@ static size_t mem_page_size () {
+ 
+ struct code_holder {
+   uint8_t *start, *free, *bound;
++  int writable_p; /* made writable by the current batch (see MIR_set_code_batch) */
+ };
+ 
+ typedef struct code_holder code_holder_t;
+@@ -4404,6 +4405,7 @@ struct machine_code_ctx {
+   VARR (code_holder_t) * code_holders;
+   size_t page_size;
+   uint8_t *code_reserve_start, *code_reserve_free, *code_reserve_bound;
++  int code_batch_p;
+ };
+ 
+ #define code_holders ctx->machine_code_ctx->code_holders
+@@ -4411,6 +4413,13 @@ struct machine_code_ctx {
+ #define code_reserve_start ctx->machine_code_ctx->code_reserve_start
+ #define code_reserve_free ctx->machine_code_ctx->code_reserve_free
+ #define code_reserve_bound ctx->machine_code_ctx->code_reserve_bound
++#define code_batch_p ctx->machine_code_ctx->code_batch_p
++
++/* Code of small functions shares holders: fewer mappings (each one takes 64KB of address space on
++   Windows) and fewer protection changes.  */
++#ifndef MIR_MIN_CODE_HOLDER_SIZE
++#define MIR_MIN_CODE_HOLDER_SIZE (64 * 1024)
++#endif
+ 
+ /* Generated code, thunks, and wrappers reference each other with direct
+    branches whose reach is limited on some targets (e.g. +-128MB on aarch64).
+@@ -4442,6 +4451,7 @@ static code_holder_t *get_last_code_holder (MIR_context_t ctx, size_t size) {
+     if (ch_ptr->free + size <= ch_ptr->bound) return ch_ptr;
+   }
+   npages = (size + page_size) / page_size;
++  if (npages < MIR_MIN_CODE_HOLDER_SIZE / page_size) npages = MIR_MIN_CODE_HOLDER_SIZE / page_size;
+   len = page_size * npages;
+   if (code_reserve_start != NULL && (size_t) (code_reserve_bound - code_reserve_free) >= len) {
+     mem = code_reserve_free;
+@@ -4453,6 +4463,7 @@ static code_holder_t *get_last_code_holder (MIR_context_t ctx, size_t size) {
+   ch.start = mem;
+   ch.free = mem;
+   ch.bound = mem + len;
++  ch.writable_p = FALSE;
+   VARR_PUSH (code_holder_t, code_holders, ch);
+   len = VARR_LENGTH (code_holder_t, code_holders);
+   return VARR_ADDR (code_holder_t, code_holders) + len - 1;
+@@ -4478,6 +4489,48 @@ void _MIR_set_code (MIR_code_alloc_t code_alloc, size_t prot_start, size_t prot_
+ }
+ #endif
+ 
++/* In a batch, a holder becomes writable once and stays so till the batch end.  Return FALSE if the
++   code should be written in the usual way.  */
++static int set_batch_code (MIR_context_t ctx, uint8_t *base, uint8_t *bound, size_t nloc,
++                           const MIR_code_reloc_t *relocs, size_t reloc_size) {
++#if defined(__APPLE__) && defined(__aarch64__)
++  return FALSE; /* the protection is per thread and cheap to change there */
++#else
++  if (!code_batch_p) return FALSE;
++  for (size_t n = VARR_LENGTH (code_holder_t, code_holders); n > 0; n--) {
++    code_holder_t *ch_ptr = VARR_ADDR (code_holder_t, code_holders) + n - 1;
++    if (base < ch_ptr->start || bound > ch_ptr->bound) continue;
++    if (!ch_ptr->writable_p
++        && MIR_mem_protect (ctx->code_alloc, ch_ptr->start, ch_ptr->bound - ch_ptr->start,
++                            PROT_WRITE_EXEC)
++             != 0)
++      return FALSE;
++    ch_ptr->writable_p = TRUE;
++    for (size_t i = 0; i < nloc; i++)
++      if (reloc_size == 0)
++        memcpy (base + relocs[i].offset, &relocs[i].value, sizeof (void *));
++      else
++        memcpy (base + relocs[i].offset, relocs[i].value, reloc_size);
++    return TRUE;
++  }
++  return FALSE;
++#endif
++}
++
++int MIR_set_code_batch (MIR_context_t ctx, int on_p) {
++  int old_p = code_batch_p;
++
++  code_batch_p = on_p;
++  if (on_p) return old_p;
++  for (size_t i = 0; i < VARR_LENGTH (code_holder_t, code_holders); i++) {
++    code_holder_t *ch_ptr = VARR_ADDR (code_holder_t, code_holders) + i;
++    if (!ch_ptr->writable_p) continue;
++    MIR_mem_protect (ctx->code_alloc, ch_ptr->start, ch_ptr->bound - ch_ptr->start, PROT_READ_EXEC);
++    ch_ptr->writable_p = FALSE;
++  }
++  return old_p;
++}
++
+ static uint8_t *add_code (MIR_context_t ctx MIR_UNUSED, code_holder_t *ch_ptr, const uint8_t *code,
+                           size_t code_len) {
+   uint8_t *mem = ch_ptr->free;
+@@ -4487,8 +4540,9 @@ static uint8_t *add_code (MIR_context_t ctx MIR_UNUSED, code_holder_t *ch_ptr, c
+   MIR_code_reloc_t reloc;
+   reloc.offset = 0;
+   reloc.value = code;
+-  _MIR_set_code (ctx->code_alloc, (size_t) ch_ptr->start, ch_ptr->bound - ch_ptr->start, mem, 1,
+-                 &reloc, code_len);
++  if (!set_batch_code (ctx, mem, mem + code_len, 1, &reloc, code_len))
++    _MIR_set_code (ctx->code_alloc, (size_t) ch_ptr->start, ch_ptr->bound - ch_ptr->start, mem, 1,
++                   &reloc, code_len);
+   _MIR_flush_code_cache (mem, ch_ptr->free);
+   return mem;
+ }
+@@ -4522,7 +4576,8 @@ void _MIR_change_code (MIR_context_t ctx, uint8_t *addr, const uint8_t *code,
+   len = (size_t) addr + code_len - start;
+   reloc.offset = 0;
+   reloc.value = code;
+-  _MIR_set_code (ctx->code_alloc, start, len, addr, 1, &reloc, code_len);
++  if (!set_batch_code (ctx, addr, addr + code_len, 1, &reloc, code_len))
++    _MIR_set_code (ctx->code_alloc, start, len, addr, 1, &reloc, code_len);
+   _MIR_flush_code_cache (addr, addr + code_len);
+ }
+ 
+@@ -4535,7 +4590,8 @@ void _MIR_update_code_arr (MIR_context_t ctx, uint8_t *base, size_t nloc,
+     if (max_offset < relocs[i].offset) max_offset = relocs[i].offset;
+   start = (size_t) base / page_size * page_size;
+   len = (size_t) base + max_offset + sizeof (void *) - start;
+-  _MIR_set_code (ctx->code_alloc, start, len, base, nloc, relocs, 0);
++  if (!set_batch_code (ctx, base, base + max_offset + sizeof (void *), nloc, relocs, 0))
++    _MIR_set_code (ctx->code_alloc, start, len, base, nloc, relocs, 0);
+   _MIR_flush_code_cache (base, base + max_offset + sizeof (void *));
+ }
+ 
+@@ -4565,6 +4621,7 @@ static void code_init (MIR_context_t ctx) {
+   page_size = mem_page_size ();
+   VARR_CREATE (code_holder_t, code_holders, ctx->alloc, 128);
+   code_reserve_start = code_reserve_free = code_reserve_bound = NULL;
++  code_batch_p = FALSE;
+   if (MIR_CODE_RESERVE_SIZE != 0) {
+     uint8_t *mem = (uint8_t *) MIR_mem_map (ctx->code_alloc, MIR_CODE_RESERVE_SIZE);
+     if (mem != MAP_FAILED) {
+diff --git a/mir.h b/mir.h
+index 2f9de7d5..2d024de2 100644
+--- a/mir.h
++++ b/mir.h
+@@ -541,6 +541,10 @@ extern MIR_error_func_t MIR_get_error_func (MIR_context_t ctx);
+ extern void MIR_set_error_func (MIR_context_t ctx, MIR_error_func_t func);
+ 
+ extern MIR_alloc_t MIR_get_alloc (MIR_context_t ctx);
++/* Between MIR_set_code_batch (ctx, TRUE) and MIR_set_code_batch (ctx, FALSE), e.g. around MIR_link
++   with an eager generation interface, pages of generated code become writable once instead of twice
++   per each written piece of code.  Return the previous state.  */
++extern int MIR_set_code_batch (MIR_context_t ctx, int on_p);
+ 
+ extern int MIR_get_func_redef_permission_p (MIR_context_t ctx);
+ extern void MIR_set_func_redef_permission (MIR_context_t ctx, int flag_p);
+-- 
+2.43.0
+

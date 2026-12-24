@@ -1,0 +1,18 @@
+// lists of tuples, a tuple in a macro's argument, a tuple's member's field (t.1.x)
+#import "inc/mix/tup"
+struct N { double f; int k; };
+(int, int) g[2] = {(1, 2), (3, 4)};
+(int, int) open[] = {(1, 2), (3, 4), (5, 6)};
+array((int, double)) hs = {};
+int main() {
+    tuples();
+    (const char *, double) t = ((const char *, double)[]){("a", 1.5), ("b", 2.5)}[1];
+    printf("%s %g %d %d %zu\n", t.0, t.1, g[1].0, g[0].1, countof(open));
+    hs.push((3, 4.5));
+    hs.push(((5), (6)));
+    printf("%d %g %d\n", hs[0].0, hs[0].1, hs[1].0);
+    (int, N) n = (1, N(2.5, 7));
+    (int, (int, N)) u = (1, (2, N(3.5, 9)));
+    let p = &u;
+    printf("%g %d %d %g %g\n", n.1.f, n.1.k, u.1.0, u.1.1.f, p.1.1.f);
+}

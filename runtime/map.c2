@@ -201,6 +201,11 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
     memset(hd->slots, 0, hd->nslots * 2 * sizeof(unsigned));
 }
 
+[[export]] void map_none_(const char *what) {
+    fprintf(stderr, "%s[...]: no such key, and %s is its caller's map, passed by value: a key can't be added here (take a map(...) *)\n", what, what);
+    abort();
+}
+
 // the macros' own copy of a key: freed once the map has made its own
 [[export]] void map_key_done_(void *k, void *const *ops) { if (ops && ops[3]) ((map_free_fn_)ops[3])(k); }
 
@@ -227,10 +232,14 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
 #define map_get(m, ...) ({ typeof(m) mg_ = (m); long i_ = map_find(mg_, __VA_ARGS__); i_ < 0 ? NULL : &(mg_ + i_)->value; })
 #define map_at(m, ...) (*({ typeof(m) *m_ = &(m); map_in_(m_, #m); typeof((*m_)->key) k_ = (__VA_ARGS__); size_t at_; int add_; \
     *m_ = map_put_(*m_, &k_, sizeof **m_, sizeof k_, map_kind_(*m_), &at_, &add_, map_ops_(k_)); map_out_(); \
+    void (*i_)(void *, long long) = (void (*)(void *, long long))__c2_fill((*m_)->value); if (i_ && add_) i_(&(*m_ + at_)->value, 1); \
     &(*m_ + at_)->value; }))
+// m[k] on a map that is its caller's (a parameter by value): nothing can be added to it
+#define map_look_(m, ...) (*({ typeof(m) ml_ = (m); long li_ = map_find(ml_, __VA_ARGS__); if (li_ < 0) map_none_(#m); &(ml_ + li_)->value; }))
 #define map_set(m, k, ...) ({ typeof(m) *m_ = &(m); map_in_(m_, #m); typeof((*m_)->key) k_ = (k); \
     typeof((*m_)->value) v_ = (__VA_ARGS__); size_t at_; int add_; \
     *m_ = map_put_(*m_, &k_, sizeof **m_, sizeof k_, map_kind_(*m_), &at_, &add_, map_ops_(k_)); map_out_(); \
+    void (*d_)(void *) = map_vfree_(*m_); if (d_ && !add_) d_(&(*m_ + at_)->value); \
     memcpy(&(*m_ + at_)->value, &v_, sizeof v_); memset(&v_, 0, sizeof v_); add_; })
 #define map_del(m, ...) ({ typeof(m) m_ = (m); typeof(m_->key) k_ = (__VA_ARGS__); \
     int d_ = map_del_(m_, &k_, sizeof *m_, sizeof k_, map_kind_(m_), map_ops_(k_), map_vfree_(m_), map_voff_(m_)); \
@@ -243,7 +252,7 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
 #define map_free(m) ((void)(map_free_((m), sizeof *(m), map_kind_(m), map_ops_((m)->key), map_vfree_(m), map_voff_(m)), (m) = NULL))
 // a new map with a copy of each key and value (through their [[copy]], when they have one)
 #define map_copy(m) ({ typeof_unqual(m) ms_ = (m), md_ = NULL; \
-    for (size_t mi_ = 0; mi_ < map_count(ms_); mi_++) map_set(md_, (ms_ + mi_)->key, (ms_ + mi_)->value); md_; })
+    for (size_t mi_ = 0; mi_ < map_count(ms_); mi_++) map_set(md_, (ms_ + mi_)->key, __c2_dup((ms_ + mi_)->value)); md_; })
 #define map_foreach(m, e) for (typeof(*(m)) *e = (m), *e##_end_ = (m) + map_count(m); e < e##_end_; e++)
 
 #define set(K) struct { K key; } * [[__c2_set]]
@@ -296,33 +305,33 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
 // the keys in one only, each with its value.  Each walks the smaller map.  In place: a.merge(b) is a += b,
 // a.subtract(b) a -= b, a.toggle(b) a ^= b, a.keep(b) a &= b
 #define map_union_(a, b, fa, fb) ({ typeof_unqual(a) ua_ = (a), ub_ = (b), ur_; \
-    if (map_count(ua_) >= map_count(ub_)) { ur_ = (fa) ? ua_ : map_copy(ua_); map_foreach(ub_, ue_) map_set(ur_, ue_->key, ue_->value); if (fb) map_free(ub_); } \
-    else { ur_ = (fb) ? ub_ : map_copy(ub_); map_foreach(ua_, ue_) if (!map_has(ur_, ue_->key)) map_set(ur_, ue_->key, ue_->value); if (fa) map_free(ua_); } \
+    if (map_count(ua_) >= map_count(ub_)) { ur_ = (fa) ? ua_ : map_copy(ua_); map_foreach(ub_, ue_) map_set(ur_, ue_->key, __c2_dup(ue_->value)); if (fb) map_free(ub_); } \
+    else { ur_ = (fb) ? ub_ : map_copy(ub_); map_foreach(ua_, ue_) if (!map_has(ur_, ue_->key)) map_set(ur_, ue_->key, __c2_dup(ue_->value)); if (fa) map_free(ua_); } \
     ur_; })
 #define map_and_(a, b, fa, fb) ({ typeof_unqual(a) ia_ = (a), ib_ = (b), ir_ = NULL; \
-    if (map_count(ia_) <= map_count(ib_)) { map_foreach(ia_, ie_) if (map_has(ib_, ie_->key)) map_set(ir_, ie_->key, ie_->value); } \
-    else map_foreach(ib_, ie_) { ptrdiff_t ix_ = map_find(ia_, ie_->key); if (ix_ >= 0) map_set(ir_, (ia_ + ix_)->key, (ia_ + ix_)->value); } \
+    if (map_count(ia_) <= map_count(ib_)) { map_foreach(ia_, ie_) if (map_has(ib_, ie_->key)) map_set(ir_, ie_->key, __c2_dup(ie_->value)); } \
+    else map_foreach(ib_, ie_) { ptrdiff_t ix_ = map_find(ia_, ie_->key); if (ix_ >= 0) map_set(ir_, (ia_ + ix_)->key, __c2_dup((ia_ + ix_)->value)); } \
     if (fa) map_free(ia_); if (fb) map_free(ib_); ir_; })
 #define map_minus_(a, b, fa, fb) ({ typeof_unqual(a) da_ = (a), db_ = (b), dr_ = NULL; \
     if (map_count(db_) < map_count(da_)) { dr_ = (fa) ? da_ : map_copy(da_); map_foreach(db_, de_) map_del(dr_, de_->key); } \
-    else { map_foreach(da_, de_) if (!map_has(db_, de_->key)) map_set(dr_, de_->key, de_->value); if (fa) map_free(da_); } \
+    else { map_foreach(da_, de_) if (!map_has(db_, de_->key)) map_set(dr_, de_->key, __c2_dup(de_->value)); if (fa) map_free(da_); } \
     if (fb) map_free(db_); dr_; })
 #define map_xor_(a, b, fa, fb) ({ typeof_unqual(a) xa_ = (a), xb_ = (b), xs_ = xa_, xl_ = xb_, xr_; int fs_ = (fa), fl_ = (fb); \
     if (map_count(xa_) > map_count(xb_)) { xs_ = xb_; xl_ = xa_; fs_ = (fb); fl_ = (fa); } \
     xr_ = fl_ ? xl_ : map_copy(xl_); \
-    map_foreach(xs_, xe_) { if (map_has(xr_, xe_->key)) map_del(xr_, xe_->key); else map_set(xr_, xe_->key, xe_->value); } \
+    map_foreach(xs_, xe_) { if (map_has(xr_, xe_->key)) map_del(xr_, xe_->key); else map_set(xr_, xe_->key, __c2_dup(xe_->value)); } \
     if (fs_) map_free(xs_); xr_; })
 #define map_merge(a, b) ({ typeof(a) *ma_ = &(a); typeof_unqual(a) mb_ = (b); \
-    if (mb_ != *ma_) map_foreach(mb_, me_) map_set(*ma_, me_->key, me_->value); (void)0; })
+    if (mb_ != *ma_) map_foreach(mb_, me_) map_set(*ma_, me_->key, __c2_dup(me_->value)); (void)0; })
 #define map_subtract(a, b) ({ typeof(a) *sa_ = &(a); typeof_unqual(a) sb_ = (b); \
     if (sb_ == *sa_) map_clear(*sa_); else map_foreach(sb_, se_) map_del(*sa_, se_->key); (void)0; })
 #define map_toggle(a, b) ({ typeof(a) *ta_ = &(a); typeof_unqual(a) tb_ = (b); \
     if (tb_ == *ta_) map_clear(*ta_); \
-    else map_foreach(tb_, te_) { if (map_has(*ta_, te_->key)) map_del(*ta_, te_->key); else map_set(*ta_, te_->key, te_->value); } (void)0; })
+    else map_foreach(tb_, te_) { if (map_has(*ta_, te_->key)) map_del(*ta_, te_->key); else map_set(*ta_, te_->key, __c2_dup(te_->value)); } (void)0; })
 #define map_keep(a, b) ({ typeof(a) *ka_ = &(a); typeof_unqual(a) kb_ = (b); \
     if (kb_ != *ka_) { typeof_unqual(a) kr_ = map_and_(*ka_, kb_, 0, 0); map_free(*ka_); *ka_ = kr_; } (void)0; })
 
-#export map map_reserve map_count map_find map_has map_get map_at map_set map_del map_clear map_free map_foreach map_copy
+#export map map_reserve map_count map_find map_has map_get map_at map_look_ map_set map_del map_clear map_free map_foreach map_copy
 #export set set_reserve set_count set_has set_del set_clear set_free set_foreach set_add set_copy
 #export set_union_ set_and_ set_minus_ set_xor_ set_merge set_subtract set_toggle set_keep
 #export map_union_ map_and_ map_minus_ map_xor_ map_merge map_subtract map_toggle map_keep

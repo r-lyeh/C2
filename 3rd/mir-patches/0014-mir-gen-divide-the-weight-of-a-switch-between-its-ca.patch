@@ -1,0 +1,97 @@
+From 3907177985aef6b57146648d1f8871084fef1bb8 Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:14:34 +0100
+Subject: [PATCH] mir-gen: divide the weight of a switch between its cases
+
+The register allocator weighs a register by the loop depth of its uses.
+In an interpreter, a switch in a loop, a small loop inside one of the
+cases was 5 times hotter than the loop of the interpreter itself, though
+it is executed once in a while: its registers were assigned first, and
+the interpreter's own variables (pc, base...) were spilled.
+
+A BB below a switch gets a part of the switch's weight now, and the BB
+where the cases join again gets it whole.  Functions without a switch
+are allocated as before.
+
+A Lua in one file (minilua) running a mandelbrot.lua, c2m -eg, x86_64:
+3.48s before, 3.07s now.
+---
+ mir-gen.c | 39 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..e919fa4b 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -452,6 +452,7 @@ struct bb {
+   bitmap_t dom_in, dom_out;    /* additional var bitmaps */
+   loop_node_t loop_node;
+   int max_int_pressure, max_fp_pressure;
++  double weight, flow, ratio; /* see set_bb_weights */
+ };
+ 
+ DEF_DLIST (bb_t, bb_link);
+@@ -6081,6 +6082,37 @@ static int int_var_type_p (gen_ctx_t gen_ctx, MIR_reg_t var) {
+   return MIR_int_type_p (MIR_reg_type (gen_ctx->ctx, var - MAX_HARD_REG, curr_func_item->u.func));
+ }
+ 
++/* How often a BB is executed, loops aside: 1, or a part of it under a switch, whose weight is divided
++   between its cases (an interpreter: a loop in one of its 40 cases is not hotter than the interpreter's own
++   loop).  A usual branch doesn't divide the weight: which way it goes is unknown.  The flow does: it tells
++   how much of a switch comes together again after it.  */
++static void set_bb_weights (gen_ctx_t gen_ctx) {
++  VARR_TRUNC (bb_t, worklist, 0);
++  for (bb_t bb = DLIST_HEAD (bb_t, curr_cfg->bbs); bb != NULL; bb = DLIST_NEXT (bb_t, bb))
++    VARR_PUSH (bb_t, worklist, bb);
++  qsort (VARR_ADDR (bb_t, worklist), VARR_LENGTH (bb_t, worklist), sizeof (bb_t), rpost_cmp);
++  for (size_t i = 0; i < VARR_LENGTH (bb_t, worklist); i++) {
++    bb_t bb = VARR_GET (bb_t, worklist, i);
++    double weight = 0.0, flow = 0.0, ratio = 0.0;
++    for (edge_t e = DLIST_HEAD (in_edge_t, bb->in_edges); e != NULL; e = DLIST_NEXT (in_edge_t, e)) {
++      bb_t src = e->src;
++      if (e->back_edge_p || src->rpost >= bb->rpost) continue;
++      double n = (double) DLIST_LENGTH (out_edge_t, src->out_edges);
++      double w = n > 2 ? src->weight / n : src->weight;
++      double r = n > 2 ? src->weight / src->flow : src->ratio;
++      if (weight < w) weight = w;
++      flow += src->flow / n;
++      if (ratio == 0.0 || ratio > r) ratio = r;
++    }
++    if (flow <= 0.0) weight = flow = ratio = 1.0; /* the entry, or reached by its address only */
++    if (weight < flow * ratio) weight = flow * ratio;
++    bb->weight = weight > 1.0 ? 1.0 : weight;
++    bb->flow = flow < 1e-200 ? 1e-200 : flow;
++    bb->ratio = ratio;
++  }
++  VARR_TRUNC (bb_t, worklist, 0);
++}
++
+ static MIR_insn_t initiate_bb_live_info (gen_ctx_t gen_ctx, MIR_insn_t bb_tail_insn, int freq_p) {
+   bb_t bb = get_insn_bb (gen_ctx, bb_tail_insn);
+   MIR_insn_t insn;
+@@ -6095,9 +6127,13 @@ static MIR_insn_t initiate_bb_live_info (gen_ctx_t gen_ctx, MIR_insn_t bb_tail_i
+ 
+   reg_infos = VARR_ADDR (reg_info_t, curr_cfg->reg_info);
+   bb_freq = 1;
+-  if (optimize_level != 0 && freq_p)
++  if (optimize_level != 0 && freq_p) {
++    bb_freq = 64;
+     for (int i = bb_loop_level (bb); i > 0; i--)
+       if (bb_freq < LONG_MAX / 8) bb_freq *= LOOP_COST_FACTOR;
++    bb_freq = (long) ((double) bb_freq * bb->weight);
++    if (bb_freq < 1) bb_freq = 1;
++  }
+   bb->max_int_pressure = bb_int_pressure = bb->max_fp_pressure = bb_fp_pressure = 0;
+   for (insn = bb_tail_insn; insn != NULL && get_insn_bb (gen_ctx, insn) == bb;
+        insn = DLIST_PREV (MIR_insn_t, insn)) {
+@@ -6191,6 +6227,7 @@ static void initiate_live_info (gen_ctx_t gen_ctx, int freq_p) {
+   }
+   if (global_hard_regs != NULL && scan_vars_num == 0) /* exit bb */
+     bitmap_copy (DLIST_EL (bb_t, curr_cfg->bbs, 1)->live_out, global_hard_regs);
++  if (optimize_level != 0 && freq_p) set_bb_weights (gen_ctx);
+   for (MIR_insn_t tail = DLIST_TAIL (MIR_insn_t, curr_func_item->u.func->insns); tail != NULL;)
+     tail = initiate_bb_live_info (gen_ctx, tail, freq_p);
+ }
+-- 
+2.43.0
+

@@ -1,0 +1,1 @@
+:5: error: cannot convert 'array(double)' to 'array(struct Num)': their items differ

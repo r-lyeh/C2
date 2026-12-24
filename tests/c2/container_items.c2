@@ -1,0 +1,56 @@
+// containers in containers and in structs: each has one owner; storing moves a local's, copies are deep, the old value goes
+#include <stdlib.h>
+struct Bag { array(int) v; map(int, array(string)) by; int n; };
+struct Small { array(int) v; };
+static int live;
+struct Probe { int on; };
+[[destructor]] void Probe_free(Probe *p) { if (p.on) live--; }
+[[copy]] Probe Probe_copy(const Probe *p) { live += p.on; return (Probe){p.on}; }
+Probe Probe(int on) { live += on; Probe p = {}; p.on = on; return p; }
+typedef array(Probe) Probes;
+struct Box { array(Probe) ps; };
+array(int) row(int n) { array(int) r = {}; for (int i = 0; i < n; i++) r.push(i * n); return r; }
+array(int) pair(int a) { return {a, a + 1}; }
+array(int) pick(bool b) { array(int) x = {4}, y = {5, 6}; return b ? x : y; }
+array(int) either(bool b) { return b ? pair(1) : row(3); }
+array(int) Small_get(Small *s) { return s.v.copy(); }
+array(int) glob = {1, 2, 3};
+static array(array(int)) rows0 = {{1}, {2, 3}};
+static void show(const char *what, array(int) a) { printf("%s:", what); for (int x : a) printf(" %d", x); puts(""); }
+static void probes(void) {
+    array(array(Probe)) t = {};
+    for (int i = 0; i < 3; i++) { array(Probe) r = {}; r.push(Probe(1)); r.push(Probe(1)); t.push(r); }
+    printf("%d ", live);
+    array(array(Probe)) u = t.copy();
+    printf("%d ", live);
+    t.erase(0); t.resize(1); printf("%d ", live);
+    map(int, array(Probe)) m = {};
+    { array(Probe) a = {}; a.push(Probe(1)); m[1] = a; }
+    { array(Probe) a = {}; a.push(Probe(1)); m[1] = a; }          // the first goes
+    { array(Probe) a = {}; a.push(Probe(1)); m.set(2, a); }
+    m.set(2, u.pop());
+    printf("%d ", live);
+    Box b = {}; b.ps.push(Probe(1)); Box c = b; c.ps = m[2].copy(); printf("%d ", live);
+    m.del(1); printf("%d ", live);
+}
+int main() {
+    array(array(int)) t = {};
+    for (int i = 1; i < 4; i++) { array(int) r = row(i); t.push(r); if (r.count()) puts("not moved"); }
+    t.push({7, 8});
+    t.push(pair(9));
+    for (array(int) r : t) show("row", r);
+    array(array(int)) u = t.copy();
+    u[3][0] = -7; t[0] = {5}; t[1] = u[2].copy();
+    show("t3", t[3]); show("u3", u[3]); show("t0", t[0]); show("t1", t[1]);
+    Bag b = {row(2), .n = 1};
+    b.by[1] = {"x", "y"};
+    Bag c = b; c.v[1] = 50; c.by[1][0] += "!"; c.v = pair(3); c.v = row(4);
+    show("b", b.v); show("c", c.v); printf("%s %s\n", b.by[1][0].data(), c.by[1][0].data());
+    show("pick", pick(0)); show("pick", pick(1)); show("either", either(0)); show("either", either(1));
+    Small s = {pair(1)}; array(int) g = s.get(); g[0] = 9; show("get", s.v);
+    array(int) z = t.count() > 2 ? pair(6) : row(1); show("z", z);
+    show("glob", glob); show("rows0", rows0[1]);
+    map(int, array(int)) m = {}, n = {}; m.set(1, {1, 2}); n[2] = {3}; map(int, array(int)) o = m + n; o[1][0] = 10; show("m", m[1]); show("o", o[1]);
+    probes();
+    printf("%d\n", live);
+}

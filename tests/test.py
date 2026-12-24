@@ -15,7 +15,7 @@ Every test is run once per mode: api (`c2 t.c`) and text (`c2 -T t.c`) by defaul
 interp (`c2 -i t.c`), lazy (`c2 -lazy t.c`) and c (`c2 -C -b t.c`: one file, the runtime in it, compiled by --cc, and run).
 """
 import argparse, glob, os, platform, re, subprocess, sys, tempfile, time
-sys.dont_write_bytecode = True                         # (importing pkg_local, repl_tty: no tests/__pycache__)
+sys.dont_write_bytecode = True                         # (importing pkg_local, repl_tty, limits: no tests/__pycache__)
 
 HERE = os.path.dirname(os.path.abspath(__file__))   # tests/
 ROOT = os.path.dirname(HERE)                        # repo root (c2.exe)
@@ -203,6 +203,11 @@ def main():
             for name, ok, why in repl_tty.run(a.c2):
                 n_total += 1
                 if not ok: failed.append(('repl_tty.py', 'tty', name + ': ' + why)); n_fail += 1
+        if s == 'c2' and not a.filter:                     # a lot of one thing: the compiler's tables grow
+            import limits
+            for name, ok, why in limits.run(a.c2):
+                n_total += 1
+                if not ok: failed.append(('limits.py', 'limits', name + ': ' + why)); n_fail += 1
         if s == 'c2' and not a.filter:                     # c2 --self-test: c2 and the C compiler agree (it prints both)
             r = subprocess.run([os.path.abspath(a.c2), '--self-test'], capture_output=True, text=True)
             n_total += 1

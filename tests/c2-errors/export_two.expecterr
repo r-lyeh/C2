@@ -1,0 +1,1 @@
+:5: error: 'size' is exported by several modules: write 'a.size', 'b.size'

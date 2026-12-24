@@ -1,0 +1,74 @@
+From 5d590440479b7e1785647a4fb9fa9c1689ad660f Mon Sep 17 00:00:00 2001
+From: r-lyeh <r-lyeh@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 14:56:07 +0100
+Subject: [PATCH] mir-gen: combine a load past other reads of its address's
+ register
+
+obsolete_var_p took any later reference of a variable for a change of
+it, so `mov r, mem(a)` wasn't combined into the insn that uses r when
+another insn between the two only read `a`:
+
+  dmov r, d:8(a)
+  dmov s, d:16(a)
+  dmul r, r, t        # could be dmul r, t, d:8(a)
+
+Now only a later definition counts, or a use the variable is dead after
+(its life is not made longer).
+
+c2m -O2 on x86_64: spectral-norm 7% faster (5.48 s, 5.08), array, bzip2,
+funnkuch-reduce, heapsort, matrix, minilua, nbody, particles, smallpt and
+strcat within 3% either way.  The same output on c-tests/lacc and
+c-tests/new.
+---
+ mir-gen.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/mir-gen.c b/mir-gen.c
+index 805f145a..90a71a67 100644
+--- a/mir-gen.c
++++ b/mir-gen.c
+@@ -8699,7 +8699,9 @@ struct var_ref { /* We keep track of the last reg ref in this struct. */
+   MIR_insn_t insn;
+   size_t insn_num;
+   size_t nop;
++  size_t def_num;    /* insn number of the last def in the BB, 0 if there is none */
+   char def_p, del_p; /* def/use and deleted */
++  char last_use_p;   /* the ref is a use after which the var is dead */
+ };
+ 
+ typedef struct var_ref var_ref_t;
+@@ -8810,8 +8812,11 @@ static MIR_insn_code_t commutative_insn_code (MIR_insn_code_t insn_code) {
+ }
+ 
+ static int obsolete_var_p (gen_ctx_t gen_ctx, MIR_reg_t var, size_t def_insn_num) {
++  /* a use after the def insn doesn't change the value, but when the var is dead after that use, its life
++     can not be made longer: the insn it is dead in is known as its last one.  */
+   return (var < VARR_LENGTH (size_t, var_ref_ages) && var_ref_ages_addr[var] == curr_bb_var_ref_age
+-          && var_refs_addr[var].insn_num > def_insn_num);
++          && (var_refs_addr[var].def_num > def_insn_num
++              || (var_refs_addr[var].insn_num > def_insn_num && var_refs_addr[var].last_use_p)));
+ }
+ 
+ static int obsolete_var_op_p (gen_ctx_t gen_ctx, MIR_op_t op, size_t def_insn_num) {
+@@ -9074,7 +9079,7 @@ static MIR_insn_t combine_exts (gen_ctx_t gen_ctx, bb_insn_t bb_insn, long *dele
+ 
+ static void setup_var_ref (gen_ctx_t gen_ctx, MIR_reg_t var, MIR_insn_t insn, size_t nop,
+                            size_t insn_num, int def_p) {
+-  static const var_ref_t var_ref = {NULL, 0, 0, FALSE, FALSE};
++  static const var_ref_t var_ref = {NULL, 0, 0, 0, FALSE, FALSE, FALSE};
+ 
+   if (var == MIR_NON_VAR) return;
+   gen_assert (VARR_LENGTH (var_ref_t, var_refs) == VARR_LENGTH (size_t, var_ref_ages));
+@@ -9086,6 +9091,9 @@ static void setup_var_ref (gen_ctx_t gen_ctx, MIR_reg_t var, MIR_insn_t insn, si
+     var_refs_addr = VARR_ADDR (var_ref_t, var_refs);
+     var_ref_ages_addr = VARR_ADDR (size_t, var_ref_ages);
+   }
++  if (var_ref_ages_addr[var] != curr_bb_var_ref_age) var_refs_addr[var].def_num = 0;
++  if (def_p) var_refs_addr[var].def_num = insn_num;
++  var_refs_addr[var].last_use_p = !def_p && find_bb_insn_dead_var (insn->data, var) != NULL;
+   var_ref_ages_addr[var] = curr_bb_var_ref_age;
+   var_refs_addr[var].insn = insn;
+   var_refs_addr[var].nop = nop;
+-- 
+2.43.0
+

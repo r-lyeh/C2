@@ -1,0 +1,6 @@
+// tuples that only a module's private functions have: their struct is made here first
+struct Pt { double x; };
+static (int, string) pair(int a) { return (a, "p"); }
+static double sum((double, double, Pt) t) { return t.0 + t.1 + t.2.x; }
+static (long, double, long) CAN = (35, 16.5, 47);
+[[export]] void tuples(void) { let p = pair(3); printf("%d %s %g %ld %g\n", p.0, p.1.data(), sum((1, 2, Pt(4))), CAN.0, CAN.1); }

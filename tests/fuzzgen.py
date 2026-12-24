@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Random C programs for tests/fuzz.py: generate(seed) gives one's text.
+"""Random C programs for tests/fuzz.py: generate(seed) gives one's text (msvc: one that means the same to cl).
 
 They are made of what C²'s optimizer and code generators have special cases for: loops that count, fill, copy and
 sum; `if`s that update one variable; `/`, `%`, shifts by constants; mixed integer and floating types; structs by
 value, nested, in arrays, with bit-fields; small functions to inline, recursion, many parameters, function
-pointers, `...`; switch, goto, static and volatile variables; pointers that alias.
+pointers, `...`; switch, goto, static and volatile variables; pointers that alias; a counter that goes on
+from one run of an inner loop to the next.
 
 No undefined behaviour, by construction: every variable has a value, indexes are masked or bounded by their loop,
 divisors aren't 0 or -1, shift counts are in range, a float is clamped before it becomes an integer, a function that
@@ -57,7 +58,8 @@ class Func:
 
 
 class Gen:
-    def __init__(self, seed):
+    def __init__(self, seed, msvc=False):
+        self.msvc = msvc
         self.r = random.Random(seed)
         self.careful = self.r.random() < .5
         self.out, self.structs, self.globals, self.arrays, self.gstructs, self.sarrays, self.funcs = [], [], [], [], [], [], []
@@ -179,13 +181,17 @@ class Gen:
         if not vs: return Var(*self.literal())
         return r.choice(vs[-12:]) if r.random() < .8 else r.choice(vs)
 
+    def read(self, v):
+        """its value: an unsigned bit-field, an int by C's rules, stays unsigned in MSVC, so for it the program says which"""
+        return '(int)' + v.text if self.msvc and v.type == 'bits' else v.text
+
     def expr(self, d=0):
         r, q = self.r, self.r.random()
         if d >= 4 or q < .12 + d * .14:
             if r.random() < .3: return self.literal()
             if self.loops and r.random() < .25: return r.choice(self.loops)[0], 'int'
             v = self.place()
-            return v.text, v.type
+            return self.read(v), v.type
         if q < .62: return self.binary(d)
         if q < .7:
             a, t = self.expr(d + 1); b, u = self.expr(d + 1)
@@ -324,8 +330,11 @@ class Gen:
             o = ['if (%s) {' % self.cond()] + self.block(r.randint(1, 3))
             if r.random() < .4: o += ['} else {'] + self.block(r.randint(1, 3))
             return o + ['}']
-        if q < .9: return self.loop()
-        if q < .94:
+        if q < .76: return self.carried()
+        if q < .79: return self.walk()
+        if q < .81: return self.pick()
+        if q < .93: return self.loop()
+        if q < .95:
             e, t = self.expr(1)
             if t in FLOATS: e = '(int)lim(%s)' % e
             many = r.random() < .5
@@ -334,7 +343,7 @@ class Gen:
                 o += ['case %d:' % c] + self.block(1) + (['  break;'] if r.random() < .8 else [])
             if r.random() < .6: o += ['default:'] + self.block(1)
             return o + ['}']
-        if q < .96:
+        if q < .965:
             self.labels += 1; l = 'L%d' % self.labels
             return ['if (%s) goto %s;' % (self.cond(), l), '{'] + self.block(r.randint(1, 3)) + ['}', '%s: ;' % l]   # (a block: no variable skipped, then read)
         if q < .98 and self.depth < 3:
@@ -355,6 +364,7 @@ class Gen:
             return ['%s = %s;' % (v.text, self.value(v.type))] if q < .8 else \
                    ['%s %s= %s;' % (v.text, r.choice('+-*'), self.value(v.type)), '%s = %sfin(%s);' % (v.text, '(float)' if v.type == 'float' else '', v.text)]
         op = r.choice(['+', '-', '*', '&', '|', '^', '/', '%', '<<', '>>'])
+        if op in '/%' and self.msvc and v.type == 'bits': return ['%s = %s %s %d;' % (v.text, self.read(v), op, r.choice(CONSTS[2:]))]
         if op in '/%': return ['%s %s= %d;' % (v.text, op, r.choice(CONSTS[2:]))]
         if op in ('<<', '>>'): return ['%s %s= %d;' % (v.text, op, r.randrange(8 * SIZE[promote(v.type)]))]
         return ['%s %s= %s;' % (v.text, op, self.value('int'))]
@@ -370,7 +380,7 @@ class Gen:
         if e is None: e = p.text if p.type in INTS else '1'
         op = r.choice(['+', '+', '+', '-', '|', '^'])
         if r.random() < .3: p = r.choice([Var('%s[%s]' % (x.text, self.index(x.count)), x.type) for x in self.arrays if x.type in FLOATS] or [p]); e = '1'
-        c = '%s %s %s' % (p.text, r.choice(['<', '<=', '>', '>=', '==', '!=']), self.expr(3)[0]) if r.random() < .8 else self.cond()
+        c = '%s %s %s' % (self.read(p), r.choice(['<', '<=', '>', '>=', '==', '!=']), self.expr(3)[0]) if r.random() < .8 else self.cond()
         if r.random() < .2: c = '!(%s)' % c
         if self.careful and op in '+-': s = '%s = (%s)((%s)%s %s (%s)%s);' % (v.text, v.type, 'unsigned long long', v.text, op, 'unsigned long long', e)
         elif e == '1' and op in '+-' and r.random() < .5: s = '%s%s;' % (v.text, op * 2)
@@ -448,6 +458,81 @@ class Gen:
             return pre + ['int %s = 0;' % i, 'if (%s > 0) do {' % hi] + body + ['} while (++%s < %s);' % (i, hi)]
         else: head = 'for (%s %s = %d; %s < %s; %s) {' % (it, i, lo, i, '(%s)%s' % (it, hi) if it in ('size_t', 'unsigned') else hi, i + '++' if step == 1 else '%s += %d' % (i, step))
         return pre + [head] + body + ['}']
+
+    def carried(self):
+        """two loops, and a counter (or a pointer) that goes on from one run of the inner loop to the next"""
+        r = self.r
+        own = self.locals_a + ([] if self.pure else self.arrays)
+        arrays = [a for a in own if a.count >= 8]
+        if not arrays or self.mult * 64 > 6000: return self.assign()
+        a = r.choice(arrays)
+        rows = r.randint(1, min(8, a.count // 2)); cols = a.count // rows
+        c, y, x = self.name('c'), self.name('y'), self.name('x')
+        down = r.random() < .3; kind = r.choice(['int', 'int', 'int', 'unsigned', 'long long', 'short', 'pointer'])
+        pointer = kind == 'pointer'
+        step = r.choice([1, 1, 1, 2]) if cols > 2 else 1
+        most = rows * cols - 1                         # (the last item it reaches)
+        o = ['%s%s = %s;' % (a.type + ' *' if pointer else kind + ' ', c, ('%s + %d' % (a.text, most) if down else a.text) if pointer else most if down else 0)]
+        n = self.name('n'); o.append('int %s = zero + %d;' % (n, cols if r.random() < .7 else r.randint(0, cols)))
+        at = '*%s' % c if pointer else '%s[%s]' % (a.text, c)
+        go = '%s%s;' % (c, '--' if down else '++')
+        self.loops += [(y, rows - 1), (x, cols - 1)]
+        m = self.mult; self.mult *= rows * cols; self.cost += self.mult * 4
+        self.scopes.append([])
+        if r.random() < .55:                           # written
+            one = ['%s = %s;' % (at, self.value(a.type, 2)), go]
+            if r.random() < .5 and not any(c2 in one[0].split('=', 1)[1] for c2 in (c,)): one = ['%s = %s;' % ('*%s%s' % (c, '--' if down else '++') if pointer else '%s[%s%s]' % (a.text, c, '--' if down else '++'), one[0].split(' = ', 1)[1][:-1])]
+        else:                                          # read
+            to = [v for sc in self.scopes for v in sc if v.write and v.type in INTS]
+            if to and a.type in INTS: v = r.choice(to); one = ['%s = (%s)(%s + (unsigned long long)%s);' % (v.text, v.type, v.text, at), go]
+            else: one = ['if (%s > 1) %s = %s;' % (at, at, self.const(a.type)), go]
+        if r.random() < .3: one += self.assign()
+        if r.random() < .2: one = ['if (%s) {' % self.cond()] + ['  ' + l for l in one] + ['}']
+        if r.random() < .15: one.append('if (%s) break;' % self.cond())
+        self.scopes.pop(); self.mult = m; del self.loops[-2:]
+        q = r.random()
+        if q < .35: inner = ['{ int %s = 0; while (%s < %s) {' % (x, x, n)] + ['  ' + l for l in one] + ['  %s += %d;' % (x, step), '} }']
+        elif q < .8: inner = ['for (int %s = 0; %s < %s; %s += %d) {' % (x, x, n, x, step)] + ['  ' + l for l in one] + ['}']
+        else: inner = ['for (int %s = %s - 1; %s >= 0; %s -= %d) {' % (x, n, x, x, step)] + ['  ' + l for l in one] + ['}']
+        o += ['for (int %s = 0; %s < %d; %s++) {' % (y, y, rows, y)]
+        if r.random() < .25: o.append('  if (%s == %d) continue;' % (y, r.randrange(rows)))
+        o += ['  ' + l for l in inner] + ['}']
+        if not pointer: self.scopes[-1].append(Var(c, kind, False)) if r.random() < .4 else None
+        return o
+
+    def walk(self):
+        """pointers that go through an array: to fill it, copy from another place (it may overlap) or look for an end"""
+        r = self.r
+        ws = [a for a in self.locals_a + ([] if self.pure else self.arrays) if a.write and a.count >= 8]
+        if not ws: return self.assign()
+        a = r.choice(ws); n = r.randint(1, a.count - 3)
+        self.cost += self.mult * n
+        p, q, e, k = self.name('p'), self.name('q'), self.name('e'), self.name('k')
+        o1 = r.randint(0, a.count - n)
+        src = [b for b in self.locals_a + self.arrays if b.type == a.type and b.count >= n]
+        o = ['%s *%s = %s + %d;' % (a.type, p, a.text, o1), 'int %s = %s;' % (k, 'zero + %d' % n if r.random() < .8 else n)]
+        if r.random() < .5:
+            b = r.choice(src) if r.random() < .6 else a
+            o.append('const %s *%s = %s + %d;' % (a.type, q, b.text, r.randint(0, b.count - n))); v = '*%s++' % q
+        else: v = self.value(a.type, 2) if r.random() < .4 else r.choice(['0', '0', '1', self.const(a.type)])
+        f = r.randrange(6)
+        if f < 2: o += ['%s *%s = %s + %s;' % (a.type, e, p, k)]
+        o += [['while (%s < %s) *%s++ = %s;' % (p, e, p, v)], ['for (; %s != %s; %s++) *%s = %s;' % (p, e, p, p, v)], ['while (%s--) *%s++ = %s;' % (k, p, v)],
+              ['while (%s-- > 0) *%s++ = %s;' % (k, p, v)], ['do *%s++ = %s; while (--%s);' % (p, v, k)], ['for (int j = 0; j < %s; j++) *%s++ = %s;' % (k, p, v)]][f]
+        if r.random() < .5 and a.type in INTS and not self.pure: o.append('mix((unsigned long long)(%s - %s));' % (p, a.text))
+        return ['{'] + ['  ' + l for l in o] + ['}']
+
+    def pick(self):
+        """min, max, a limit, an absolute value"""
+        r = self.r
+        to = [v for s in self.scopes for v in s if v.write] or ([] if self.pure else self.globals)
+        if not to: return self.assign()
+        v = r.choice(to); x, y = self.name('x'), self.name('y')
+        o = ['{ %s %s = %s, %s = %s;' % (v.type, x, self.value(v.type, 2), y, self.value(v.type, 2))]
+        c = r.choice(['<', '>', '<=', '>=', '==', '!='])
+        o.append('  ' + r.choice(['%s = %s %s %s ? %s : %s; }' % (v.text, x, c, y, x, y), '%s = %s %s %s ? %s : %s; }' % (v.text, x, c, y, y, x),
+                                  'if (%s %s %s) %s = %s; %s = %s; }' % (x, c, y, x, y, v.text, x), '%s = %s; if (%s %s %s) %s = %s; }' % (v.text, y, x, c, v.text, v.text, x)]))
+        return o
 
     # ---- functions
     def function(self):
@@ -559,11 +644,11 @@ class Gen:
         else: self.out.append('  printf("%s %%lld\\n", (long long)%s);' % (v.text, v.text))
 
 
-def generate(seed):
-    g = Gen(seed)
+def generate(seed, msvc=False):
+    g = Gen(seed, msvc)
     g.seed = seed
     return g.program()
 
 
 if __name__ == '__main__':
-    sys.stdout.write(generate(int(sys.argv[1]) if len(sys.argv) > 1 else random.randrange(2 ** 31)))
+    sys.stdout.write(generate(int(sys.argv[1]) if len(sys.argv) > 1 else random.randrange(2 ** 31), '--msvc' in sys.argv))

@@ -1,0 +1,4 @@
+#import "runtime"
+struct Bag { array(int) items; };
+array(int) out(struct Bag b) { return b.items; }
+int main() { struct Bag b = {}; array(int) w = out(b); }

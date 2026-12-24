@@ -1,0 +1,44 @@
+// goto out of loops, a switch, a statement expression, past variable-length arrays
+#import "runtime"
+static char room[1 << 16];
+struct Noisy { int id; };
+[[destructor]] void Noisy_free(struct Noisy *n) { printf("~%d ", n.id); }
+int vla(int n) {
+    int tot = 0;
+    for (int i = 0; i < 3; i++) {
+        int v[n + i];
+        string s = "some long long long long text here to free";
+        v[0] = i; tot += v[0] - i + (int)s.len();
+        if (i == 1) goto end;
+        { int w[n]; struct Noisy q = {i}; w[0] = 1; if (i == 0) goto cont; tot += 1000; }
+    cont:
+        tot++;
+    }
+end:
+    return tot;
+}
+int expr(int k) {
+    auto x = ({ struct Noisy a = {7}; if (k == 1) goto out; string t = "long enough for the heap, so it's allocated"; if (k == 2) goto out; (int)t.len(); });
+    printf("x %d ", x);
+out:
+    return k;
+}
+int sw(int k) {
+    switch (k) {
+    case 0: { struct Noisy a = {8}; goto done; }
+    case 1: for (string s : (array(string)){}) goto done;
+    default: break;
+    }
+    for (int i : 0..3) { array(int) v = {i, 2}; for (int y : v) { if (y == 2) goto after; } printf("no "); after: printf("a%d ", i); }
+done:
+    return k;
+}
+int main() {
+    allocator frame = arena_allocator(room, sizeof room, "room");
+    allocator_push(frame);
+    printf("%d\n", vla(5));
+    for (int i = 0; i < 3; i++) printf("%d\n", expr(i));
+    for (int i = 0; i < 3; i++) printf("%d\n", sw(i));
+    printf("%zu bytes left\n", frame.used());
+    allocator_pop();
+}

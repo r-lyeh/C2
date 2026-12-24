@@ -1,0 +1,1 @@
+:2: error: cannot convert 'double *' to 'int *' without a cast
