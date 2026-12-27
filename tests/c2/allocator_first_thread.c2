@@ -1,0 +1,28 @@
+// the allocators the first thread pushed are still its own once there are more threads, and never another's
+#include <threads.h>
+#import "runtime"
+void *__c2_libc_malloc(size_t n);
+void __c2_libc_free(void *p);
+void *plain(void *ud, void *p, size_t n, size_t opts) { if (n) return __c2_libc_malloc(n); __c2_libc_free(p); return NULL; }
+const char *of(void *p) { allocator a = allocator_of(p); return !a ? "the C library" : a == heap ? "heap" : (const char *)a(NULL, ALLOC_NAME); }
+int main() {
+    allocator a = allocator_new(plain, NULL, "a"), b = allocator_new(plain, NULL, "b"), c = allocator_new(plain, NULL, "c");
+    allocator_push(a); allocator_push(b);
+    void *before = malloc(10);
+    thrd_t t;
+    thrd_create(&t, [c]() {                              // its own stack: empty, whatever the first thread's has
+        void *p = malloc(10); printf("in the thread: %s", of(p)); free(p);
+        allocator_push(c); p = malloc(10); printf(", %s", of(p)); free(p); allocator_pop();
+        p = malloc(10); printf(", %s\n", of(p)); free(p);
+    });
+    thrd_join(t, NULL);
+    void *p = malloc(10), *q = calloc(1, 10); printf("the first: %s %s", of(p), of(q));
+    allocator_push(c); void *r = malloc(10); printf(", %s", of(r)); allocator_pop();
+    allocator_pop(); void *s = malloc(10); printf(", %s", of(s));
+    allocator_pop(); void *u = malloc(10); printf(", %s\n", of(u));
+    free(before); free(p); free(q); free(r); free(s); free(u);
+    array(string) names [[allocator(a)]]; names.push("a name that is too long to be kept in the string");
+    printf("%s, ", of((char *)names.data() - 16));
+    for (int i : 0..3) { thrd_create(&t, [a, i]() { allocator_push(a); array(int) xs; for (int k : 0..50 * (i + 1)) xs.push(k); allocator_pop(); xs.push(1); printf("%d ", (int)xs.count()); }); thrd_join(t, NULL); }
+    names.free(); printf("%zu %zu %zu\n", a.used(), b.used(), c.used());
+}

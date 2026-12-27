@@ -1,0 +1,5 @@
+:4: warning: printf: "%.0d" takes an integer, not 'int *'
+:5: warning: printf: "%.0s" takes text, not 'double'
+:6: warning: printf: "%.0f" takes a double, not 'int'
+:7: warning: printf: nothing is given for "%.0d"
+:8: warning: snprintf: the * of "%*" takes an int, not 'double'

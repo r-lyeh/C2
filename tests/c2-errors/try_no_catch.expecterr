@@ -1,0 +1,1 @@
+:3: error: catch (int code) { ... }, or finally { ... }, expected after try's block

@@ -3,7 +3,7 @@
 // shape: fib calls fib at least 1 time
 // shape: fib over 22 instructions      (its call compiled into it three times: 16 without)
 // shape: fib calls fib at most 1 time
-// shape: binom over 40 instructions    (two calls: one level each)
+// shape: binom over 35 instructions    (two calls: one level each)
 // shape: fib under 80 instructions
 #include <stdio.h>
 

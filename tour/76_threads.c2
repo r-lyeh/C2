@@ -1,0 +1,25 @@
+// Threads: C11's <threads.h>, with a closure for what each one needs.
+
+#include <threads.h>
+#include <stdatomic.h>
+
+int main() {
+    array(string) words = "one,three,five,seven".split(",");
+    size_t lens[4];
+    thrd_t t[4];
+    for (int i : 0..4)                                                // copies of w and i; a pointer to share
+        thrd_create(&t[i], [w = words[i], i, out = &lens[0]]() { out[i] = w.len(); });
+    for (int i : 0..4) thrd_join(t[i], NULL);
+    for (int i : 0..4) printf("%s %d, ", words[i].data(), (int)lens[i]);
+    puts("");
+
+    int found;                                                        // what the closure returns: thrd_join's
+    thrd_create(&t[0], [words]() { return (int)words.find("five"); });
+    thrd_join(t[0], &found);
+    printf("found at %d\n", found);
+
+    atomic_int hits = 0;                                              // one number for all: atomic
+    for (int i : 0..4) thrd_create(&t[i], [p = &hits]() { for (int k : 0..10000) (*p)++; });
+    for (int i : 0..4) thrd_join(t[i], NULL);
+    printf("%d hits\n", (int)hits);
+}

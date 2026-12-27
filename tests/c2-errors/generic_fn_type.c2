@@ -1,0 +1,4 @@
+struct E { string w; int n; };
+S pick(T *a, S (*f)(T)) { return f(a[0]); }
+int byp(const E *a) { return a.n; }
+int main() { E e = {"x", 4}; printf("%d\n", pick(&e, [](E a) { return a.n; })); printf("%d\n", pick(&e, [](const E *a) { return a.n; })); }

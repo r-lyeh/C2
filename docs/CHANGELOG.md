@@ -4,6 +4,126 @@ Newest first.  Proposals marked *(MR)* came from MR.
 
 ### Dec/2026
 
+**1.0.6 in short**
+- Closures, `[a, b](int x) { ... }`; lists as in Python: `slice`, `sorted`, `each`, `filter`, and loops over `enumerate`, `zip` and a map's
+  `(k, v)`; lists for maps and sets; a string's methods on literals.
+- `try { } catch (int code) { } finally { }`, and coroutines and threads from closures.
+- Faster loops: choices without a branch (6 to 8 times on random data), sums and filters over an array up to 3 times, matrices 12%.
+- Arrays: `push` is 10 times faster, and small local ones need no `malloc`.  Small maps are twice as fast.
+- Programs that `throw` compile much faster, and to far less code; functions with arrays, 3 to 8 times faster.  Three leaks fixed.
+- A program's own allocators are up to 3 times faster, and no longer say "out of memory" for nothing.
+- Fixes for wrong results in 1.0.5: `return "a long text";` from a function that returns a `string`, `print()` of a negative `int`; and a crash,
+  `defer s = "..."; return s;`.
+- A warning for a `printf` whose `%` doesn't match its argument; `c2 --version`; `C2_signature` for hosts.
+
+**1.0.6, one by one**
+- 1.0.6: the benchmarks measured again (README.md): 52.2 s for the 19 in C (`gcc -O3` 53.7 s), 12.8 s for the 9 against C++ (`g++ -O3` 13.2 s).
+- 1.0.6, fixed: in a program of several files (`c2 a.c b.c`, `#import "b.c"`), what one file `#define`d stayed defined in the next ones and in the file
+  that imports it.  Each has its own macros now, as when compiled apart; those of a header are in each file that includes it.  An `#undef`, too, is
+  only for the file that does it.  And a header without a guard can be in several of them, whatever it defines (enums, `typedef struct { }`,
+  `static` functions: errors before), unless what it says depends on their macros.  Pillow's libImaging compiles unchanged, all its files in one
+  program.  tests/c2/units_macros.c2.
+- 1.0.6: the test runner shows each suite's progress, once a second: `c2   42%  386/919` (at a terminal; a log gets one line a suite).
+- 1.0.6: **choices without a branch**: `x < lo ? lo : x`, `if (a > b) t = a;`, `x & 1 ? p : q` are a conditional move on x86-64 (`cmov`; new in our MIR:
+  `sellt`...) when both ways are a few cheap integer instructions.  On data no one can guess, 6 to 8 times faster: a clamp of random numbers 97 ms
+  to 13, the larger of two arrays' 69 to 11, `x & 1 ? p : q` 101 to 12.  Branches stay where guessing wins: a running maximum, a value that leads to
+  the next address, `x == k`.  tests/c2/select.c.
+- 1.0.6: **a loop's reads that its stores might change, asked once**: `m3[i][j] = v` could change `m1[i]` or `m3[i]`, so each round read them again.  Now
+  the bytes it stores to are compared with those before the loop, and if they're apart a copy of the loop reads them once.  matrix: 2.92 s to 2.62.
+  tests/c2/overlap.c.
+- 1.0.6: **`a[i] = a[i - 1] + x` keeps `a[i - 1]` in a register**: prefix sums 157 ms to 53, a filter on doubles 377 to 313, sums of bytes 222 to 157.
+- 1.0.6: a test asked again where its answer is known (`if (n > 0)` in a loop entered only then) is gone; `ext32` before 32-bit operations too.
+  The first three are ideas of [ftlc](https://github.com/rysana-os/ftlc)'s, written anew.  tests/fuzz_loops.py: random loops over overlapping memory,
+  random choices.
+- 1.0.6: **functions with arrays compile 3 to 8 times faster**, in a quarter of the memory.  Declaring an `array(int)`: 0.15 ms, from 1.2; a `push`:
+  0.25, from 0.4.  3000 functions with one: 1.7 s and 0.7 GB, from 5.7 s and 3.1 GB; the tour: 1.15x.  A condition was parsed twice to see whether
+  it leaves temporaries, and so 2, 4, 8... times when nested: now again only if it does.  No clean-up code after a `return`.  An int's items have no
+  destroying loop to parse.  A string literal kept 8 KB; macros' tokens were copied up to 3 times.  tests/c2/array_lean.c2.
+- 1.0.6, fixed: on Linux, `<pthread.h>` with `_GNU_SOURCE` didn't compile: our `<time.h>` had no `clockid_t`.  tests/c2/gnu_pthread.c.
+- 1.0.6: C++ benchmarks: nine programs with `std::vector`, `std::string` and maps, and the same in C² (tests/benchmarks-cpp, the README's second table).
+- 1.0.6, fixed: a function given to a generic, `S (*f)(T)`, is checked against what the generic passes it: one that takes a `const T *` got the
+  struct's bytes as an address.  So is `xs.sort(less)`'s.  tests/c2-errors/generic_fn_type.c2, sort_cmp_type.c2.
+- 1.0.6: **local arrays without `malloc`**: an `array(T)` that never leaves its function has its first 8 items in the frame.  Four pushes, a loop over
+  them and the end of the function: 12 ns, from 60; `array(int) a = {n, 2, 3}`: 2, from 34.  tests/c2/array_local.c2: the ways out.
+- 1.0.6: **`push` when there is room is 1 ns, from 12**: inline, and it asks whose block it is only in programs with allocators of their own.  The
+  array's pointer stays in a register.  `{a, b, c}` takes its room at once.  `malloc` and `free` ask nothing either, till then.
+- 1.0.6: small maps and sets have no index (up to 4 entries with string keys, 16 with numbers, 8 with others) and start with room for 4: half the
+  time, and less than half the memory.  Number keys hash in one step.  tests/c2/map_model.c2.
+- 1.0.6: `f"..."` and `s.append(fmt, ...)` write numbers, text and characters by hand, once: 2 to 3 times faster (`f"{n}"`: 36 ns, from 74).
+  Anything else in them is still `vsnprintf`'s.  tests/c2/string_simple.c2.
+- 1.0.6: a container whose allocator is the one on top already doesn't push it, and pushing reads no thread-local until there is a second
+  thread.  With the two above, the benchmark `primes` (2 million small maps in an arena) takes 0.47 s, from 0.75.  tests/c2/allocator_first_thread.c2.
+- 1.0.6: a small `memcpy` of a struct goes word by word, so the struct can stay in registers.
+- 1.0.6, fixed: **a function that may throw no longer blows up its callers' code**: each call in a statement had a cleanup of its own
+  for every temporary made before it, so 64 nested calls returning strings were 28 MB of C and took 5 s.  Each temporary has one now, and goes on
+  to the next's: 1.8 MB, 0.09 s.  *(from another agent's repro)*  tests/c2/throw_nested_calls.c2: a throw from each call of many shapes.
+- 1.0.6: statements use the same stack slots for their temporaries, one after the other: a function of 800 statements with
+  strings compiles in 0.7 s, from 6.6, and starts without zeroing 3000 slots.  One moved out of a slot leaves it zeroed: what `&&` skips
+  is destroyed as nothing.  *(from another agent's repro)*  tests/c2/temps_skipped.c2.
+- 1.0.6, MIR: `skip_redundant_phis` shortens the chains it walks: a function with 1600 calls that may throw went from 160 s to 6 (0.6 with the above).
+- 1.0.6, fixed: `f().n`, the first member of a returned struct, lost the rest of it (taken for the whole struct, moved out): never destroyed.
+- 1.0.6, fixed: `x = make()` lost what `x` had, when `x` is a struct of a few members with a `[[free]]` and a `[[copy]]` whose address nothing takes.
+- 1.0.6, fixed: a local declared in a `defer { }` block, and an array, map or set a call returns there, were never destroyed.  tests/c2/defer_locals.c2.
+- 1.0.6: `thrd_create(&t, [a, b]() { ... })`: a thread from a closure, which it keeps until it ends; what it returns is `thrd_join`'s
+  result.  tests/c2/thread_closure.c2, tour/76_threads.c2.
+- 1.0.6: **allocators of the program's own, faster**: binary-trees (18) with a simple pool pushed takes 1.1 s, from 3.1;
+  with the C library's `malloc`, 1.4 s, from 1.6.  What a block carries is worked out once per allocator, the one on top is
+  read without a thread-local until there is a second thread, and each thread counts apart (two that share one: 0.4 s, 3 s with one lock).
+- 1.0.6, fixed: they gave NULL for an alignment of 2048 or more, always, `heap`'s too.  tests/c2/allocator_pages.c2.
+- 1.0.6: programs start with less work: the runtime's scan formats no names with `snprintf`.
+- 1.0.6: `try { ... } catch (int code) { ... }` *(MR)*: a block of its function, that sees its variables and can `return`, `break` and
+  `continue`; the code can be an enum; `throw(code)` in the `catch` goes on.  `finally { ... }` runs last, however they are left (with
+  one, the `catch` can go).  tests/c2/try_finally.c2.  Nothing to pay for entering one but a call.
+  docs/LANGUAGE.md chapter 14, tests/c2/try_catch.c2, tour/53_try_throw.c2.
+- 1.0.6: `co_create([a, b]() { ... co_yield(); ... })`: a coroutine from a closure, which it keeps until `co_free`; and `try([a]() { ... })`.
+  A `try` in a coroutine paused in the middle isn't its resumer's.  tests/c2/coro_closure.c2, tour/56_coroutines.c2.
+- 1.0.6: a closure whose captures fit in 8 bytes, and own nothing, makes no `malloc`: 8 ns to make, call and free, from 30.  tests/c2/closures_small.c2.
+- 1.0.6: `map(string, int) m = { {"a", 1}, {"b", 2} };`, `set(int) s = {1, 2};`: lists for maps and sets, wherever an array has one.
+  tests/c2/map_lists.c2.
+- 1.0.6: `for (let (i, x) : xs.enumerate())`, as `enumerate(xs)`.
+- 1.0.6: an overloaded function that takes a `closure(...)` takes a plain function of that type too.
+- 1.0.6, fixed: destructors and defers that run during a throw run to their end: what they called could return halfway (with an allocator of
+  the program's own, memory leaked).  tests/c2/try_allocator.c2.
+- 1.0.6, fixed: `defer s = "..."; return s;`, a local returned that a defer changes, was freed twice: the caller gets a copy, from before
+  the defer.  tests/c2/defer_returned.c2.
+- 1.0.6, fixed: a throw outside of a `try` lost what `printf` had buffered.
+- 1.0.6: `printf("%d", "text")`, a value that its `%` can't read or one missing, is a warning (`printf`, `fprintf`, `sprintf`, `snprintf` with a
+  literal format).  Only what is wrong everywhere: `%d` for a `long` isn't.  It found a bug in tour/39.  tests/c2-errors/warn_printf.c2.
+- 1.0.6: `C2_signature(c2, "sqrt")` is "double sqrt(double x)": a function's declaration by its name, for a host's tooltips *(from Replay's
+  feedback)*.  `--stats-code` shows callbacks' parameters, defaults, `va_list` and `array(int)` too.  docs/EMBEDDING.md.
+- 1.0.6, fixed: a function returning a `string` whose `return` gave text (`return "a long text";`, a `char *`) handed over a string
+  that was already freed, when the text was too long to be kept inside the object.  tests/c2/return_text.c2.
+- 1.0.6, fixed: `for (u32 c : f())` over a string that `f` makes read it after it was freed.  tests/c2/for_temp_text.c2.
+- 1.0.6: **closures** *(MR)*: `[a, n = x + 1](double y) { ... }`, copies of what's named, constant, freed with the last copy of the
+  closure; the type `closure(double(double))`, which takes plain functions too.  With no captures, a plain function pointer.  A
+  C callback with a `void *` last takes `f.code, f.ctx`.  `sorted`, `each`, `filter` and generics' `S (*f)(T)` take them.  A
+  `[[persist]]` one moves to the reloaded program's code when its text and captures are the same, else it's empty, with a
+  warning.  runtime/closure.c2, tests/c2/closures*.c2, tour/75_closures.c2.
+- 1.0.6: for-each through a pointer: `for (int x : xs)` with `array(int) *xs`, a map's, a set's, a string's; and `for (string s : names)`
+  over C strings, each one a string to change.  tests/c2/for_through_pointer.c2.
+- 1.0.6: `c2 --version` prints `c2 1.0.6`.  gcc 13's `-Wformat-truncation` warnings in `make release` are gone.
+- 1.0.6: `xs.sort(less)`: `less(a, b)` by value, a function or a closure (`qsort`'s kind still works), stable.
+- 1.0.6: in a .c2, `_Generic` compiles only the branch it chooses.
+- 1.0.6, fixed: `print()`, f-strings of structs and hashing took a negative `int` for unsigned: `(-5).print()` was 4294967291.
+  tests/c2/print_negative.c2.
+- 1.0.6, fixed: a string or array returned by a call through a function pointer, and an owned item dropped by a plain
+  `names.pop();`, were never freed.  tests/c2/closures_free.c2.
+- 1.0.6, fixed: a generic function called inside an imported module didn't compile (`names.sort();`, and any of the module's own).
+  tests/c2/generics_in_module.c2.
+- 1.0.6, fixed: a throw from a function named as one of the runtime's own (`load`, in a program that saves data) wasn't noticed by its
+  caller, which went on.  tests/c2/try_names.c2.
+- 1.0.6, fixed: an allocator of the program's own could answer "out of memory" with plenty left, when a block of it started a page: they
+  are kept in a table now, instead of asked for again.  tests/c2/allocator_pages.c2.
+- 1.0.6, fixed: `string (*f)(int)`, a pointer to a function that returns a string, didn't compile.
+- 1.0.6, fixed: a `[[persist]]` map could start again empty after a reload that added a struct somewhere else.
+- 1.0.6, fixed: `c ? (T){...} : t` for a T that owns memory was refused.
+- 1.0.6: lists: `xs.slice(1, 3)`, `xs.sorted()`, `xs.reversed()`, `xs.each(f)`, `xs.filter(ok)` give new ones; `xs.sort()` needs no
+  comparison function (the items' `<`).  A program's own function of the same name for an `array(T)` comes first.  tests/c2/lists.c2.
+- 1.0.6: `for (let (k, v) : map)`, `for (let (i, x) : enumerate(xs))`, `for (let (a, b) : zip(xs, ys))`, and nested,
+  `(i, (k, v))`.  tests/c2/for_pairs.c2, tour/73_lists.c2.
+- 1.0.6: text has a string's methods that only read it: `"a,b".split(",")`, `"abc".find("c")`, `p.len()` of a `char *`; and
+  `"abc" == s` works with the text first.  tests/c2/text_methods.c2.
+
 **1.0.5 in short**
 - Language: unions that know what they hold (`[[tagged]]`), default values for members, list literals anywhere (`array(int){1, 2}`),
   generics that take and return arrays and maps, called as methods too, tuples and overloads across modules, a `const` `[[operator[]]]`.
@@ -11,7 +131,7 @@ Newest first.  Proposals marked *(MR)* came from MR.
   container's pointer is an error that says what to write.
 - Speed: 19 benchmarks in 16% less time than 1.0.4, about `gcc -O3`'s total; compiling takes less than half the stack.
 - WebAssembly (`c2 -C --target wasm`), and fixed table sizes gone from the compiler.
-- Docs: [How do I...?](LANGUAGE.md#how-do-i), one line per common task; an index for the [tour](../tour/README.md).
+- Docs: [How do I...?](LANGUAGE.md#appendix-how-do-i), one line per common task; an index for the [tour](../tour/README.md).
 
 **Fixes**
 - 1.0.5: `return text(n).len() ? f(n - 1) : 0;` in a recursive function (or `? h.hp : 0` in a function called `hp`), or a `?:` returned as an

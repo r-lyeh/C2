@@ -1,0 +1,24 @@
+// new lists from old ones: slice, sorted, reversed, each, filter; sort with no comparison function
+#import "runtime"
+struct P { string n; int y; };
+[[operator<]] bool p_less(P a, P b) { return a.y < b.y; }
+int dbl(int x) { return x * 2; }
+string shout(string s) { return f"{s}!"; }
+bool big(int x) { return x > 4; }
+int down(const void *a, const void *b) { return *(const int *)b - *(const int *)a; }
+void show(array(int) a) { for (int x : a) printf("%d ", x); printf("| "); }
+array(int) mk() { return {9,8,7}; }
+int main() {
+    array(int) a = {5,3,7,1};
+    show(a.slice(1)); show(a.slice(1,3)); show(a.slice(-2)); show(a.slice(0,-1)); show(a.slice(3,1)); show(a.slice(0,99)); puts("");
+    show(a.sorted()); show(a.sorted(down)); show(a.reversed()); show(a.each(dbl)); show(a.filter(big)); show(a); puts("");
+    show(mk().slice(1).each(dbl).sorted()); a.sort(); show(a); a.sort(down); show(a); puts("");
+    array(string) s = {"pear","fig","apple"}; 
+    for (string x : s.sorted()) printf("%s ", x.data());
+    for (string x : s.each(shout).slice(1)) printf("%s ", x.data());
+    array(P) p = {{"a",3},{"b",1}}; for (P x : p.sorted()) printf("%s ", x.n.data());
+    array(const char *) z = {"q","b"}; for (auto x : z.sorted()) printf("%s ", x);
+
+    array(int) e; printf("%d %d %d\n", (int)e.sorted().count(), (int)e.slice(0).count(), (int)e.each(dbl).count());
+    array(int) r; for (int i : 0..1000) r.push(i * 7919 % 1009); array(int) t = r.sorted(); int bad = 0; for (int i : 1..1000) bad += t[i-1] > t[i]; printf("%d\n", bad);
+}

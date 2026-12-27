@@ -1,0 +1,18 @@
+// maps and sets from lists: variables, globals, arguments, returned, nested; and x.enumerate()
+struct P { int x, y; };
+map(string, int) prices = { {"rope", 5}, {"gold", 100}, };
+int total(map(string, int) m) { int t = 0; for (let (_, v) : m) t += v; return t; }
+map(string, array(int)) mk(int n) { return { {"a", {1, 2, n}}, {f"b,{n}", {}} }; }
+main() {
+    map(string,int) m = { {"a", 1}, {"b", 2} };
+    for( let (i, (k, v)) : m.enumerate() ) {
+        puts(f"{i}: {k} -> {v}");
+    }
+    int big = 7; map(int, P) at = { {1, {2, 3}}, {big + 1, {4, 5}} }; set(int) s = {3, 1, 3}; set(string) w = {"x", "y"};
+    printf("%d %d %d %d %d %d %d\n", at[8].y, (int)at.count(), (int)s.count(), w.has("y"), total({ {"q", 4}, {"r", 5} }), total(prices), total(map(string, int){ {"z", 9} }));
+    for (let (k, v) : mk(3)) printf("%s:%d ", k.data(), (int)v.count());
+    m = { {"new", 3} }; printf("%d %d\n", (int)m.count(), m["new"]);
+    map(string, map(string, int)) deep = { {"in", { {"x", 1}, {"y", 2} }} }; printf("%d\n", deep["in"]["y"]);
+    array(int) xs = {7, 8}; for (let (i, x) : xs.enumerate()) printf("%ld%d ", i, x); for (let (i, c) : "hi".enumerate()) printf("%ld%c ", i, c); for (let (i, x) : xs.sorted().enumerate()) printf("%d ", x); puts("");
+    map(string, closure(int(int))) ops = { {"twice", [](int x) { return 2 * x; }}, {"add", [big](int x) { return x + big; }} }; printf("%d %d\n", ops["twice"](4), ops["add"](4));
+}

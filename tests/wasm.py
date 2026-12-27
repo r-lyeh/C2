@@ -9,12 +9,13 @@ this way has no answer for (SKIP, below).  Needs emscripten (-sMEMORY64=1: 64-bi
 Node 24; with an older Node, 2: the same, in a module that any runs).
 """
 import argparse, concurrent.futures, os, re, shlex, subprocess, sys, tempfile
+from progress import Progress
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 SKIP = {                                               # (by the name before the extension)
-    'threads': 'threads', 'threads_rt': 'threads', 'thread_stack': 'threads', 'big_frames': 'threads',
-    'rt_coro': 'coroutines (-sASYNCIFY)', 'rt_try': 'coroutines (-sASYNCIFY)',
+    'threads': 'threads', 'thread_closure': 'threads', 'allocator_threads': 'threads', 'allocator_first_thread': 'threads', 'threads_rt': 'threads', 'thread_stack': 'threads', 'big_frames': 'threads',
+    'rt_coro': 'coroutines (-sASYNCIFY)', 'coro_closure': 'coroutines (-sASYNCIFY)', 'rt_try': 'coroutines (-sASYNCIFY)',
     'sandbox': 'dlopen', 'os_names': 'system()', 'volatile': 'signals',
-    'utf8_paths': 'files next to it', 'defer': 'files next to it', 'os_names_headers': "Linux's own headers", 'system_file_type': "Linux's own headers",
+    'utf8_paths': 'files next to it', 'defer': 'files next to it', 'os_names_headers': "Linux's own headers", 'gnu_pthread': "Linux's own headers", 'system_file_type': "Linux's own headers",
     'sqrt_insn': 'errno from sqrt', 'uchar': "musl's locale", 'aliases': "Linux's sizes", 'hooks': 'the compiler, by a host'}
 OLD = {'doc': 'strtod', 'json5_save': 'strtod', 'load': 'strtod', 'metadata': 'strtod',    # emscripten 3.1.6 only: long double
        'allocators_tlsf': 'memory', 'pointer_loops': '-0'}                                  # broken, x < 0 ? 0 : x loses a -0
@@ -71,11 +72,14 @@ def main():
         return name, 'line %d: %r, expected %r%s' % (k + 1, ''.join(got[k:k + 1])[:60], ''.join(want[k:k + 1])[:60], err and ' (%s)' % err[:100])
 
     n = bad = 0
+    bar = Progress('wasm', len(files))
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
-        for r in ex.map(one, files):
+        for i, r in enumerate(ex.map(one, files)):
+            bar.show(i + 1, bad)
             if not r: continue
             n += 1
-            if r[1]: bad += 1; print('FAIL %s: %s' % r, flush=True)
+            if r[1]: bad += 1; print('%sFAIL %s: %s' % (('\r' if bar.live else '',) + r), flush=True)
+    if bar.live: print('\r', end='')
     print('emscripten %s, MEMORY64=%d, Node %d: %d/%d passed' % (version, bits, major, n - bad, n))
     return bad != 0
 

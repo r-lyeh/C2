@@ -1,0 +1,31 @@
+// An array's own code stays small: its address doesn't leave the function when it grows (loops keep it in a register), its
+// items' destroying isn't there for an int, and there is no clean-up after a return.  The tests of an if see their temporaries go
+// shape: added's inner loop under 7 instructions      (y[i] += x[i]: x and y in registers; 8 when each round loads them)
+// shape: kept under 22 instructions
+// shape: kept calls free at most 1 time      (at the return; the function's end isn't reached)
+int added(int n) {
+    array(int) x, y;
+    x.resize(n), y.resize(n);
+    int *p = x, *q = y;
+    for (int i = 0; i < n; i++) p[i] = i;
+    for (int k = 0; k < 10; k++) for (int i = n - 1; i >= 0; --i) y[i] += x[i];
+    return y.last();
+}
+int kept(int n) { array(int) v = {}; return n; }
+
+struct item { int id; };
+[[destructor]] void item_free(item *i) { if (i->id) printf("-%d ", i->id); i->id = 0; }
+item make(int n) { item i; i.id = n; return i; }
+int over(int n, int m) {
+    if (make(n).id > m && make(n + 1).id > m) return 1;
+    if (n > m || make(n + 2).id == m) return 2;
+    while (make(9).id < m) m--;
+    return n > 3 && n < 5 ? 3 : 4;
+}
+int main() {
+    printf("%d %d\n", added(100), kept(7));
+    printf("%d\n", over(3, 1)); printf("%d\n", over(3, 3)); printf("%d\n", over(3, 5)); printf("%d\n", over(4, 11));
+    { array(item) v; v.push(make(5)); v.push(make(6)); v.erase(0); printf("erased\n"); v.resize(3); printf("%zu\n", v.count()); }
+    printf("\n");
+    array(string) s; for (int i : 0..12) s.push(f"n{i}"); s.resize(2); printf("%s %zu\n", s[1], s.count());
+}

@@ -96,6 +96,11 @@ C2_delete(c2);
   and sent), `main()` calls with `C2_run_main` and their time, the total time and the exit code
   (`exit()`'s too).  The counters are the process's, shared by every C2 counting: for one program at a
   time.  Blocks are counted by address, so a script's own arena or allocator doesn't confuse them.
+- `C2_signature(c2, "sqrt")`: a function's declaration by its name, for a tooltip or a console: `double sqrt(double x)`,
+  `void Hero_hit(Hero *h, int damage = 10)`; overloads one a line, NULL when there is none.  It knows what the last
+  successful compile knew, called or not: the script's functions, the host's (`C2_add_function`), its modules' and the
+  C library's (in a `.c2` always; in a `.c`, those of the headers it includes).  Types are the compiler's:
+  `size_t` reads `unsigned long`.  Copy the text to keep it: the next call replaces it.
 - The program's functions, by name: `C2_list_functions(c2, 1)`, then after each compile
   `C2_functions(c2, &n)` lists the functions the program's own files define, `.c` files too (no runtime
   needed): name, prototype as text (`"V2 v2add(V2 a, V2 b)"`), parameter count, the function, and
@@ -155,7 +160,8 @@ pointers.
   data): `C2_get` again what you keep; memory the script `malloc`ed stays valid.  Don't recompile from
   inside a script call.  `C2_keep_previous(c2, 1)` keeps the old program until `C2_release_previous`, so
   the host can copy from it (`C2_get_previous`).  In the script, `[[persist]] int score;` keeps a global's
-  value across reloads (a persisted function pointer moves to the new function of the same name), and
+  value across reloads (a persisted function pointer moves to the new function of the same name; a closure, to the new
+  program's code if its text and what it captured are the same, else it is empty, with a warning), and
   `void __on_reload(void)`, if defined, runs after each reload.  When its type changes and the script
   imports the runtime, a persisted struct moves field by field: fields match by name, numbers convert,
   enums keep their value's name, arrays, maps and sets keep their items, strings move; a field that

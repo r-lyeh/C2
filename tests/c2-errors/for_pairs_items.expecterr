@@ -1,0 +1,1 @@
+:4: error: for (let (...) : a): items with members to name expected (a map's, structs, tuples), not 'int' (its numbers too: enumerate(a))

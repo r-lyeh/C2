@@ -2094,7 +2094,7 @@ static int pattern_match_p (gen_ctx_t gen_ctx, const struct pattern *pat, MIR_in
         ch = *++p;
         /* fall through */
       default:
-        gen_assert ('0' <= ch && ch <= '3');
+        gen_assert ('0' <= ch && ch <= '4');
         scale = 1 << (ch - '0');
         if (ch == '0') {
           type = u_p ? MIR_T_U8 : MIR_T_I8;
@@ -2353,7 +2353,7 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
         if (start_ch == 'h') {
           reg = read_hex (&p);
         } else {
-          gen_assert ('0' <= ch && ch <= '2' && ch - '0' < (int) insn->nops);
+          gen_assert ('0' <= ch && ch <= '4' && ch - '0' < (int) insn->nops);
           op = insn->ops[ch - '0'];
           gen_assert (op.mode == MIR_OP_VAR);
           reg = op.u.var;
@@ -2436,7 +2436,7 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
         struct imm immediates[4];
 
         ch = *++p;
-        gen_assert ('0' <= ch && ch <= '3');
+        gen_assert ('0' <= ch && ch <= '4');
         op = insn->ops[1];
         n = ch - '0';
         if (op.mode != MIR_OP_REF) {

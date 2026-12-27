@@ -1,0 +1,10 @@
+// captures that fit in 8 bytes: kept in the closure, no malloc
+struct C { u8 r, g, b, a; }; struct F { float x, y; };
+int half(int x) { return x / 2; }
+int main() {
+    int a = 3; short s = -4; bool t = true; C c = {1, 2, 3, 250}; F f = {1.5, -2.5}; float q = 0.25f; u8 bytes[5] = {9, 8, 7, 6, 5}; double d = -1.5; const char *txt = "txt"; int (*h)(int) = half;
+    auto f1 = [a](int x) { return x + a; }; auto f2 = [s, t, a](int x) { return x * s + t + a; }; auto f3 = [c]() { return c.a + c.r; }; auto f4 = [f]() { return f.x * f.y; };
+    auto f5 = [q, k = 2]() { return q * k; }; auto f6 = [bytes](int i) { return (int)bytes[i]; }; auto f7 = [d]() { return d; }; auto f8 = [txt]() { return txt; }; auto f9 = [h](int x) { return h(x); }; auto f10 = [p = &a]() { *p += 1; const int **z = NULL; return *p; };
+    a = 0; printf("%d %d %d %g %g %d %g %s %d %d %d\n", f1(1), f2(2), f3(), f4(), f5(), f6(1), f7(), f8(), f9(9), f10(), a);
+    array(closure(int(int))) all = {f1, f2, f6, f9}; auto g = f1; g = f2; for (auto z : all) printf("%d ", z(3)); printf("%d %d\n", g(1), [a](int x) { const int *pa = &a; return *pa + x; }(1));
+}

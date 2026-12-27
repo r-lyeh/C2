@@ -1,0 +1,5 @@
+// destructors that run during a throw run to their end: nothing leaks from an allocator of the program's own
+void boom(void *p) { string s = "a long text that lives on the heap, sure"; array(string) a = {s, s}; throw(1); }
+int f(int i) { string s = "another long text that lives on the heap"; try { string t = s + s; boom(NULL); } catch (int e) { return e + i; } return 0; }
+int main() { allocator a = allocator_new([](void *ud, void *p, size_t n, size_t o) -> void * { if (n) return __c2_libc_malloc(n); __c2_libc_free(p); return NULL; }, NULL, "count"); allocator_push(a);
+ int t = 0; for (int i : 0..2000) t += f(i) + try(boom); printf("%d %d\n", t, (int)(size_t)a.used()); allocator_pop(); }

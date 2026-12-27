@@ -1,0 +1,30 @@
+// what closures capture is freed with the last copy, however they end; and what a call through a pointer returns
+closure(int(int)) mk(string s) { return [s](int x) { return x + (int)s.len(); }; }
+struct B { closure(int(int)) f; };
+int use(closure(int(int)) f) { return f(1); }
+string same(string s) { return s; }
+array(string) two(string s) { return {s, s}; }
+void boom(void *p) { string s = *(string *)p; auto f = [s](int x) { throw(x); return 1; }; auto g = f; g(3); }
+int once(int i) {
+    string s = "a long string, on the heap for sure, yes"; array(string) a = {s, s};
+    auto f = [s, a, i](int x) { return x + i + (int)a.count(); }; auto g = f; g = mk(s); f = g;
+    array(closure(int(int))) l; l.push(f); l.push(mk("some other long text that is also on the heap")); l.push(mk(s)); l.pop(); a.pop();
+    B b = {f}; B c = b; c.f = [](int x) { return x; };
+    auto h = i & 1 ? f : [](int x) { return 3; }; auto n = [f, b](int x) { return f(x) + b.f(x); };
+    int r = use(mk(s)) + use(f) + mk(s)(2) + h(1) + n(1) + (int)a.each([s](string t) { return (int)(s.len() + t.len()); }).count();
+    string (*ps)(string) = same; array(string) (*pa)(string) = two; ps(s); string t = ps(s); r += (int)ps(t).len() + (int)pa(t).count();
+    auto text = [s](int k) { return f"{s}{k}"; }; text(1); r += (int)text(12).len();
+    auto maker = [s](int k) { return [s, k](int j) { return j + k + (int)s.len(); }; }; maker(1); r += maker(1)(2);
+    r += try(boom, &s);
+    if (i % 3 == 0) return r;
+    f = NULL;
+    return r + !f;
+}
+int main() {
+    allocator a = allocator_new([](void *ud, void *p, size_t n, size_t o) -> void * { if (n) return __c2_libc_malloc(n); __c2_libc_free(p); return NULL; }, NULL, "count");
+    allocator_push(a);
+    int t = once(0); size_t was = (size_t)a.used();
+    for (int i : 0..300) t += once(i);
+    allocator_pop();
+    printf("%d %d\n", t, (int)((size_t)a.used() - was));
+}

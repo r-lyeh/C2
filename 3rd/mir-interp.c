@@ -1008,6 +1008,7 @@ static void OPTIMIZE eval (MIR_context_t ctx, func_desc_t func_desc, MIR_val_t *
     REP8 (LAB_EL, MIR_F2I, MIR_D2I, MIR_LD2I, MIR_F2D, MIR_F2LD, MIR_D2F, MIR_D2LD, MIR_LD2F);
     REP6 (LAB_EL, MIR_LD2D, MIR_NEG, MIR_NEGS, MIR_FNEG, MIR_DNEG, MIR_LDNEG);
     REP4 (LAB_EL, MIR_FMIN, MIR_DMIN, MIR_FMAX, MIR_DMAX); /* C² */
+    REP6 (LAB_EL, MIR_SELLT, MIR_SELLTS, MIR_SELULT, MIR_SELULTS, MIR_SELEQ, MIR_SELEQS); /* C² */
     REP2 (LAB_EL, MIR_FSQRT, MIR_DSQRT); /* C² */
     REP6 (LAB_EL, MIR_FFLOOR, MIR_DFLOOR, MIR_FCEIL, MIR_DCEIL, MIR_FTRUNC, MIR_DTRUNC); /* C² */
     REP6 (LAB_EL, MIR_ADDR, MIR_ADDR8, MIR_ADDR16, MIR_ADDR32, MIR_ADD, MIR_ADDS);
@@ -1279,6 +1280,12 @@ static void OPTIMIZE eval (MIR_context_t ctx, func_desc_t func_desc, MIR_val_t *
   SCASE (MIR_FNEG, 2, FOP2 (-));
   SCASE (MIR_DNEG, 2, DOP2 (-));
   SCASE (MIR_LDNEG, 2, LDOP2 (-));
+  SCASE (MIR_SELLT, 5, { int64_t v = *get_iop (bp, ops + ((int64_t) *get_iop (bp, ops + 3) < (int64_t) *get_iop (bp, ops + 4) ? 2 : 1)); *get_iop (bp, ops) = v; });
+  SCASE (MIR_SELLTS, 5, { int64_t v = *get_iop (bp, ops + ((int32_t) *get_iop (bp, ops + 3) < (int32_t) *get_iop (bp, ops + 4) ? 2 : 1)); *get_iop (bp, ops) = v; });
+  SCASE (MIR_SELULT, 5, { int64_t v = *get_iop (bp, ops + ((uint64_t) *get_iop (bp, ops + 3) < (uint64_t) *get_iop (bp, ops + 4) ? 2 : 1)); *get_iop (bp, ops) = v; });
+  SCASE (MIR_SELULTS, 5, { int64_t v = *get_iop (bp, ops + ((uint32_t) *get_iop (bp, ops + 3) < (uint32_t) *get_iop (bp, ops + 4) ? 2 : 1)); *get_iop (bp, ops) = v; });
+  SCASE (MIR_SELEQ, 5, { int64_t v = *get_iop (bp, ops + ((int64_t) *get_iop (bp, ops + 3) == (int64_t) *get_iop (bp, ops + 4) ? 2 : 1)); *get_iop (bp, ops) = v; });
+  SCASE (MIR_SELEQS, 5, { int64_t v = *get_iop (bp, ops + ((int32_t) *get_iop (bp, ops + 3) == (int32_t) *get_iop (bp, ops + 4) ? 2 : 1)); *get_iop (bp, ops) = v; });
   SCASE (MIR_FMIN, 3, { float *r; float p; float q; r = get_3fops (bp, ops, &p, &q); *r = p < q ? p : q; });
   SCASE (MIR_DMIN, 3, { double *r; double p; double q; r = get_3dops (bp, ops, &p, &q); *r = p < q ? p : q; });
   SCASE (MIR_FMAX, 3, { float *r; float p; float q; r = get_3fops (bp, ops, &p, &q); *r = p > q ? p : q; });

@@ -13,7 +13,7 @@ int main() {
     array(int) xs = {3, 1, 2};
     xs.push(4); int last = xs.pop();
     printf("%zu %d %d %d %d %d\n", xs.count(), last, xs.has(2), (int)xs.find(2), xs[-1], xs.last());
-    xs.sort(by_value); xs.reverse(); xs.insert(1, 9); xs.erase(0);
+    xs.sort(by_value); xs.reverse(); xs.sort(); xs.reverse(); xs.insert(1, 9); xs.erase(0);
     for (int i : 0..xs.count()) printf("%d=%d ", i, xs[i]);
     for (int x : reversed(xs)) printf("%d ", x);
     array(int) ys = xs.copy(), zs = yes ? array(int){7} : xs.copy(); ys.push(5);

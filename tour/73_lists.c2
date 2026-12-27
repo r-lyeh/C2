@@ -1,21 +1,15 @@
-// Working with lists as in Python: list literals anywhere, and generic functions that take and return arrays, called
-// as methods.  You write slice() or each() once; every item type gets its own version, as fast as one by hand.
+// Working with lists as in Python: list literals anywhere, slice, sorted, each and filter, loops with enumerate and zip,
+// and generic functions of your own, called as methods.  Every item type gets its own version, as fast as one by hand.
 
 #import "runtime"
 
 struct Hero { string name; int hp; };
 
-array(T) slice(array(T) a, int from, int to) {        // a[from:to]
-    array(T) r;
-    for (int i : from..to..1) r.push(a[i]);
-    return r;
-}
-array(S) each(array(T) a, S (*f)(T)) {                // [f(x) for x in a]: S is what f returns
-    array(S) r;
-    for (auto x : a) r.push(f(x));
-    return r;
-}
-T largest(array(T) a) {                               // max(a)
+int hp_of(Hero h) { return h.hp; }
+bool hurt(Hero h) { return h.hp < 50; }
+string shout(string s) { return f"{s}!"; }
+
+T largest(array(T) a) {                               // max(a): one of your own
     T best = a[0];
     for (auto x : a) if (x > best) best = x;
     return best;
@@ -26,25 +20,22 @@ map(T, int) tally(array(T) a) {                       // Counter(a)
     return m;
 }
 
-int hp_of(Hero h) { return h.hp; }
-string shout(string s) { return f"{s}!"; }
-
 int main(int argc, char **argv) {
     array(Hero) heroes = { {"Ada", 30}, {"Bo", 75}, {"Cy", 12} };
     printf("%d heroes, the best has %d hp\n", (int)heroes.count(), heroes.each(hp_of).largest());
-    for (auto *h : heroes.slice(1, 3)) printf("%s ", h.name.data());
+    for (let (i, h) : enumerate(heroes.filter(hurt))) printf("%ld. %s  ", i + 1, h.name.data());   // 1. Ada  2. Cy
+    puts("");
+
+    array(int) hp = heroes.each(hp_of);                               // new lists: hp stays as it is
+    for (int x : hp.sorted().slice(-2)) printf("%d ", x);             // sorted(hp)[-2:]: 30 75
+    for (let (h, x) : zip(heroes, hp.reversed())) printf("%s-%d ", h.name.data(), x);
     puts("");
 
     bool night = argc > 1;
-    array(string) loot = night ? {} : {"gold", "rope", "gold"};       // a list on each side of ?:
-    printf("%d gold, %s\n", loot.tally()["gold"], loot.each(shout)[1].data());
-    for (int x : array(int){3, 1, 2}) printf("%d ", x);               // and one with no variable
+    array(string) loot = night ? {} : "gold,rope,gold".split(",");    // a list on each side of ?:
+    for (let (what, n) : loot.tally()) printf("%d %s, ", n, what.data());   // a map's keys and values
+    puts(loot.each(shout)[1]);
+    printf("has rope: %d, at %d, reversed:", loot.has("rope"), (int)loot.find("rope"));
+    for (string s : reversed(loot)) printf(" %s", s.data());          // walked backwards, nothing copied
     puts("");
-
-    printf("has rope: %d, at %d, reversed:", loot.has("rope"), (int)loot.find("rope"));   // these are built in
-    for (string s : reversed(loot)) printf(" %s", s.data());
-    puts("");
-
-    string title = heroes[0].hp > 50 ? f"{heroes[0].name} the strong" : heroes[0].name;   // copied when it's a variable
-    printf("%s\n", title.data());
 }

@@ -1,0 +1,55 @@
+// a temporary that wasn't made (&& and || that stop, the other side of ?:) isn't destroyed, whatever its slot in the frame had
+// in it before: a value moved out to a local, a copy, one whose call threw
+#import "runtime"
+int alive;
+struct box { long n, a, b; };
+void box_free(box *b) [[free]] { if (b->n) { alive--; if (b->a != b->n * 3) { printf("freed what isn't one: %ld %ld\n", b->n, b->a); exit(1); } } b->n = 0; }
+box box_copy(const box *b) [[copy]] { if (b->n) alive++; return (box){b->n, b->a}; }
+struct tiny { int n, a; };
+void tiny_free(tiny *t) [[free]] { if (t->n) { alive--; if (t->a != ~t->n) { printf("freed what isn't a tiny: %d %d\n", t->n, t->a); exit(1); } } t->n = 0; }
+tiny tiny_copy(const tiny *t) [[copy]] { if (t->n) alive++; return (tiny){t->n, t->a}; }
+int bad;
+void may() { if (bad && --bad == 0) throw(7); }
+box mk(int n) { may(); alive++; return (box){n, n * 3}; }
+tiny mt(int n) { may(); alive++; return (tiny){n, ~n}; }
+int is(box b) { may(); return b.n > 0; }
+int ist(tiny t) { may(); return t.n > 0; }
+array(int) list(int n) { may(); array(int) r; r.push(n); return r; }
+int isl(array(int) a) { may(); return a.count() > 0; }
+box pick(bool x, box a) { may(); return x ? a : mk(5); }
+
+long pass(int i) {
+    long n = 0;
+    box src = mk(9); tiny ts = mt(8); array(int) ls = list(1);
+    for (int k = 0; k < 6; k++) {
+        if ((k + i) % 3 == 0 && is(mk(1))) { box d = src; box e = mk(2); e = mk(3); n += d.n + e.n; }
+        if ((k + i) % 3 == 1 || ist(mt(1))) { tiny d = ts; tiny e = mt(4); e = d; n += e.n; }
+        if ((k + i) % 2 && isl(list(k))) { array(int) d = ls.copy(); d.push(2); array(int) f = list(3); n += d.count() + f[0]; }
+        n += k % 2 ? is(mk(6)) : ist(mt(7));
+        box p = k == 2 ? mk(4) : src; n += p.n;
+        box q = pick(k & 1, k > 3 ? mk(2) : mk(3)); n += q.n;
+        if (k == 4 && (is(mk(1)) || ist(mt(1)))) continue;
+        n += (k > 1 && is(pick(true, mk(k)))) + (int)({ box z = mk(2); z = pick(k > 2, mk(1)); z; }).n;
+    }
+    return n;
+}
+int main() {
+    long sum = 0; int thrown = 0;
+    for (int i = 0; i < 3; i++) sum += pass(i);
+    printf("%ld, %d left\n", sum, alive);
+    sum = 0;
+    for (int at = 1; at < 400; at++) {                          // a throw at each call, all in one frame
+        for (int again = 0; again < 2; again++) {
+            bad = again ? 0 : at;
+            try {
+                if (at % 2 && is(mk(1))) { box d = mk(2); box e = d; sum += e.n + ist(mt(3)); }
+                if (at % 3 && ist(mt(1))) { tiny d = mt(2); tiny e = d; sum += e.n + isl(list(at)); }
+                if (at % 5 && isl(list(1))) { array(int) d = list(2); sum += d[0] + is(pick(at & 1, mk(2))); }
+                sum += pass(at);
+            } catch (int e) { sum += e; thrown++; }
+        }
+        if (alive) { printf("%d left, a throw at %d\n", alive, at); alive = 0; }
+    }
+    bad = 0;
+    printf("%ld, %d thrown\n", sum, thrown);
+}

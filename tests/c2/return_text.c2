@@ -1,0 +1,19 @@
+// a string made by return itself, from text too long for the object: the caller gets it whole
+#import "runtime"
+#define LONG "a long string that isn't inside the object itself"
+struct Id { char *p; };
+[[destructor]] void Id_free(Id *a) { free(a->p); }
+string f1() { return LONG; }
+string f2(int a) { if (a) return LONG; return "x"; }
+string f3(int a) { return a ? LONG : "x"; }
+string f4(const char *t) { return t; }
+string f5(string s) { return s.len() > 3 ? LONG : s; }
+string f6() { string s = LONG; return s; }
+string f7() { defer printf("d "); return LONG; }
+any f8(int x) { return x; }
+int main() {
+    printf("%d %d %d %d %d\n", (int)f1().len(), (int)f2(1).len(), (int)f3(1).len(), (int)f4(LONG).len(), (int)f5("abcd").len());
+    string a = f1(), b = f2(0), c = f3(0), d = f4(LONG), e = f5("ab"), g = f6(), h = f7();
+    printf("%s|%s|%s|%s|%s|%s|%s\n", a.data(), b.data(), c.data(), d.data(), e.data(), g.data(), h.data());
+    array(string) l; for (int i : 0..3) l.push(f1()); printf("%d %s\n", (int)l.count(), l[2].data());
+}

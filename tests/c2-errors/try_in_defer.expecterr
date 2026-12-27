@@ -1,0 +1,1 @@
+:2: error: try { } in a defer or a finally: a throw doesn't stop those; put the try in a function, and call it

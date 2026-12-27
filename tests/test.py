@@ -15,6 +15,7 @@ Every test is run once per mode: api (`c2 t.c`) and text (`c2 -T t.c`) by defaul
 interp (`c2 -i t.c`), lazy (`c2 -lazy t.c`) and c (`c2 -C -b t.c`: one file, the runtime in it, compiled by --cc, and run).
 """
 import argparse, glob, os, platform, re, subprocess, sys, tempfile, time
+from progress import Progress
 sys.dont_write_bytecode = True                         # (importing pkg_local, repl_tty, limits: no tests/__pycache__)
 
 HERE = os.path.dirname(os.path.abspath(__file__))   # tests/
@@ -85,7 +86,7 @@ def find_tests(paths, flt):
         if os.path.isdir(p):
             for root, dirs, files in os.walk(p):
                 if 'fuzz-failures' in dirs: dirs.remove('fuzz-failures')   # (tests/fuzz.py's findings)
-                dirs[:] = [d for d in dirs if d not in ('benchmarks', 'c2-abi', 'c2-reload', 'inc')]   # bench.py; run_abi below; helpers
+                dirs[:] = [d for d in dirs if d not in ('benchmarks', 'benchmarks-cpp', 'c2-abi', 'c2-reload', 'inc')]   # bench.py; run_abi below; helpers
                 out += [(suite_of(os.path.join(root, f), p), os.path.join(root, f))
                         for f in files if (f.endswith(('.c', '.c2', '.repl')) or (f.endswith('.md') and   # NAME.md: a literate program
                                                     os.path.basename(root) in ('c2', 'c2-errors'))) and not skipped(os.path.join(root, f))]
@@ -174,30 +175,34 @@ def main():
             suites.append(name)
     suites.sort(key=lambda s: (SUITE_ORDER.index(s) if s in SUITE_ORDER else len(SUITE_ORDER), s))
     for s in suites:
-        sp, sf, st0 = passed, len(failed), time.time()
+        sp, sf = passed, len(failed)
         if s in ('c2-abi', 'c2-reload'):                # abi.skip-macos, reload.skip-...: the suite, on that system
             host = os.path.join(HERE, s, 'abi.c' if s == 'c2-abi' else 'reload.c')
             if skipped(host):
                 why = next((open(f).read().strip() for f in glob.glob(os.path.splitext(host)[0] + '.skip*')), '')
                 print('%-18s skipped on this system: %s' % (s, why), flush=True)
                 continue
+        mine = [t for su, t in tests if su == s]
+        per = 1 if s == 'cpp' else len(modes)
         if s == 'c2-abi':
+            bar = Progress(s, 0)             # (one program: it says how many at its end)
             ok, n = run_abi(a, tmp, failed)
             passed += ok
             for _ in range(max(0, n - ok - (len(failed) - sf))):   # failed checks not itemised: count them anyway
                 failed.append((abi_dir, 'c2-abi', 'failed'))
-            print('%-18s%4d/%-4d passed  %5.1fs' % (s, ok, n, time.time() - st0), flush=True)
+            bar.done(ok, n)
             continue
         if s == 'c2-reload':
+            bar = Progress(s, 0)             # (one program: it says how many at its end)
             ok, n = run_reload(a, tmp, failed)
             passed += ok
-            print('%-18s%4d/%-4d passed  %5.1fs' % (s, ok, n, time.time() - st0), flush=True)
+            bar.done(ok, n)
             continue
-        print('%-18s' % s, end='', flush=True)
-        for t in [t for su, t in tests if su == s]:
-            run_test(a, t, modes, flags, tmp, failed)
+        bar = Progress(s, len(mine) * per)
+        for i, t in enumerate(mine):
+            run_test(a, t, modes, flags, tmp, failed, lambda k: bar.show(i * per + k, len(failed) - sf))
         n_fail = len(failed) - sf
-        n_total = len([t for su, t in tests if su == s]) * (1 if s == 'cpp' else len(modes))
+        n_total = len(mine) * per
         if s == 'c2' and os.name != 'nt' and not a.filter:   # the REPL at a terminal: its keys, history, prelude
             import repl_tty
             for name, ok, why in repl_tty.run(a.c2):
@@ -229,7 +234,7 @@ def main():
                     lines = [l for l in r.stderr.strip().splitlines() if l.strip()] or ['failed']
                     failed.append((book, '--each', '\n    '.join(lines[-12:]))); n_fail += 1
         passed = sp + n_total - n_fail
-        print('%4d/%-4d passed  %5.1fs' % (n_total - n_fail, n_total, time.time() - st0), flush=True)
+        bar.done(n_total - n_fail, n_total)
     total = passed + len(failed)
     for t, m, why in failed:
         print('FAIL [%s] %s: %s' % (m, t, why))
@@ -376,6 +381,7 @@ def run_reload(a, tmp, failed):
     return total - bad, total
 
 SHAPE_LINE = re.compile(r'//\s*shape:\s*(.*)')
+X64 = platform.machine().lower() in ('x86_64', 'amd64')
 def mir_functions(text):
     """c2 -S's MIR text: each function's instructions (not its locals, labels or blank lines)"""
     funcs, cur = {}, None
@@ -397,10 +403,12 @@ def check_shape(a, t, tflags, more, failed):
          sum has at most 0 alloca           instructions of that kind (alloca: a variable in memory)
          mmult's inner loop under 12 instructions   its smallest loop (a label to the last branch back to it)
          spin's inner loop has at least 6 instructions   (the same: what must stay in it)
+       (`// shape (x86-64): ...`: only there)
        so a change that makes the code bigger or slower fails a test instead of passing unnoticed"""
     try:
         wants = [re.split(r'\s{2,}\(', m.group(1))[0].strip()   # (a note after it: two spaces, then '(')
-                 for m in SHAPE_LINE.finditer(open(t, encoding='utf-8', errors='replace').read())]
+                 for m in SHAPE_LINE.finditer(open(t, encoding='utf-8', errors='replace').read()
+                                                      .replace('// shape (x86-64):', '// shape:' if X64 else '//'))]
     except OSError:
         return
     if not wants: return
@@ -454,7 +462,7 @@ def check_shape(a, t, tflags, more, failed):
             k = sum(1 for l in funcs[f] if l.split()[0] == hl.group(3))
             if k < int(hl.group(2)): failed.append((t, 'shape', '%s: it has %d' % (w, k)))
 
-def run_test(a, t, modes, flags, tmp, failed):
+def run_test(a, t, modes, flags, tmp, failed, step):
     """run one test in every mode; failures are appended to failed"""
     want_rc, want_out = expected(t)
     want_err = expected_err(t)
@@ -467,6 +475,7 @@ def run_test(a, t, modes, flags, tmp, failed):
         head = open(t, encoding='utf-8', errors='replace').readlines()[:8]
         no_c = any('c2 -C: skipped' in l for l in head)
         no_i = any('c2 -i: skipped' in l for l in head)   # (not in the interp mode: past its limits)
+        no_i = no_i or any(l.startswith('#include <threads.h>') for l in head)   # (-i interprets on one thread)
         no_i = no_i or os.path.exists(os.path.splitext(t)[0] + '.skip-interp')   # (a third-party test: a file says so)
     except OSError:
         no_c = no_i = False
@@ -481,7 +490,8 @@ def run_test(a, t, modes, flags, tmp, failed):
         why = run_cpp(a, t, more, want_out, want_err)
         if why: failed.append((t, 'cpp', why))
         return
-    for m in modes:
+    for k, m in enumerate(modes):
+        step(k)                                        # (how many of its modes are done)
         if repl and m in ('c', 'text'): continue        # (-T: the file's own path, no REPL)
         if m == 'interp' and no_i: continue
         if os.path.exists(os.path.splitext(t)[0] + '.skip-' + m): continue   # NAME.skip-debug...: not in that mode (it says why)

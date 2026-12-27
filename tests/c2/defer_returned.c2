@@ -1,0 +1,10 @@
+// a local returned that a defer changes, or only looks at: the caller has it as it was at the return, and it's freed once
+string f() { string s = "a long text, kept on the heap for this"; defer s = "changed by the defer, too late to matter"; return s; }
+array(int) g() { array(int) s = {1,2}; defer { s.push(3); for (int i : 0..100) s.push(i); } return s; }
+string h() { string s = "looked at by the defer, and on the heap too"; defer printf("[%s] ", s.data()); return s; }
+int main() {
+    puts(f()); printf("%d\n", (int)g().count()); puts(h());
+    allocator a = allocator_new([](void *ud, void *p, size_t n, size_t o) -> void * { if (n) return __c2_libc_malloc(n); __c2_libc_free(p); return NULL; }, NULL, "count");
+    allocator_push(a); int t = 0; for (int i : 0..50) t += (int)(f().len() + g().count()); allocator_pop();
+    printf("%d %d\n", t, (int)(size_t)a.used());
+}

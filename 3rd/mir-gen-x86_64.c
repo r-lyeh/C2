@@ -78,6 +78,7 @@ static const MIR_insn_code_t target_io_dup_op_insn_codes[] = {
   MIR_DDIV,  MIR_LDDIV, MIR_AND,    MIR_ANDS,       MIR_OR,    MIR_ORS,   MIR_XOR,   MIR_XORS,
   MIR_LSH,   MIR_LSHS,  MIR_RSH,    MIR_RSHS,       MIR_URSH,  MIR_URSHS, MIR_NEG,   MIR_NEGS,
   MIR_FMIN,  MIR_DMIN,  MIR_FMAX,   MIR_DMAX,
+  MIR_SELLT, MIR_SELLTS, MIR_SELULT, MIR_SELULTS,   MIR_SELEQ, MIR_SELEQS, /* C² */
   MIR_ROL,   MIR_ROLS,  MIR_ROR,    MIR_RORS,
   MIR_FNEG,  MIR_DNEG,  MIR_LDNEG,  MIR_ADDO,       MIR_ADDOS, MIR_SUBO,  MIR_SUBOS, MIR_MULO,
   MIR_MULOS, MIR_UMULO, MIR_UMULOS, MIR_INSN_BOUND,
@@ -1821,6 +1822,19 @@ static struct pattern patterns[] = {
   IOP (MIR_OR, "0B", "09", "83 /1", "81 /1") IOP (MIR_XOR, "33", "31", "83 /6", "81 /6") /*(x)ors*/
 
   FOP (MIR_FADD, "F3 Y 0F 58") DOP (MIR_DADD, "F2 Y 0F 58") FOP (MIR_FSUB, "F3 Y 0F 5C") /**/
+  /* C²: cmp op3,op4; cmovcc r0,op2.  The values may all be spilled, and there are two registers to load them
+     into: op2 and one of op3, op4 are used from memory (a 32-bit compare: the low half of a 64-bit slot) */
+#define SEL1(ICODE, P, CC, X, XOP)                                               \
+  {ICODE, "r 0 " X " r r", P " 3B r3 R4; X 0F " CC " r0 " XOP, 0},              \
+    {ICODE, "r 0 " X " r m3", P " 3B r3 m4; X 0F " CC " r0 " XOP, 0},           \
+    {ICODE, "r 0 " X " m3 r", P " 39 r4 m3; X 0F " CC " r0 " XOP, 0},           \
+    {ICODE, "r 0 " X " r i0", P " 83 /7 R3 i4; X 0F " CC " r0 " XOP, 0},        \
+    {ICODE, "r 0 " X " r i2", P " 81 /7 R3 I4; X 0F " CC " r0 " XOP, 0},        \
+    {ICODE, "r 0 " X " m3 i0", P " 83 /7 m3 i4; X 0F " CC " r0 " XOP, 0},       \
+    {ICODE, "r 0 " X " m3 i2", P " 81 /7 m3 I4; X 0F " CC " r0 " XOP, 0},
+#define SEL(ICODE, P, CC) SEL1 (ICODE, P, CC, "r", "R2") SEL1 (ICODE, P, CC, "m3", "m2")
+  SEL (MIR_SELLT, "X", "4C") SEL (MIR_SELLTS, "Y", "4C") SEL (MIR_SELULT, "X", "42")
+  SEL (MIR_SELULTS, "Y", "42") SEL (MIR_SELEQ, "X", "44") SEL (MIR_SELEQS, "Y", "44")
   FOP (MIR_FMIN, "F3 Y 0F 5D") DOP (MIR_DMIN, "F2 Y 0F 5D") /* C²: minss, minsd */
   FOP (MIR_FMAX, "F3 Y 0F 5F") DOP (MIR_DMAX, "F2 Y 0F 5F") /* C²: maxss, maxsd */
   DOP (MIR_DSUB, "F2 Y 0F 5C") FOP (MIR_FMUL, "F3 Y 0F 59") DOP (MIR_DMUL, "F2 Y 0F 59") /**/
@@ -2133,7 +2147,7 @@ static int pattern_match_p (gen_ctx_t gen_ctx, const struct pattern *pat, MIR_in
       if (op_ref->mode != MIR_OP_INT && op_ref->mode != MIR_OP_UINT && op_ref->mode != MIR_OP_REF)
         return FALSE;
       ch = *++p;
-      gen_assert ('0' <= ch && ch <= '3');
+      gen_assert ('0' <= ch && ch <= '4');
       int64_t n = int_value (gen_ctx, op_ref);
       if ((ch == '0' && !int8_p (n)) || (ch == '1' && !int16_p (n)) || (ch == '2' && !int32_p (n)))
         return FALSE;
@@ -2180,7 +2194,7 @@ static int pattern_match_p (gen_ctx_t gen_ctx, const struct pattern *pat, MIR_in
         ch = *++p;
         /* falls through */
       default:
-        gen_assert ('0' <= ch && ch <= '3');
+        gen_assert ('0' <= ch && ch <= '4');
         if (ch == '0') {
           type = u_p ? MIR_T_U8 : MIR_T_I8;
           type2 = u_p && s_p ? MIR_T_I8 : MIR_T_BOUND;
@@ -2512,7 +2526,7 @@ static int get_max_insn_size (gen_ctx_t gen_ctx MIR_UNUSED, const char *replacem
       case 'R':
       case 'S':
         ch = *++p;
-        gen_assert ('0' <= ch && ch <= '2');
+        gen_assert ('0' <= ch && ch <= '4');
         modrm_p = TRUE;
         break;
       case 'm':
@@ -2524,7 +2538,7 @@ static int get_max_insn_size (gen_ctx_t gen_ctx MIR_UNUSED, const char *replacem
         } else if (ch == 'T') {
           disp8_p = TRUE;
         } else {
-          gen_assert ('0' <= ch && ch <= '2');
+          gen_assert ('0' <= ch && ch <= '4');
           disp32_p = TRUE;
         }
         break;
@@ -2564,7 +2578,7 @@ static int get_max_insn_size (gen_ctx_t gen_ctx MIR_UNUSED, const char *replacem
         disp32_p = TRUE;
       label_rest:
         ch = *++p;
-        gen_assert ('0' <= ch && ch <= '2');
+        gen_assert ('0' <= ch && ch <= '4');
         break;
       case 'P':
         ch = *++p;
@@ -2582,7 +2596,7 @@ static int get_max_insn_size (gen_ctx_t gen_ctx MIR_UNUSED, const char *replacem
         if (ch == 'h') {
           ch = *++p;
         } else {
-          gen_assert ('0' <= ch && ch <= '2');
+          gen_assert ('0' <= ch && ch <= '4');
         }
         opcode0_p = TRUE;
         break;
@@ -2710,7 +2724,7 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
       case 'R':
       case 'S':
         ch = *++p;
-        gen_assert ('0' <= ch && ch <= '2');
+        gen_assert ('0' <= ch && ch <= '4');
         op_ref = &insn->ops[ch - '0'];
         gen_assert (op_ref->mode == MIR_OP_VAR);
         if (start_ch == 'r')
@@ -2740,7 +2754,7 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
           setup_mem (mem.u.var_mem, &mod, &rm, &scale, &base, &rex_b, &index, &rex_x, &disp8,
                      &disp32);
         } else {
-          gen_assert ('0' <= ch && ch <= '2');
+          gen_assert ('0' <= ch && ch <= '4');
           op_ref = &insn->ops[ch - '0'];
           gen_assert (op_ref->mode == MIR_OP_VAR_MEM);
           setup_mem (op_ref->u.var_mem, &mod, &rm, &scale, &base, &rex_b, &index, &rex_x, &disp8,
@@ -2829,7 +2843,7 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
         disp32 = 0; /* To reserve the space */
       label_rest:
         ch = *++p;
-        gen_assert ('0' <= ch && ch <= '2');
+        gen_assert ('0' <= ch && ch <= '4');
         op_ref = &insn->ops[ch - '0'];
         gen_assert (op_ref->mode == MIR_OP_LABEL);
         lr.abs_addr_p = FALSE;
@@ -2868,7 +2882,7 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
           hreg = hex_value (*p++);
           gen_assert (hreg >= 0);
         } else {
-          gen_assert ('0' <= ch && ch <= '2');
+          gen_assert ('0' <= ch && ch <= '4');
           op_ref = &insn->ops[ch - '0'];
           gen_assert (op_ref->mode == MIR_OP_VAR);
           hreg = op_ref->u.var;

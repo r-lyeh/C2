@@ -1,0 +1,1 @@
+:2: error: thrd_create(&t, f): f takes nothing, and returns an int or nothing: a closure, [a]() { ... }, or a function; with an argument for it: thrd_create(&t, f, arg), and int f(void *arg)

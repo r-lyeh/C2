@@ -1,0 +1,8 @@
+plain: 9 calls, 9 throws, 330
+locals: 14 calls, 14 throws, 897
+branches: 37 calls, 37 throws, 4936
+lists: 6 calls, 6 throws, 151
+moved: 7 calls, 7 throws, 206
+inner: 18 calls, 8 throws, 941
+nested_expr: 8 calls, 5 throws, 190
+0 bytes left

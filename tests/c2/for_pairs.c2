@@ -1,0 +1,26 @@
+// for (let (a, b) : ...): a map's entries, structs, tuples, enumerate and zip, one inside the other
+#import "runtime"
+struct P { int x, y; };
+int calls;
+array(int) mk() { calls++; return {7, 8, 9}; }
+int main() {
+    array(int) a = {5, 6, 7}; map(string, int) m; m["x"] = 2; m["y"] = 3; array(P) ps = {{1, 2}, {3, 4}}; array(string) ss = {"p", "q"};
+    array((int, double)) ts = {(1, 1.5), (2, 2.5)}; P two[2] = {{5, 6}, {7, 8}}; int k[] = {4, 5}; set(int) st; st += 3; st += 4;
+    for (let (i, x) : enumerate(a)) printf("%ld:%d ", i, x);
+    for (let (key, v) : m) printf("%s=%d ", key.data(), v);
+    for (let (x, y) : ps) printf("(%d,%d) ", x, y);
+    for (let (x, _) : reversed(two)) printf("%d ", x); for (let (x, _) : two.reversed()) printf("%d ", x);
+    for (let (n, d) : ts) printf("%d %g ", n, d);
+    puts("");
+    for (let (p, q) : zip(a, ss)) printf("%d%s ", p, q.data());
+    for (let (p, q, r) : zip(0..10, mk(), st)) printf("%d%d%d ", p, q, r);
+    for (let (i, (key, v)) : enumerate(m)) { if (i == 0) continue; printf("%ld/%s/%d ", i, key.data(), v); }
+    for (let (i, (p, q)) : enumerate(zip(a, 0..10))) { if (i == 2) break; printf("%ld/%d/%d ", i, p, q); }
+    for (let (_, x) : enumerate(reversed(a))) printf("%d ", x);
+    for (let (i, c) : enumerate("hé")) printf("%ld%x ", i, c); for (let (i, c) : enumerate(reversed(ss[0] + "é"))) printf("%ld%x ", i, c);
+    puts("");
+    for (let (i, v) : enumerate(k)) for (let (j, w) : enumerate(k)) if (j > i) printf("%d%d ", v, w);
+    string keep; for (let (_, s) : enumerate(ss)) keep = s;      // a copy: ss keeps its own
+    for (let (i, x) : enumerate(mk())) { defer printf("."); printf("%d", x); }
+    printf(" %s %s %d\n", keep.data(), ss[1].data(), calls);
+}

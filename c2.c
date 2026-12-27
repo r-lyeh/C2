@@ -1604,6 +1604,10 @@ static int c2_main(int argc, char **argv) {
     for (; argi < argc && !input; argi++) {
         const char *a = argv[argi];
         if (strcmp(a, "-S") == 0) mode = 'S';
+        else if (!strcmp(a, "--version") || !strcmp(a, "-version")) {   /* "c2 1.0.6": for scripts */
+            printf("c2 %c.%c.%s\n", C2_BUILD[0], C2_BUILD[1], &C2_BUILD[2]);
+            return 0;
+        }
         else if (!strcmp(a, "-h") || !strcmp(a, "-help") || !strcmp(a, "--help") || !strcmp(a, "-?")) help = 1;
         else if (strcmp(a, "-T") == 0) mode = 'T';
         else if (strcmp(a, "-A") == 0) mode = 'A';
@@ -1673,7 +1677,7 @@ static int c2_main(int argc, char **argv) {
     argi = units_end;
     if (!input && (help || mode)) {                    /* (no sources and nothing else asked: the REPL) */
         fprintf(stderr, "usage: %s [-S | -T | -A | -E | -C | -i] [-Idir] [-Dname[=value]] [-load header.h,library] [file.c|file.c2|file.md [more.c|more.c2...] [--] [program arguments...]]\n"
-                        "  no file: a REPL (an interactive prompt)\n  (none) JIT and run   -i interpret (no machine code generator)\n"
+                        "  no file: a REPL (an interactive prompt)   --version prints c2 and its number\n  (none) JIT and run   -i interpret (no machine code generator)\n"
                         "  -C translate to C (compile it with c2_rt.c, the output of -b or --bootstrap)   -C -b the same, the runtime in it: one file\n"
                         "  --target windows|macos|linux  with -C: for that OS only (default: all three, each under its #if)\n"
                         "  --target wasm  with -C: for emscripten (emcc -sMEMORY64=1)\n"

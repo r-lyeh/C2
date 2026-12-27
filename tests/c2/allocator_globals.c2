@@ -1,0 +1,22 @@
+// [[allocator(a)]] on globals: what they first grow from is a's, also through a pointer and in another function
+#import "runtime"
+static char buf[1 << 16];
+allocator frame = arena_allocator(buf, sizeof buf, "frame");
+array(int) xs [[allocator(frame)]];
+array(string) names [[allocator(frame)]];
+map(int, int) m [[allocator(frame)]];
+set(int) s [[allocator(frame)]];
+array(int) plain;
+void add(array(int) *a, int x) { a->push(x); }
+void fill() { names.push("a name that is too long for the string itself"); m[3] = 4; s += 5; }
+int main() {
+    add(&xs, 1); xs.push(2);
+    fill(); plain.push(1);
+    printf("%d %d %d %d %d\n", allocator_of(xs.data() - 4) == frame, allocator_of(names.data() - 1) != NULL, (int)xs.count(), m[3], (int)s.count());
+    printf("%d\n", (int)(frame.used() > 100));
+    size_t u = frame.used();
+    xs.free(); xs.resize(3);
+    printf("%d %d\n", (int)(frame.used() > 0 && frame.used() <= u + 64), (int)xs.count());
+    array(int) a; for (int i : 0..3) a.push(i);          // a local: not theirs
+    printf("%d\n", (int)(frame.used() <= u + 64));
+}

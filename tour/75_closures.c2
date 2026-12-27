@@ -1,0 +1,32 @@
+// Closures: functions written where they're used, which take copies of the variables named in their [ ].
+
+#import "runtime"
+
+struct Button { string label; closure(void()) on_click; };
+
+closure(double(double)) line(double slope, double start) {
+    return [slope, start](double x) { return slope * x + start; };    // it outlives line(): the copies are its own
+}
+void c_library(void (*callback)(int event, void *user), void *user) { callback(1, user); callback(2, user); }
+
+int main() {
+    auto f = line(2, 1);
+    closure(double(double)) curves[] = { f, sqrt, [](double x) { return x * x; } };   // plain functions fit too
+    for (auto c : curves) printf("%g ", c(9));                        // 19 3 81
+    puts("");
+
+    array(string) names = "Bo,Ada,Cyrus".split(",");
+    size_t most = 3;
+    for (string s : names.filter([most](string s) { return s.len() <= most; })) printf("%s ", s.data());
+    for (string s : names.sorted([](string a, string b) { return a.len() > b.len(); })) printf("%s ", s.data());
+    puts("");
+
+    int clicks = 0;
+    array(Button) bar;
+    for (string s : names) bar.push({s, [s, p = &clicks]() { printf("%s! ", s.data()); *p += 1; }});   // p: to change clicks
+    for (auto *b : bar) b.on_click();
+    printf("%d clicks\n", clicks);
+
+    auto log = [names](int event) { printf("event %d for %s\n", event, names[0].data()); };
+    c_library(log.code, log.ctx);                                     // a C callback and its void *user
+}                                                                     // what they captured is freed here

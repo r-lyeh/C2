@@ -89,7 +89,7 @@ long long int_at(const c2type *t, const void *p) {     // an integer of t's size
     switch (t.size) {
     case 1: return t.kind == C2_UINT || t.kind == C2_BOOL ? *(const unsigned char *)p : *(const signed char *)p;
     case 2: return t.kind == C2_UINT ? *(const unsigned short *)p : *(const short *)p;
-    case 4: return t.kind == C2_UINT ? *(const unsigned *)p : *(const int *)p;
+    case 4: return t.kind == C2_UINT ? (long long)*(const unsigned *)p : *(const int *)p;
     default: return *(const long long *)p;
     }
 }

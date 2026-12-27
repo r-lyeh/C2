@@ -1,0 +1,1 @@
+:3: error: 'a' is this closure's own copy, and constant: to change the one outside, capture a pointer to it, [p = &a], and write *p

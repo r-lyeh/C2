@@ -19,6 +19,7 @@ been sent upstream.  When updating a library, keep these unless upstream has the
 | the same and `mir-gen-aarch64.c` | `ROR`, `RORS` (rotate right) and `FBNLT`, `DBNLT`, `FBNLE`... `DBNGE` (branch when not <, <=, >, >=: so when unordered too), x86-64, aarch64 and the interpreter | ours |
 | the same | `FMIN`, `DMIN`, `FMAX`, `DMAX` (a < b ? a : b, a > b ? a : b; NaN and -0 as in C), x86-64, aarch64 and the interpreter | ours |
 | `mir-gen.c` | `remove_zero_extensions`: `uext32` of a value whose definitions all leave zeros in the upper half (x86-64, aarch64) is a move, which coalescing removes | ready: patch 0016 below |
+| `mir.h`, `mir.c`, `mir-interp.c`, `mir-gen.c`, `mir-gen-x86_64.c` | `SELLT`, `SELLTS`, `SELULT`, `SELULTS`, `SELEQ`, `SELEQS` (d = p < q ? x : y: `cmp`, `cmov`), x86-64 and the interpreter: five operands, so `insn_desc` holds 6; `rewrite_insn` leaves up to two spilled ones in memory | ours |
 | `mir-code-alloc-default.c` | Windows: `VirtualFree` with `MEM_RELEASE` needs a size of 0: generated code was never freed | ready: patch 0017 below |
 | `mir.c`, `mir.h`, `mir-gen.c` | `MIR_set_code_batch`: pages of code become writable once per link; code holders of at least 64 KB | ready: patch 0018 below |
 | `mir-gen.c` | the cost of splitting live ranges is counted in executions, as what it's compared with | ready: patch 0019 below |

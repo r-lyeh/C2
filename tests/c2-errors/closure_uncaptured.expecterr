@@ -1,0 +1,1 @@
+:3: error: 'a' is a local of the function around this closure, which didn't capture it: [a](...) { ... } gives it a copy

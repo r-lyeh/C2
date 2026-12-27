@@ -1,0 +1,1 @@
+:4: error: no [[operator<]] for 'struct Q' < 'struct Q'

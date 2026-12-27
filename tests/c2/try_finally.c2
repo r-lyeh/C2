@@ -1,0 +1,23 @@
+// finally: at the end of the try or the catch, on a return, break, continue, goto, and a throw that goes on
+struct Res { int id; }; [[destructor]] void Res_free(Res *r) { if (r.id) printf("~%d ", r.id); r.id = 0; }
+int f(int n) {
+    int tries = 0;
+    try { Res r = {n}; tries++; if (n == 1) return 10; if (n == 2) throw(5); if (n == 3) throw(6); printf("end "); }
+    catch (int e) { Res c = {e * 10}; if (e == 6) return -6; printf("caught %d ", e); }
+    finally { tries++; printf("finally(%d) ", tries); }
+    return tries;
+}
+void inner(int n) { try { if (n) throw(n); printf("ok "); } finally { printf("inner "); } printf("after "); }
+string text(int n) { string s = "a long text, kept on the heap for this"; try { if (n) throw(1); return s; } catch (int e) { return s + "!"; } finally { s = "changed by the finally, too late to matter"; } }
+int main() {
+    for (int i : 0..4) printf("= %d\n", f(i));
+    for (int i : 0..2) { try { inner(i * 7); } catch (int e) { printf("outer %d", e); } finally { printf(" fin%d", i); } puts(""); }
+    for (int i : 0..5) { try { if (i == 1) continue; if (i == 3) break; printf("[%d", i); } finally { printf("f%d]", i); } } puts("");
+    try { try { throw(1); } catch (int e) { throw(e + 1); } finally { printf("first "); } } catch (int e) { printf("then %d\n", e); }
+    puts(text(0)); puts(text(1));
+    try { try { throw(3); } finally { int q = 4; { string s = "in the finally"; printf("%s %d ", s.data(), q); } } } catch { puts("out"); }
+    int x = ({ int v = 1; try { throw(2); } catch (int e) { v = e; } finally { v *= 10; } v; }); printf("%d\n", x);
+    auto g = [x]() { try { return x; } finally { printf("closure "); } }; printf("%d\n", g());
+    int finally = 3; printf("%d\n", finally + 1);
+    try { goto out; } finally { printf("goto "); } out: puts("done");
+}

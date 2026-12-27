@@ -1,0 +1,36 @@
+// thrd_create with a closure: its captures go with the thread, and are freed when it ends
+#include <threads.h>
+#include <stdatomic.h>
+int hits[4];
+int plain(void *p) { return (int)(long)p; }
+int seven(void) { return 7; }
+struct tag { int id; };
+void tag_free(tag *t) [[free]] { if (t->id) printf("tag %d freed\n", t->id); t->id = 0; }
+tag tag_copy(const tag *t) [[copy]] { return (tag){t->id}; }
+int main() {
+    string s = "a text that is long enough for the heap";
+    thrd_t t; int r = -1;
+    if (thrd_create(&t, [s]() { return (int)s.len(); }) != thrd_success) return 1;
+    thrd_join(t, &r); printf("%d\n", r);
+
+    thrd_t ts[4];                                        // nothing returned: 0
+    for (int i : 0..4) thrd_create(&ts[i], [i]() { for (int k : 0..1000) hits[i] += i; });
+    for (int i : 0..4) { thrd_join(ts[i], &r); printf("%d %d, ", hits[i], r); }
+    puts("");
+
+    atomic_int n = 0; atomic_int *p = &n;                // shared: through a pointer
+    for (int i : 0..4) thrd_create(&ts[i], [p]() { for (int k : 0..10000) (*p)++; });
+    for (int i : 0..4) thrd_join(ts[i], NULL);
+    printf("%d\n", (int)n);
+
+    closure(int()) f = [s, r = 3]() { return r * (int)s.len(); };   // a variable, used twice
+    thrd_create(&ts[0], f); thrd_create(&ts[1], f);
+    int a, b; thrd_join(ts[0], &a); thrd_join(ts[1], &b); printf("%d %d %d\n", a, b, f());
+
+    { tag g = {1}; thrd_create(&t, [g]() { printf("in the thread: %d\n", g.id); }); thrd_join(t, NULL); puts("joined"); }
+
+    thrd_create(&t, plain, (void *)5); thrd_join(t, &r); printf("%d\n", r);       // as ever
+    thrd_create(&t, []() { return 9; }); thrd_join(t, &r); printf("%d\n", r);     // no captures
+    thrd_create(&t, seven); thrd_join(t, &r); printf("%d\n", r);
+    thrd_create(&t, [s]() { int e = try([s]() { throw((int)s.len()); }); printf("caught %d\n", e); }); thrd_join(t, NULL);
+}

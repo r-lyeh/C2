@@ -1,0 +1,21 @@
+// Each file of a program has its own macros, as when each is compiled apart: what one.c defines or #undefs is nothing to two.c
+// nor to this file; a header that several include is read once, and its macros are those of all who include it.  One without a
+// guard too (noguard.h), unless it depends on what the .c file defined (colors.h)
+#import "inc/units_macros/two.c"
+#import "inc/units_macros/one.c"
+#import "inc/units_macros/three.c"
+#import "inc/units_macros/four.c"
+#if defined(BOX) || defined(CLIP) || defined(MODE) || defined(INNER) || defined(SCALE)
+#error another file of the program has it
+#endif
+int one(int v);
+int two(int v);
+int three();
+int four();
+int BOX = 2, MODE = 3;
+#include "inc/units_macros/shared.h"
+int main() {
+    char *p = NULL;
+    printf("%d %d\n", three(), four());
+    printf("%d %d %d\n", one(200), two(200), BOX + MODE + SCALE(2) + INNER + EXTRA + (p == NULL));
+}

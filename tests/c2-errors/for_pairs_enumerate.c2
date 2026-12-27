@@ -1,0 +1,5 @@
+#import "runtime"
+struct Q { int x; };
+int main() {
+    array(int) a = {1}; for (int i : enumerate(a)) ;
+}

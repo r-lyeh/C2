@@ -1,0 +1,21 @@
+// wordfreq.cpp in C²
+struct Entry { string word; int n; };
+int main(int argc, char **argv) {
+    map(string, int) hist;
+    char buf[4097], word[256];
+    for (int n = argc > 2 ? atoi(argv[2]) : 1; n > 0; n--) {
+        FILE *f = fopen(argv[1], "rb");
+        size_t len = 0, got;
+        while ((got = fread(buf, 1, 4096, f)) > 0)
+            for (size_t i = 0; i < got; i++) {
+                if (isalpha((unsigned char)buf[i])) { if (len < 255) word[len++] = (char)tolower(buf[i]); }
+                else if (len > 0) word[len] = 0, len = 0, hist[word]++;
+            }
+        if (len > 0) word[len] = 0, hist[word]++;
+        fclose(f);
+    }
+    array(Entry) v;
+    for (let (w, n) : hist) v.push((Entry){w, n});
+    v.sort([](Entry a, Entry b) { return a.n != b.n ? a.n > b.n : strcmp(a.word.data(), b.word.data()) > 0; });
+    for (Entry *e : v) printf("%7d\t%s\n", e.n, e.word.data());
+}

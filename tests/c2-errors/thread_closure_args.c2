@@ -1,0 +1,2 @@
+#include <threads.h>
+int main() { thrd_t t; int x = 1; thrd_create(&t, [x](int y) { return y; }); }

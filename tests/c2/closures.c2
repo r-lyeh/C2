@@ -1,0 +1,24 @@
+// closures: captures by value, the closure(...) type, plain functions as closures, ?:, members, arrays, maps
+struct V { double x, z; };
+typedef closure(double(double)) Curve;
+double half(double x) { return x / 2; }
+Curve mk(double k) { return [k](double x) { return x * k; }; }
+double app(closure(double(double)) f, double x) { return f(x); }
+struct Button { string name; closure(void(int)) on_click; };
+int main() {
+    double sag = 12, w = 4;
+    auto drop = [sag, w](double y) { return -sag * (y / w); };
+    printf("%g %g\n", drop(2), drop(1));
+    auto id = [](int x) { return x + 1; };
+    int (*fp)(int) = id; printf("%d %d\n", id(1), fp(2));
+    Curve c = drop; c = half; printf("%g ", c(9)); c = mk(3); printf("%g %g\n", c(5), mk(4)(5));
+    auto curve = sag > 0 ? drop : [](double y) { return 0.0; };
+    auto curve2 = sag < 0 ? drop : [](double y) { return 0.5; };
+    printf("%g %g %g %g\n", curve(4), curve2(4), app(half, 3), app([sag](double x) { return x + sag; }, 1));
+    string who = "a long string that lives on the heap, really"; array(int) xs = {1, 2, 3};
+    auto say = [who, xs, n = 7]() { printf("%s %d %d\n", who.data(), (int)xs.count(), n); };
+    who = "changed"; xs.push(4); say();
+    array(Curve) cs; cs.push(half); cs.push(drop); cs.push(mk(2)); for (auto f : cs) printf("%g ", f(8)); puts("");
+    int total = 0; Button b = {"ok", [p = &total](int n) { *p += n; }}; b.on_click(3); b.on_click(4); printf("%d\n", total);
+    Curve none; printf("%d %d %d %d\n", !none, none == NULL, c != NULL, c ? 1 : 0);
+}

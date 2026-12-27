@@ -1,0 +1,62 @@
+// a throw from any of many nested calls that return owned values: each temporary made so far is destroyed, once
+#import "runtime"
+int alive, count_, at;
+struct box { int n; };
+void box_free(box *b) [[free]] { if (b->n) alive--; b->n = 0; }
+box box_copy(const box *b) [[copy]] { if (b->n) alive++; return (box){b->n}; }
+void tick() { if (++count_ == at) throw(count_); }
+box mk(int n) { tick(); alive++; return (box){n}; }
+box add(box a, box b) { tick(); alive++; return (box){a.n + b.n}; }
+string word(string s, int i) { tick(); return s + f"{i}, and long enough to be on the heap"; }
+array(string) list(string s) { tick(); array(string) r; r.push(s); r.push(s); return r; }
+int val(const box *b) { tick(); return b->n; }
+
+int plain() { return add(add(mk(1), mk(2)), add(add(mk(3), mk(4)), mk(5))).n; }
+int locals() {
+    box k = mk(1); string s = word("a", 1);
+    int t = add(add(k, mk(2)), mk(3)).n;
+    { box in = add(mk(4), k); t += add(in, add(k, mk(5))).n; }
+    s = word(word(word(s, 2), 3), 4);
+    return t + (int)s.len();
+}
+int branches() {
+    int t = 0;
+    for (int i : 0..3) {
+        t += i % 2 ? add(mk(i + 1), mk(2)).n : add(add(mk(1), mk(1)), mk(i + 1)).n;
+        if (add(mk(i + 1), mk(1)).n > 1 && add(add(mk(1), mk(2)), mk(3)).n > 5) t++;
+    }
+    return t;
+}
+int lists() { return (int)(list(word(word("x", 1), 2)).count() + list(list(word("y", 3))[1]).count()); }
+box moved() { box a = add(mk(1), mk(2)); defer { alive++; box z = {9}; } return add(a, add(mk(3), mk(4))); }
+int inner() {
+    int t = 0;
+    try { t = add(mk(1), add(mk(2), mk(3))).n; t += add(add(mk(1), mk(1)), mk(1)).n; }
+    catch (int e) { t = add(mk(e), mk(1)).n; }
+    finally { t += add(mk(1), mk(1)).n; }
+    return t + add(mk(1), add(mk(1), mk(1))).n;
+}
+int nested_expr() { return add(mk(1), add(mk(2), mk(({ int r = 0; try { r = add(mk(3), mk(4)).n; } catch { r = 1; } r; })))).n; }
+
+void run(const char *name, int (*f)()) {
+    long sum = 0;
+    int thrown = 0, k = 1;
+    for (;; k++) {                                       // the k'th call throws, until there is no such call
+        count_ = 0, at = k;
+        try { sum += f(); } catch (int e) { sum += e * 7; thrown++; }
+        if (alive) { printf("%s: %d left after a throw at %d\n", name, alive, k); alive = 0; }
+        if (count_ < k) break;
+    }
+    printf("%s: %d calls, %d throws, %ld\n", name, k - 1, thrown, sum);
+}
+int moved_n() { return moved().n; }
+void *__c2_libc_malloc(size_t n);
+void __c2_libc_free(void *p);
+int main() {
+    allocator a = allocator_new([](void *ud, void *p, size_t n, size_t o) -> void * { if (n) return __c2_libc_malloc(n); __c2_libc_free(p); return NULL; }, NULL, "count");
+    allocator_push(a);
+    run("plain", plain); run("locals", locals); run("branches", branches); run("lists", lists);
+    run("moved", moved_n); run("inner", inner); run("nested_expr", nested_expr);
+    allocator_pop();
+    printf("%zu bytes left\n", a.used());
+}

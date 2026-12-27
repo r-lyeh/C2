@@ -1,0 +1,15 @@
+// coroutines from closures: their captures live until co_free, also of one that is paused; a try inside one
+struct Hero { string name; int x; };
+int alive; struct Tag { int on; }; [[destructor]] void Tag_free(Tag *t) { alive -= t.on; t.on = 0; } [[copy]] Tag Tag_copy(const Tag *t) { alive += t.on; return (Tag){t->on}; }
+void old(void *arg) { for (int i : 0..2) { printf("old%d ", *(int *)arg + i); co_yield(); } }
+void main_co() {
+    Hero h = {"a hero with a rather long name, on the heap", 5}; int seen = 0; Tag t = {1}; alive = 1;
+    co *c = co_create([h, t, p = &seen, steps = 3]() { for (int i : 0..steps) { *p += i + h.x; printf("%s:%d ", h.name.data(), i); co_yield(); } });
+    while (c.resume()) printf("- "); printf("%d alive %d\n", seen, alive); c.free(); printf("alive %d\n", alive);
+    co *d = co_create([t]() { co_yield(); puts("never"); }); d.resume(); d.free(); printf("alive %d\n", alive);
+    int k = 7; co *e = co_create(old, &k); while (e.resume()) {} e.free(); co *f = co_create([]() { puts("plain"); }); f.resume(); f.free();
+    // a try in a coroutine, paused in the middle, isn't the caller's
+    co *g = co_create([k]() { try { co_yield(); throw(k); } catch (int e) { printf("inside %d ", e); } co_yield(); throw(8); });
+    g.resume(); try { throw(1); } catch (int e) { printf("mine %d ", e); } g.resume(); try { g.resume(); } catch (int e) { printf("from it %d\n", e); } g.free();
+}
+int main() { main_co(); printf("%d\n", alive); }

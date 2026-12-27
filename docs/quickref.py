@@ -31,7 +31,7 @@ p { margin: 0.4mm 0 0.8mm; } code { font: 6.1pt "DejaVu Sans Mono", Consolas, mo
 """
 
 KEYWORDS = r'\b(int|char|void|float|double|const|struct|enum|return|if|for|while|auto|bool|string|array|map|set|' \
-           r'defer|static|u8|u16|i8|f32|try|throw|co|FILE|unsigned|long|let)\b'
+           r'defer|static|u8|u16|i8|f32|try|catch|finally|throw|co|FILE|unsigned|long|let)\b'
 
 
 def code_html(src):

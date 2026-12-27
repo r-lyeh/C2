@@ -1,0 +1,59 @@
+// a local array that never leaves its function has its first items in the frame (no malloc); one that does, by any of these
+// ways, is on the heap; and what grows past the frame's place moves there
+#import "runtime"
+void *__c2_libc_malloc(size_t n);
+void __c2_libc_free(void *p);
+int made;
+allocator count = allocator_new([](void *ud, void *p, size_t n, size_t o) -> void * { if (n) { made++; return __c2_libc_malloc(n); } __c2_libc_free(p); return NULL; }, NULL, "count");
+struct holder { array(int) v; };
+struct v3 { float x, y, z; };
+int sum(array(int) a) { int s = 0; for (int x : a) s += x; return s; }
+int total(const int *p, int n) { int s = 0; for (int i : 0..n) s += p[i]; return s; }
+void add(array(int) *a, int x) { a->push(x); }
+array(int) twice(array(int) a) { array(int) r; for (int x : a) r.push(x * 2); return r; }
+S biggest(array(S) a) { S m = a[0]; for (S x : a) if (m < x) m = x; return m; }
+array(int) kept;
+holder keep;
+
+// in the frame
+int plain() { array(int) a; for (int i : 0..5) a.push(i); a.insert(0, 9); a.erase(1); a.resize(7); return sum(a) + (int)a.count() + a[0] + a.last(); }
+int listed() { array(int) a = {1, 2, 3}; a.push(4); return total(a, 4) + a.pop() + a.find(2); }
+int loops() { int s = 0; for (int k : 0..4) { array(int) a; if (k == 1) continue; a.push(k); a.push(s); if (k == 3) break; s += sum(a); } return s; }
+int structs() { array(v3) a; a.push((v3){1, 2, 3}); a.push((v3){4, 5, 6}); return (int)(a[0].y + a[1].z); }
+int freed() { array(int) a; a.push(1); a.free(); return (int)a.count() + (int)a.cap(); }
+int text() { array(int) a = {3, 1, 2}; a.sort(); string s = f"{a.count()} items, the last {a[2]}"; return (int)s.len() + a[0]; }
+int generic() { array(int) a = {3, 9, 2}; return biggest(a); }
+int early(int k) { array(int) a = {k}; if (k > 1) return a[0]; { array(int) b = {5, 6}; if (k) return b[1]; } return 7; }
+int thrown() { return try([]() { array(int) a = {1, 2}; if (a.count() == 2) throw(4); }); }
+int defers() { array(int) a; int r = 0; { defer r += a[0]; a.push(5); } return r; }
+// past it, or refilled after a free: malloc
+int grown() { array(int) a; for (int i : 0..100) a.push(i); return sum(a); }
+int long_list() { array(int) a = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}; return sum(a); }
+int refilled() { array(int) a; a.push(1); a.free(); a.push(2); return a[0]; }
+int nested() { array(array(int)) a; for (int i : 0..3) { array(int) b = {i, i}; a.push(b); } return sum(a[2]); }
+// they leave
+array(int) returned() { array(int) a; a.push(1); return a; }
+array(int) either(bool x) { array(int) a = {1}, b = {2}; return x ? a : b; }
+int moved() { array(int) a = {1, 2}; array(int) b = a; b.push(3); return sum(b) + (int)a.count(); }
+int outer() { array(int) b; { array(int) a = {1, 2}; b = a; } b.push(3); return sum(b); }
+int stored() { array(int) a = {4, 5}; keep.v = a; return 0; }
+int global() { array(int) a = {6, 7}; kept = a; return 0; }
+int by_pointer() { array(int) a; for (int i : 0..20) add(&a, i); return sum(a); }
+int through() { array(int) a; array(int) *p = &a; for (int i : 0..20) p->push(i); return sum(a); }
+int captured() { array(int) a = {8, 9}; auto f = [a]() { return a[1]; }; return f(); }
+int tested() { array(int) a; if (!a) a.push(3); return a ? a[0] : 0; }
+int from_block() { array(int) b = ({ array(int) r = {1, 2}; r; }); b.push(3); return sum(b); }
+int swapped() { array(int) a = {1}, b = {2, 3}; array(int) *p = &a, *q = &b; void *t = *p; *(void **)p = *q; *(void **)q = t; return sum(a) * 10 + sum(b); }
+int doubled() { array(int) a = {1, 2}; a = twice(a); return sum(a); }
+int deep(int n) { array(int) a = {n, n}; return n ? deep(n - 1) + a[0] : 0; }
+
+#define SHOW(f, ...) { made = 0; allocator_push(count); int r_ = (f)(__VA_ARGS__); allocator_pop(); printf("%-10s %4d %s\n", #f, r_, made ? "malloc" : "-"); }
+int main() {
+    SHOW(plain) SHOW(listed) SHOW(loops) SHOW(structs) SHOW(freed) SHOW(generic) SHOW(early, 0) SHOW(early, 1) SHOW(early, 2) SHOW(thrown) SHOW(defers) SHOW(deep, 50)
+    SHOW(grown) SHOW(long_list) SHOW(refilled) SHOW(nested) SHOW(text)
+    { array(int) r = returned(); r.push(2); printf("%d ", sum(r)); } { array(int) r = either(true), q = either(false); r.push(1); q.push(1); printf("%d %d\n", sum(r), sum(q)); }
+    SHOW(moved) SHOW(outer) SHOW(stored) SHOW(global) SHOW(by_pointer) SHOW(through) SHOW(captured) SHOW(tested) SHOW(from_block) SHOW(swapped) SHOW(doubled)
+    keep.v.push(1); kept.push(1); printf("%d %d\n", sum(keep.v), sum(kept));
+    keep.v.free(); kept.free();
+    printf("%zu bytes left\n", count.used());
+}

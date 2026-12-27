@@ -101,6 +101,8 @@ typedef enum {
   REP6 (INSN_EL, F2D, F2LD, D2F, D2LD, LD2F, LD2D), /* Float, (long) double conversions */
   REP5 (INSN_EL, NEG, NEGS, FNEG, DNEG, LDNEG),     /* Changing sign */
   REP4 (INSN_EL, FMIN, DMIN, FMAX, DMAX), /* C²: a < b ? a : b, a > b ? a : b (x86-64, aarch64) */
+  /* C²: d = p < q ? x : y, `sellt d, y, x, p, q` (signed, unsigned, equal; ...S: 32-bit p and q): */
+  REP6 (INSN_EL, SELLT, SELLTS, SELULT, SELULTS, SELEQ, SELEQS),
   REP2 (INSN_EL, FSQRT, DSQRT),                     /* C²: square root (one instruction on x86-64, aarch64) */
   /* C²: rounding down, up and to zero (x86-64 with SSE4.1, aarch64, the interpreter): */
   REP6 (INSN_EL, FFLOOR, DFLOOR, FCEIL, DCEIL, FTRUNC, DTRUNC),

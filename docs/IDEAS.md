@@ -4,6 +4,7 @@ Effort is a rough guess at the size of the change in `c2.h` (S: < 100 lines, M: 
 change or a design question first).
 
 ### 1. Next
+- `clock_gettime`, `nanosleep`, `CLOCK_MONOTONIC` in our `<time.h>`, Linux and macOS (S): common in C programs, missing today.
 Planned for 1.0.3 *(MR)*: the rebuild.  The language and the API stay as they are (every test passes at each
 step); the machinery underneath changes.  In this order (done Dec/2026: step 1, the compile's state in structs cleared per
 compile, its memory in reused chunks; step 2, a tuple's list read directly, the full syntax tree postponed;
@@ -17,10 +18,9 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
      is MIR's register allocation (splitting ranges) and saving registers only on the way that needs them (`mainGtU` returns
      early; copying that exit into its callers gained nothing).  Compiling it (0.1 s) has no hot spot either;
   2. a loop's counter gone when only its test needs it, after `ir_reduce` made pointers; unsigned counters;
-  3. small integer `?:` (min, max) without a branch (MIR has no cmov; worth it for data no one can guess only);
-  4. 64-bit `/` by a constant (MIR has no high half of a product);
-  5. an algebra table (ir has 1082 rules: `(x + 1) + 2`, `x & 255 & 15`...); constants through branches;
-  6. the ways out (destructors, defers) compiled once and shared by every exit: size and compile time, not speed (L); repeated
+  3. 64-bit `/` by a constant (MIR has no high half of a product);
+  4. an algebra table (ir has 1082 rules: `(x + 1) + 2`, `x & 255 & 15`...); constants through branches;
+  5. the ways out (destructors, defers) compiled once and shared by every exit: size and compile time, not speed (L); repeated
      stale checks (`__c2_cread_`): they need facts along paths (`a` isn't null here).
 - **What the optimizer's measurements taught** (Dec/2026), so as not to try again:
   - Where the code lands moves a time more than most passes: minilua took 2.7 to 3.4 s when `luaV_execute` moved by a few
@@ -41,11 +41,28 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
     breaks, and when code is made at the first call the copies are out already.  So small functions' code goes where the
     address points (up to 256 bytes); larger ones keep the jump, which is little of their time.
   - Local arrays in one block instead of a register each: four registers less in bzip2's sort, and no gain.  Its time was elsewhere.
+  - brainfuck.c2 went from 1.98 to 2.33 s when an instruction nobody needed left its rare case.  With that case in eight sizes, old and new code
+    take 2.0 s seven times and 2.35 or 2.4 once, each at another size.  Try sizes before believing one time.
   - `maxsd` in `if (x > m) m = x;`: 3 times slower than the branch, as each round waits for the last one's m.
   - `--stats` counts allocations: right for the compile time, not for a run's (binary-trees 5 times slower).
   - A pass that moves a value has to ask where else the variable lives.  Keeping a counter in 64 bits broke one that goes on
     from one run of the inner loop to the next (`b[j++]` in two loops): the test suite found it, the random programs couldn't,
     as they had no such counter.  A new pass wants its shape in the generator first (`tests/fuzzgen.py` has these since).
+- **Ideas from [ftlc](https://github.com/rysana-os/ftlc)'s optimizer** (C++, MIT; its source read at 1786465, Dec/2026).  Done in 1.0.6: overlap asked at run
+  time, choices without a branch and when not, the last round's value kept.  Left:
+  1. **Two rounds of the outer loop at once** (M; `src/ir/unroll_jam.cpp`): `y[j] += a[i][j] * x[i]` for i and i + 1 in one inner loop, half the loads and
+     stores of `y[j]`.  Its overlap test is there now (`ir_apart`).  More registers in the loop, so only small ones.
+  2. **The overlap test for more loops** (S): `*sum += a[i]` (what is stored at one place, kept in a register), limits read from memory.
+  3. **Sums as trees** (S; `src/ir/reassoc.cpp`): `a + b + c + d` as `(a + b) + (c + d)`, by when each part is ready (a load 4, a product 3).  Integers only.
+  4. **A pass's quick "nothing to do here" checked** (S; `verify_memos`): with `-DC2_CHECK_IR` the pass runs anyway, and it stops if that changes something.
+  5. Conditional moves on ARM64 (S): `csel` takes registers only, and with all four values spilled MIR has two to load them into: `cmp`, then load the
+     other two over the first (loads keep the flags).  Needs a machine or an emulator to try it.
+  6. Conditional moves of doubles, and by comparisons of doubles without the flag in between (S).
+  Measured and dropped: **registers allocated twice, saves around calls, the prologue only where needed** (its `regalloc.cpp`, `funcalloc.h`).  In a build that
+  counts, weighted by how often MIR thinks each block runs: of all uses of values, those in memory are under 1% in most of bzip2's and minilua's large
+  functions, and so are splits and registers saved at the start.  The exceptions (bzip2's mainSimpleSort 12%, smallpt 7 and 10%) hold values across
+  calls in their hot loops: saving them around the call is the same reads and writes.  So bzip2's 15% isn't there.
+  Not for us: its vectorizer and SLP (MIR has no vector registers), prefetching, tables found in `switch`es, coroutines.
 - **The runtime compiled once** (M): runtime/*.c2 are compiled again on every run (runtime_2611's largest
   functions are serial.c2's `call_text`, `ev_primary`, `load`).  Cache it per runtime version, or generate a
   function only when first called by default.  Dec/2026: heap.c2's allocator slots' functions compiled
@@ -172,12 +189,7 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   (`C2_eval`); variadic functions; `[[clamp]]` on a global.
 - **The benchmarks table**: CI runs tests/bench.py weekly on Linux; the README's table (Windows) is still
   refreshed by hand.
-- **List functions in the runtime** (S), now that generics return arrays: `slice`, `sorted`, `each` (map), `enumerate` and `zip` in a
-  for-each.  From the notes of someone porting 250 Python generators; `+` on arrays is open (it hides an allocation).
-- **Closures** (L), to discuss for 1.0.6 *(MR)*: nested functions that use the enclosing function's variables; `try { }
-  catch` blocks *(MR)*, `foreach` bodies as functions, callbacks without `void *arg`, `co_create({
-  ... })` would build on it.  The question is lifetime: captures that outlive the frame go to the heap.
-  Captures through plain C function pointers need a hidden struct or trampolines.
+- **`+` on arrays** (S): `xs + ys`, a new list.  Open: it hides an allocation.
 - **Outside C test suites** (M each) *(MR)*, each a `tests/<name>/` suite with a `.skip` per test we
   can't run: [c-testsuite](https://github.com/c-testsuite/c-testsuite) (single-file tests, easiest
   first); [gcc's torture tests](https://gcc.gnu.org/onlinedocs/gccint/C-Tests.html) (GPL: fetched, not
@@ -267,11 +279,21 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   - **A warning for big copies** (S): `-v`, or a warning, for a copy of a struct with containers that nobody asked for (`Team u = t;`).
   - **rpmalloc** (MIT, Mattias Jansson; M), planned for a later release, maybe: promising.  Tried in place of the C library's malloc
     in Dec/2026 on Linux: binary-trees 1.9 times faster and 45 MB, not 73; two threads allocating 4 times; hash 1.4; the rest the
-    same; hello world 0.2 ms slower.  First, a rule and a check for memory that crosses to a DLL or the C library and back
+    same; hello world 0.2 ms slower.  Plain C too (preloaded, Dec/2026): binary-trees 1.71s to 0.88s, strcat 11%, heapsort 9%, and gcc's builds as much.  First, a rule and a check for memory that crosses to a DLL or the C library and back
     (`getline`, `asprintf`, a library that frees what it's given): a block freed by the wrong side crashes.  And measure it on
     Windows; it's 10000 lines, and MSVC needs `/experimental:c11atomics` for it.
-  - A pushed allocator's own cost (S/M): binary-trees with rpmalloc through `allocator_new` takes 6.5 s, 0.9 s below `malloc`:
-    the header, the counters and the checks of each block.
+    How (Dec/2026): an option of the build first, off; on only if it wins on Windows too.  The border isn't the function or the module, it's
+    native code: what C² compiles calls our `malloc` and `free`, so a block may go from any file or module to another.  `free` and `realloc`
+    tell a block that isn't ours by its address, and give it to the C library's.  Left: ours given to native code that frees or
+    grows it (`getline(&buf)`, a DLL that takes ownership): a list of the C library's, an attribute for the others.
+    Or by itself, file by file, where it's proved safe: the file's blocks never leave it (not returned by what others call, nor stored through
+    a parameter or in a global others see, nor given to a function that isn't on a list of known ones), and all it frees or grows is its own.  Such
+    a file's `malloc`... are rpmalloc's directly, with no question in `free`; any doubt, the C library's.  Tried by renaming the calls of one
+    file (Dec/2026): binary-trees 1.74s to 0.90, heapsort 5.59 to 5.10, strcat 1.17 to 1.10; the same as the whole process.
+    On Windows (MSVC 64-bit, Windows 11, a busy machine: +-15%): it builds and passes its checks with 4 threads; plain C, 3 to 12 times faster
+    than the C library's; binary-trees 11.3s to 2.7, strcat.c 2.2 to 1.3, hash.c2 4.5 to 3.9, moments.c2 0.75 to 0.67; the rest the same.
+    c2 itself built with it (Linux, compile time only): no gain, 0.94x to 1.01x, and up to 5 MB more.  It hardly calls malloc: 447 times for
+    an empty .c2, 1422 (+2947 realloc) for minilua's 7800 lines.
   - `arena_allocator(NULL, size)` (S): an arena that grows and never moves.  Ours has a buffer of a fixed size, the caller's.
     Reserve `size` (a GB costs addresses only), commit 1 MB at a time; `arena_reset` may give the memory back after a peak.
     The five calls (reserve, commit, decommit, release, protect; Windows and POSIX) go in heap.c2.

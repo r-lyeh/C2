@@ -1,0 +1,17 @@
+// for-each through a pointer to an array, map, set or string walks what it points to, as their methods work through one;
+// and C strings walked as string: each one the loop's own, to change
+struct Bag { array(int) items; string name; };
+int sum(array(int) *xs) { int t = 0; for (int x : xs) t += x; for (int *x : xs) *x += 1; for (int x : reversed(xs)) printf("%d ", x); return t; }
+void grow(array(int) *xs) { for (let (i, x) : enumerate(xs)) printf("%ld:%d ", i, x); for (let (a, b) : zip(xs, 0..9)) printf("%d-%d ", a, b); xs.push(9); }
+void maps(map(string, int) *m, set(int) *s) { for (let (k, v) : m) printf("%s=%d ", k.data(), v); for (int v : m.values()) printf("%d ", v); for (auto *e : m) e.value *= 2; for (int k : s) printf("%d ", k); }
+void text(string *s) { for (char c : s) putchar(c); for (let (i, c) : enumerate(s)) printf("%ld%c", i, c); for (string g : s.glyphs()) printf("[%s]", g.data()); puts(""); }
+int main() {
+    array(int) a = {1, 2, 3}; printf("%d\n", sum(&a)); grow(&a); printf("%d\n", (int)a.count());
+    map(string, int) m; m["x"] = 1; m["y"] = 2; set(int) s; s += 7; maps(&m, &s); printf("%d\n", m["y"]);
+    string t = "hi"; text(&t);
+    Bag b = {{4, 5}, "bag"}; Bag *p = &b; for (int x : &p->items) printf("%d ", x); for (int x : p.items) printf("%d ", x); puts("");
+    array(int) rows[2] = {{1}, {2, 3}}; for (auto *r : rows) for (int x : r) printf("%d ", x); puts("");
+    const char *names[] = {"ana", "a name long enough that it isn't inside the object"};
+    for (string n : names) { if (n.len() < 4) { n += "!"; puts(n); continue; } n = f"<{n}>"; puts(n); }
+    array(const char *) more = {"c", "d"}; for (string n : reversed(more)) { n += n; printf("%s ", n.data()); break; } puts("");
+}

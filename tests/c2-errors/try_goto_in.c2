@@ -1,0 +1,3 @@
+int main() {
+    goto in; try { in: puts("in"); } catch (int e) { }
+}

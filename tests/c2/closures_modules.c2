@@ -1,0 +1,24 @@
+// closures across modules, a C callback (code and ctx), globals, struct members, defer, loops, switch
+#import "inc/closures_mod"
+typedef void (*cb)(int event, void *user);
+void c_lib(cb f, void *user) { f(7, user); f(8, user); }
+closure(int(int)) g = [](int x) { return x + 100; };
+auto plain = [](int x) -> int { return x * 2; };
+int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+struct Hero { string name; closure(int(int)) ai; int hp = 10; };
+int Hero_step(Hero *h) { return h.ai(h.hp); }
+int main() {
+    auto f = scaler(3); printf("%d %d %d\n", f(1), g(1), plain(4));
+    Bus b; int n = 0; string tag = "log";
+    b.on([tag, p = &n](string s) { *p += (int)s.len(); printf("%s:%s ", tag.data(), s.data()); });
+    b.on([](string s) { printf("%c\n", s[0]); }); b.emit("hello"); b.emit("yo"); printf("%d\n", n);
+    int sum = 0; auto on = [p = &sum](int e) { *p += e; }; c_lib(on.code, on.ctx); printf("%d\n", sum);
+    Hero h = {"Ada", [n](int hp) { return hp + n; }}; printf("%d ", h.step()); h.ai = fib; printf("%d ", h.step()); h.print(); puts("");
+    Hero h2 = h; h2.ai = [h](int hp) { return hp * (int)h.name.len(); }; printf("%d %d\n", h2.step(), h.step());
+    closure(int(int)) *pf = &h2.ai; printf("%d %d\n", (*pf)(2), pf ? 1 : 0);
+    defer [n]() { printf("deferred %d\n", n); }();
+    for (int i : 0..3) { auto k = [i](int x) { return x + i; }; if (i == 1) continue; printf("%d ", k(10)); } puts("");
+    array(closure(int())) fs; for (int i : 0..3) fs.push([i]() { return i * i; }); for (auto q : fs) printf("%d ", q()); puts("");
+    printf("%s\n", [](string s) -> string { return s + "!"; }("hi").data());
+    switch (n) { case 7: { auto z = [n]() { return n; }; printf("seven %d\n", z()); } }
+}

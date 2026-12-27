@@ -1,0 +1,1 @@
+:4: error: for (int i : enumerate(...)): it gives a number and an item: for (let (i, x) : enumerate(...))

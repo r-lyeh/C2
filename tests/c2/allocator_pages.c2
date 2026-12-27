@@ -1,0 +1,46 @@
+// an allocator's blocks that start a page: free() knows them from a table, as it can't look in front of just any address there
+#import "runtime"
+void *__c2_libc_malloc(size_t n);
+void __c2_libc_free(void *p);
+static char pool[1 << 20];
+int asked;
+void *tricky(void *ud, void *p, size_t n, size_t opts) {           // every block of the program's at a page's start
+    if (!n) return NULL;
+    char *page = (char *)(((uintptr_t)pool + 65536) & ~(uintptr_t)4095) + 8192 * asked++;
+    return page + 4096 - (opts & 0xffff);
+}
+int live;
+void *plain(void *ud, void *p, size_t n, size_t opts) {            // the C library's, aligned as asked
+    if (!n) { live--; __c2_libc_free(((void **)p)[-1]); return NULL; }
+    size_t al = opts & 0xffffffff;
+    char *m = __c2_libc_malloc(n + al + 8), *r = (char *)(((uintptr_t)m + 8 + al - 1) & ~(uintptr_t)(al - 1));
+    ((void **)r)[-1] = m, live++;
+    return r;
+}
+int main() {
+    allocator a = allocator_new(tricky, NULL, "tricky");
+    char *p = a(NULL, 100, 0);
+    printf("%d %d %d\n", p != NULL, asked, (int)((uintptr_t)p & 4095));
+    p[99] = 7;
+    p = realloc(p, 200);
+    printf("%d %d %d\n", p[99], allocator_of(p) == a, (int)a.used());
+    free(p);
+    printf("%d\n", (int)a.used());
+
+    allocator b = allocator_new(plain, NULL, "plain");
+    allocator_push(b);
+    static char *v[20000];
+    int bad = 0;
+    for (int i : 0..20000) if (!(v[i] = malloc(16))) bad++; else v[i][0] = (char)i;
+    for (int i : 0..20000) if (v[i][0] != (char)i || allocator_of(v[i]) != b) bad++;
+    for (int i : 0..20000) free(v[i]);
+    allocator_pop();
+    printf("%d bad, %d left\n", bad, live);
+
+    for (size_t al = 1024; al <= 65536; al *= 4) {                 // big alignments, from both
+        char *x = b(NULL, 100, al), *y = heap(NULL, 100, al);
+        printf("%d%d%d ", x && !((uintptr_t)x & al - 1), y && !((uintptr_t)y & al - 1), x[99] + y[99]);
+        free(x), free(y);
+    }
+    printf("| %d left\n", live);
+}

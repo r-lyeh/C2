@@ -27,8 +27,8 @@
 //   allocator f = arena_allocator(buf, sizeof buf, "frame"); // handed out in order, freed all at once:
 //   arena_reset(f);                                          // (without NDEBUG: 0xDD over what it had)
 //
-// Threads (<threads.h>): each has its own stack; the counters and the slots are locked once a second
-// thread has started (one thread: no lock, and malloc reads no thread-local).
+// Threads (<threads.h>): each has its own stack; the slots are locked, and each thread counts apart, once a
+// second thread has started (one thread: no lock, and malloc reads no thread-local).
 
 void *__c2_libc_malloc(size_t n);
 void *__c2_libc_calloc(size_t c, size_t n);
@@ -61,7 +61,9 @@ typedef struct {
     const char *name;
     unsigned gen;                                        // bumped when the slot is reused (10 bits kept)
     bool live;
-    size_t used, peak, blocks, calls;
+    size_t used, peak, blocks, frees, gone;              // (gone: blocks an arena_reset took)
+    struct heap_part *parts;                             // the counters of a program with threads (NULL: none yet)
+    u64 word;                                            // what its blocks carry in front of them (0: not live)
 } heap_slot;
 static heap_slot heap_slots[HEAP_SLOTS_];
 extern int __c2_threads;                                 // threads thrd_create started: from the first, the lock
@@ -101,8 +103,60 @@ static u64 heap_key(void) {
     }
     return heap_magic;
 }
+// 1: the program made an allocator of its own.  Until then a container's block can only be the C library's (or the
+// host's, the bottom one): its operations don't ask whose it is
+[[export]] int __c2_allocators;
+// 1: every block is the C library's, with nothing in front (-1: no longer; 0: not known yet, as a host may have its own)
+static int heap_plain;
+static const char *heap_host_name = "host";
 // the word in front of a block: magic (48) | generation (10) | slot (6)
-static u64 heap_word(int slot) { return heap_key() << 16 | (u64)(heap_slots[slot].gen & 1023) << 6 | (u64)slot; }
+static void heap_slot_set(int slot, allocator_fn fn, void *ud, const char *name) {
+    unsigned gen = heap_slots[slot].gen + 1;
+    if (slot && name != heap_host_name) __c2_allocators = 1;
+    if (slot) heap_plain = -1;
+    __c2_libc_free(heap_slots[slot].parts);              // (a deleted one's: kept until now, a thread may have been in it)
+    heap_slots[slot] = (heap_slot){fn, ud, name, gen, true};
+    heap_slots[slot].word = heap_key() << 16 | (u64)(gen & 1023) << 6 | (u64)slot;
+}
+// our blocks at a page's start (1 in 256 of the small ones), by address, with their word: free() doesn't look in front of
+// an address like that unless it's here, as the page before may not be there (macOS's small blocks have no header)
+typedef struct heap_page { struct heap_page *next; const void *p; u64 word; } heap_page;
+static heap_page **heap_pages;
+static size_t heap_npages, heap_pages_cap;
+static heap_page **heap_page_at(const void *p) {         // (locked by the caller)
+    heap_page **e = &heap_pages[((uintptr_t)p >> 12) * 0x9E3779B97F4A7C15ull >> 20 & heap_pages_cap - 1];
+    while (*e && (*e)->p != p) e = &(*e)->next;
+    return e;
+}
+static bool heap_page_add(const void *p, u64 word) {
+    int k = heap_lock();
+    if (heap_npages >= heap_pages_cap) {
+        size_t cap = heap_pages_cap;
+        heap_page **old = heap_pages, **t = __c2_libc_calloc(cap ? cap * 2 : 64, sizeof *t);
+        if (!t) { heap_unlock(k); return false; }
+        heap_pages = t, heap_pages_cap = cap ? cap * 2 : 64;
+        for (size_t i = 0; i < cap; i++)
+            for (heap_page *e = old[i], *next; e; e = next) next = e->next, e->next = NULL, *heap_page_at(e->p) = e;
+        __c2_libc_free(old);
+    }
+    heap_page **e = heap_page_at(p);
+    if (!*e) {
+        if (!(*e = __c2_libc_calloc(1, sizeof **e))) { heap_unlock(k); return false; }
+        (*e)->p = p, heap_npages++;
+    }
+    (*e)->word = word;
+    heap_unlock(k);
+    return true;
+}
+static u64 heap_page_word(const void *p, bool drop) {    // 0: not one of ours
+    if (!heap_npages) return 0;
+    int k = heap_lock();
+    heap_page **e = heap_page_at(p), *was = *e;
+    u64 w = was ? was->word : 0;
+    if (was && drop) *e = was->next, __c2_libc_free(was), heap_npages--;
+    heap_unlock(k);
+    return w;
+}
 // the arena whose buffer holds p, -1 if none: its blocks are known by address, so one freed after an
 // arena_reset (a local's destructor, say: its word overwritten since) is still the arena's
 static int heap_in_arena(const void *p) {
@@ -123,11 +177,11 @@ static int heap_owner(const void *p) {
     int a = heap_in_arena(p);
     if (a >= 0) {
         u64 w = ((const u64 *)p)[-1];
-        return w == heap_word(a) && (((const u64 *)p)[-2] >> 56) < 30 ? a : -3;
+        return w == heap_slots[a].word && (((const u64 *)p)[-2] >> 56) < 30 ? a : -3;
     }
-    if (!((uintptr_t)p & 4095)) return -1;               // at a page's start: never ours (see slot_alloc),
-    u64 w = ((const u64 *)p)[-1];                        // and the page before may not be there (macOS's
-    if (w >> 16 != heap_key()) return -1;                // small blocks have no header in front)
+    if (!((uintptr_t)p & 4095) && !heap_page_word(p, false)) return -1;   // (one there from an allocator deleted since: the
+    u64 w = ((const u64 *)p)[-1];                                         // address may be the C library's now; its word tells)
+    if (w >> 16 != heap_key()) return -1;
     int s = (int)(w & 63);
     if (!heap_slots[s].live || (heap_slots[s].gen & 1023) != ((w >> 6) & 1023)) return -2;
     return s;
@@ -135,40 +189,87 @@ static int heap_owner(const void *p) {
 
 static size_t heap_align(size_t opts) { size_t a = opts & ~ALLOC_FLAGS_; return a < 16 ? 16 : a; }
 
+// the counters.  Once a second thread started, each thread has a cache line of its own among these (by where its stack
+// is; two on the same one only wait), added up when asked; the peak is then right to 2%
+struct heap_part { size_t used, blocks, frees, seen, pad_[4]; };
+#define HEAP_PARTS_ 16
+static heap_part *heap_part_of(heap_slot *h) {
+    char here;
+    return &h->parts[((uintptr_t)&here >> 16) * 0x9E3779B97F4A7C15ull >> 60];
+}
+static size_t heap_sum(const heap_slot *h, int what) {   // 0 used, 1 blocks, 2 frees
+    size_t t = what == 0 ? h->used : what == 1 ? h->blocks : h->frees;
+    for (int i = 0; h->parts && i < HEAP_PARTS_; i++) t += what == 0 ? h->parts[i].used : what == 1 ? h->parts[i].blocks : h->parts[i].frees;
+    return t;
+}
+static size_t heap_peak(heap_slot *h) {
+    size_t used = heap_sum(h, 0);
+    if ((long long)used > (long long)h->peak) h->peak = used;
+    return h->peak;
+}
+static bool heap_parts_ready(heap_slot *h) {             // (made by the first that needs them)
+    if (h->parts) return true;
+    int k = heap_lock();
+    if (!h->parts) h->parts = __c2_libc_calloc(HEAP_PARTS_, sizeof(heap_part));
+    heap_unlock(k);
+    return h->parts != NULL;
+}
+static void heap_count(heap_slot *h, size_t n) {
+    if (__c2_threads && heap_parts_ready(h)) {
+        heap_part *c = heap_part_of(h);
+        size_t used = __c2_atomic_op(3, &c->used, n) + n;
+        __c2_atomic_op(3, &c->blocks, 1);
+        if ((long long)(used - c->seen) > (long long)(used >> 6)) c->seen = used, heap_peak(h);
+        return;
+    }
+    size_t used = h->used += n;
+    h->blocks++;
+    if (used > h->peak) h->peak = used;
+}
+static void heap_uncount(heap_slot *h, size_t n) {
+    if (__c2_threads && heap_parts_ready(h)) {
+        heap_part *c = heap_part_of(h);
+        __c2_atomic_op(4, &c->used, n), __c2_atomic_op(4, &c->blocks, 1), __c2_atomic_op(3, &c->frees, 1);
+        return;
+    }
+    h->used -= n, h->blocks--, h->frees++;
+}
+static size_t heap_calls(const heap_slot *h) { return heap_sum(h, 1) + 2 * heap_sum(h, 2) + h->gone; }
+
 // a block of slot s: the allocator's own memory starts pad bytes before p (pad: the alignment, at
 // least 16); p[-1] the word, p[-2] the size asked for
 static void *slot_alloc(int s, size_t n, size_t opts) {
     heap_slot *h = &heap_slots[s];
-    size_t pad = heap_align(opts);
-    if (n > ((size_t)1 << 56) || (pad & (pad - 1))) return NULL;
-    char *raw = h->fn(h->ud, NULL, n + pad, pad | (opts & ALLOC_FLAGS_) | ALLOC_FLAG_UNCLEAR);
-    if (!raw && n) {                                     // out of memory: the program's say, then once more
+    heap_plain = -1;
+    size_t pad = heap_align(opts), o = pad | (opts & ALLOC_FLAGS_) | ALLOC_FLAG_UNCLEAR;
+    if (n > ((size_t)1 << 55) || (pad & (pad - 1)) || pad >= (size_t)1 << 29) return NULL;
+    char *raw = h->fn(h->ud, NULL, n + pad, o);
+    if (!raw) {                                          // out of memory: the program's say, then once more
         __on_oom(heap_thunk[s], n);
-        raw = h->fn(h->ud, NULL, n + pad, pad | (opts & ALLOC_FLAGS_) | ALLOC_FLAG_UNCLEAR);
-    }
-    if (!raw) return NULL;
-    if (!((uintptr_t)(raw + pad) & 4095)) {              // the block at a page's start: free() wouldn't read
-        pad *= 2;                                        // its word (heap_owner): the pad doubled, so it isn't
-        char *again = h->fn(h->ud, NULL, n + pad, pad | (opts & ALLOC_FLAGS_) | ALLOC_FLAG_UNCLEAR);
-        h->fn(h->ud, raw, 0, 0);
-        if (!again) {                                    // (an arena, full: the program's say too, as above)
-            __on_oom(heap_thunk[s], n);
-            again = h->fn(h->ud, NULL, n + pad, pad | (opts & ALLOC_FLAGS_) | ALLOC_FLAG_UNCLEAR);
-        }
-        if (!again) return NULL;
-        if (!((uintptr_t)(again + pad) & 4095)) { h->fn(h->ud, again, 0, 0); return NULL; }
-        raw = again;
+        if (!(raw = h->fn(h->ud, NULL, n + pad, o))) return NULL;
     }
     u64 *p = (u64 *)(raw + pad);
-    p[-1] = heap_word(s);
-    u64 lg = 0;
+    if (!((uintptr_t)p & 4095) && !heap_page_add(p, h->word)) { h->fn(h->ud, raw, 0, 0); return NULL; }
+    p[-1] = h->word;
+    u64 lg = 4;
     while (((size_t)1 << lg) < pad) lg++;
-    p[-2] = (u64)n | lg << 56;                           // the size; its pad, as a power of two, on top
+    p[-2] = (u64)n | lg << 56;                           // the size; what's in front, as a power of two, on top
     if (!(opts & ALLOC_FLAG_UNCLEAR)) memset(p, 0, n);
-    int k = heap_lock();
-    h->used += n; h->blocks++; h->calls++;
-    if (h->used > h->peak) h->peak = h->used;
-    heap_unlock(k);
+    heap_count(h, n);
+    return p;
+}
+// the same for malloc's: 16-byte aligned, not zeroed, no second thread.  What isn't usual is left to slot_alloc
+static void *slot_malloc(heap_slot *h, size_t n) {
+    if (n > ((size_t)1 << 55) || __c2_threads) return slot_alloc((int)(h - heap_slots), n, ALLOC_FLAG_UNCLEAR);
+    char *raw = h->fn(h->ud, NULL, n + 16, ALLOC_FLAG_UNCLEAR | 16);
+    if (!raw) return slot_alloc((int)(h - heap_slots), n, ALLOC_FLAG_UNCLEAR);
+    u64 *p = (u64 *)(raw + 16);
+    if (!((uintptr_t)p & 4095) && !heap_page_add(p, h->word)) { h->fn(h->ud, raw, 0, 0); return NULL; }
+    p[-1] = h->word;
+    p[-2] = (u64)n | (u64)4 << 56;
+    size_t used = h->used + n;
+    h->used = used; h->blocks++;
+    if (used > h->peak) h->peak = used;
     return p;
 }
 static size_t slot_size(const void *p) { return (size_t)(((const u64 *)p)[-2] & 0xFFFFFFFFFFFFFFull); }
@@ -176,10 +277,9 @@ static void slot_free(int s, void *p) {
     heap_slot *h = &heap_slots[s];
     u64 *q = p;
     size_t n = slot_size(p), pad = (size_t)1 << (q[-2] >> 56);
+    if (!((uintptr_t)p & 4095)) heap_page_word(p, true);
     q[-1] = 0;                                           // freed twice: no longer looks like one of ours
-    int k = heap_lock();
-    h->used -= n; h->blocks--; h->calls++;
-    heap_unlock(k);
+    heap_uncount(h, n);
     h->fn(h->ud, (char *)p - pad, 0, 0);
 }
 static void *slot_realloc(int s, void *p, size_t n, size_t opts) {
@@ -199,8 +299,25 @@ static void heap_stale(void *p) {
 static int heap_slot_of(allocator a);
 
 // ------------------------------------------------------------ the stack (each thread's)
-static _Thread_local allocator heap_stack[32];
-static _Thread_local int heap_top;
+// Each thread has its own.  While there's one, it's in heap_one (a thread-local read costs a call): the first look that
+// thread takes at its own, once there are more, brings it over
+static _Thread_local struct { allocator at[32]; int top, seen; } heap_own;
+static struct { allocator at[32]; int top; } heap_one;
+static void *heap_one_of;                                // whose heap_one is: its &heap_own
+static allocator *heap_stack_of(int **top) {
+    if (!__c2_threads) {
+        if (!heap_one_of) heap_one_of = &heap_own;
+        *top = &heap_one.top;
+        return heap_one.at;
+    }
+    typeof(heap_own) *o = &heap_own;
+    if (!o->seen) {
+        o->seen = 1;
+        if (heap_one_of == o) memcpy(o->at, heap_one.at, sizeof o->at), o->top = heap_one.top;
+    }
+    *top = &o->top;
+    return o->at;
+}
 static int heap_pushes;                                  // every thread's pushes not popped: 0, and allocator_top()
                                                          // is the bottom, without a thread-local read
 
@@ -210,28 +327,64 @@ static allocator heap_base;
 static bool heap_base_done;
 static void *host_fn(void *ud, void *p, size_t n, size_t opts) { allocator h = ud; return n ? h(NULL, n, opts) : h(p, 0, 0); }
 static allocator heap_bottom(void);
-static allocator heap_stack_top(void) { return heap_top ? heap_stack[heap_top - 1] : heap_bottom(); }
+static heap_slot *heap_now, *heap_nows[32];              // the slots of the allocators pushed, and of the one on top (NULL: the
+                                                         // bottom, or not a slot's), while there is one thread: no thread-local read
+static allocator heap_stack_top(void) { int *top; allocator *at = heap_stack_of(&top); return *top ? at[*top - 1] : heap_bottom(); }
 [[export]] allocator allocator_top(void) { return heap_pushes ? heap_stack_top() : heap_bottom(); }
-[[export]] void allocator_push(allocator a) {
-    if (heap_top < 32) { heap_stack[heap_top++] = a ? a : heap_bottom(); __c2_atomic_op(3, &heap_pushes, 1); }
-    else fprintf(stderr, "c2: allocator_push: more than 32 deep\n");
+static void heap_push(allocator a, int s) {              // s: its slot (0 or less: none)
+    int *top;
+    allocator *at = heap_stack_of(&top);
+    int t = *top;
+    if (t >= 32) { fprintf(stderr, "c2: allocator_push: more than 32 deep\n"); return; }
+    at[t] = a;
+    *top = t + 1;
+    if (__c2_threads) __c2_atomic_op(3, &heap_pushes, 1);
+    else heap_pushes++, heap_nows[t] = heap_now = s > 0 ? &heap_slots[s] : NULL;
 }
-[[export]] void allocator_pop(void) { if (heap_top) { heap_top--; __c2_atomic_op(4, &heap_pushes, 1); } }
+[[export]] void allocator_push(allocator a) { if (!a) a = heap_bottom(); heap_push(a, a == heap ? 0 : heap_slot_of(a)); }
+[[export]] void allocator_pop(void) {
+    int *top;
+    heap_stack_of(&top);
+    int t = *top;
+    if (!t) return;
+    *top = --t;
+    if (__c2_threads) __c2_atomic_op(4, &heap_pushes, 1);
+    else heap_pushes--, heap_now = t ? heap_nows[t - 1] : NULL;
+}
 
 // ------------------------------------------------------------ what the program calls
 [[export, weak]] void *malloc(size_t n) {
+    if (heap_plain > 0) return heap_malloc_(n, 0);
+    if (heap_now && !__c2_threads) return slot_malloc(heap_now, n);
     allocator a = allocator_top();
-    if (a == heap) return heap_malloc_(n, 0);
+    if (a == heap) {
+        if (!heap_plain && heap_base_done) heap_plain = 1;   /* (asked: the host has none) */
+        return heap_malloc_(n, 0);
+    }
     return a(NULL, n, ALLOC_FLAG_UNCLEAR);
 }
 [[export, weak]] void *calloc(size_t c, size_t n) {
     if (n && c > (size_t)-1 / n) return NULL;
+    if (heap_plain > 0) return heap_malloc_(c * n, 1);
+    if (heap_now && !__c2_threads) { void *p = slot_malloc(heap_now, c * n); return p ? memset(p, 0, c * n) : NULL; }
     allocator a = allocator_top();
     if (a == heap) return heap_malloc_(c * n, 1);
     return a(NULL, c * n, 0);
 }
 [[export, weak]] void free(void *p) {
+    if (heap_plain > 0) { __c2_libc_free(p); return; }
     if (!p) return;
+    if (((uintptr_t)p & 4095) && !heap_narenas && !__c2_threads) {   // the usual: a live allocator's word in front
+        u64 w = ((u64 *)p)[-1], q = ((u64 *)p)[-2];
+        heap_slot *h = &heap_slots[w & 63];
+        if (w && w == h->word) {
+            ((u64 *)p)[-1] = 0;
+            h->used -= (size_t)(q & 0xFFFFFFFFFFFFFFull); h->blocks--; h->frees++;
+            h->fn(h->ud, (char *)p - ((size_t)1 << (q >> 56)), 0, 0);
+            return;
+        }
+        if (heap_magic && w >> 16 != heap_magic) { __c2_libc_free(p); return; }
+    }
     int s = heap_owner(p);
     if (s >= 0) slot_free(s, p);
     else if (s == -1) __c2_libc_free(p);
@@ -239,6 +392,7 @@ static allocator heap_stack_top(void) { return heap_top ? heap_stack[heap_top - 
 }
 [[export, weak]] void *realloc(void *p, size_t n) {
     if (!p) return malloc(n);
+    if (heap_plain > 0 && n) return __c2_libc_realloc(p, n);
     int s = heap_owner(p);
     if (s <= -2) { heap_stale(p); return NULL; }
     if (!n) { free(p); return NULL; }
@@ -298,9 +452,7 @@ static int heap_slot_of(allocator a) {
     int k = heap_lock();
     for (int i = 1; i < HEAP_SLOTS_; i++)                // (slot 0: the heap's aligned blocks)
         if (!heap_slots[i].live) {
-            heap_slot *h = &heap_slots[i];
-            unsigned gen = h->gen + 1;
-            *h = (heap_slot){fn, ud, name, gen, true};
+            heap_slot_set(i, fn, ud, name);
             heap_unlock(k);
             return heap_thunk[i];
         }
@@ -312,7 +464,7 @@ static allocator heap_bottom(void) {
         heap_base_done = true;
         allocator h = __c2_host_allocator();
         if (h) {                                         // slot 1 (allocator_new asks for this first)
-            heap_slots[1] = (heap_slot){host_fn, h, "host", heap_slots[1].gen + 1, true};
+            heap_slot_set(1, host_fn, h, heap_host_name);
             heap_base = heap_thunk[1] = heap_t01;
         }
     }
@@ -323,7 +475,8 @@ static allocator heap_bottom(void) {
     int s = heap_slot_of(a);
     if (s <= 0) return;
     int k = heap_lock();
-    heap_slots[s].live = false;
+    heap_slots[s].live = false, heap_slots[s].word = 0;
+    if (heap_now == &heap_slots[s]) heap_now = NULL;
     if (heap_slots[s].fn == arena_fn) { heap_narenas--; __c2_libc_free(heap_slots[s].ud); }
     heap_unlock(k);
 }
@@ -336,12 +489,12 @@ static allocator heap_bottom(void) {
 // ------------------------------------------------------------ queries
 static int heap_json(char *out, int cap, heap_slot *h) {
     return snprintf(out, cap, "{ name: \"%s\", used: %zu, peak: %zu, blocks: %zu, calls: %zu }",
-                    h->name, h->used, h->peak, h->blocks, h->calls);
+                    h->name, heap_sum(h, 0), heap_peak(h), heap_sum(h, 1), heap_calls(h));
 }
 static const char *heap_all(void) {
     int k = snprintf(heap_report, sizeof heap_report, "[ ");
     for (int i = 0; i < HEAP_SLOTS_ && k < (int)sizeof heap_report - 128; i++)
-        if (heap_slots[i].live && (i || heap_slots[i].calls)) {
+        if (heap_slots[i].live && (i || heap_calls(&heap_slots[i]))) {
             k += heap_json(heap_report + k, sizeof heap_report - k, &heap_slots[i]);
             k += snprintf(heap_report + k, sizeof heap_report - k, ", ");
         }
@@ -354,7 +507,7 @@ static void *heap_query(int s, void *p, size_t q) {
     case 1: return h->ud;
     case 2: return (void *)(uintptr_t)(p && heap_owner(p) >= 0 ? slot_size(p) : 0);
     case 3: return (void *)h->name;
-    case 4: return (void *)(uintptr_t)h->used;
+    case 4: return (void *)(uintptr_t)heap_sum(h, 0);
     case 5: heap_json(heap_report, sizeof heap_report, h); return heap_report;
     case 6: return (void *)heap_all();
     }
@@ -374,7 +527,7 @@ static void *heap_aligned_fn(void *ud, void *p, size_t n, size_t opts) {   // sl
 }
 [[export]] void *heap(void *p, size_t size, size_t opts = ALLOC_FLAG_DEFAULT) {
     size_t n = size;
-    if (!heap_slots[0].live) heap_slots[0] = (heap_slot){heap_aligned_fn, NULL, "heap", 1, true}, heap_thunk[0] = heap_t00;
+    if (!heap_slots[0].live) heap_slot_set(0, heap_aligned_fn, NULL, "heap"), heap_thunk[0] = heap_t00;
     if (n >= (size_t)-16) {
         if (n == (size_t)-3) return "heap";
         if (n == (size_t)-2) {                           // a block's usable size: ours (the aligned ones), the C library's
@@ -430,8 +583,10 @@ static void *arena_fn(void *ud, void *p, size_t n, size_t opts) {
     ar->used = 0;
     ar->resets++;
     __c2_arena_resets++;
-    heap_slots[s].used = 0;
-    heap_slots[s].blocks = 0;
+    heap_slot *h = &heap_slots[s];
+    h->gone += heap_sum(h, 1);
+    h->used = h->blocks = 0;
+    for (int i = 0; h->parts && i < HEAP_PARTS_; i++) h->parts[i].used = h->parts[i].blocks = h->parts[i].seen = 0;
 }
 
 // ------------------------------------------------------------ containers (the compiler's and the macros')
@@ -468,7 +623,7 @@ static int heap_nbound;
 }
 // a container operation starting: its block's allocator on top (1), when it isn't the C library's
 [[export]] int __c2_cpush_(void *block, const char *what = NULL, const char *where = NULL) {
-    if (!block) return 0;
+    if (!block || (heap_now && !__c2_threads && ((uintptr_t)block & 4095) && ((const u64 *)block)[-1] == heap_now->word)) return 0;   // (on top already)
     int s = heap_owner(block);
 #ifndef NDEBUG
     if (s == -3) {                                       // its arena was reset since: the block is gone
@@ -480,7 +635,7 @@ static int heap_nbound;
     }
 #endif
     if (s <= 0) return 0;
-    allocator_push(heap_thunk[s]);
+    heap_push(heap_thunk[s], s);
     return 1;
 }
 // a container read (count(), a for loop's start, a map lookup; each a[i] with C2_set_debug): stops when
@@ -510,7 +665,7 @@ static int heap_nbound;
     if (!heap_narenas || !dst) return 0;
     int a = heap_in_arena(dst);
     if (a <= 0) return 0;
-    allocator_push(heap_thunk[a]);
+    heap_push(heap_thunk[a], a);
     return 1;
 }
 [[export]] void __c2_copy_done_(int pushed) { if (pushed) allocator_pop(); }

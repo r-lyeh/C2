@@ -1,0 +1,10 @@
+// text that isn't a string has a string's methods that only read it
+#import "runtime"
+size_t str_len2(const char *s) { return 2 * strlen(s); }
+int main() {
+    array(string) w = "a,b".split(","); char buf[8] = "x y"; const char *p = "hello"; string s = "abc";
+    printf("%d %s %d %d\n", (int)w.count(), w[1].data(), (int)buf.split(" ").count(), (int)p.len());
+    printf("%d %d %d\n", (int)"hello".find("l"), (int)p.find("zz"), "abc".match("a*c") != 0);
+    printf("%d %d %d %d\n", "abc" == s, "abd" == s, "abc" != s, "abd" != s);
+    printf("%d %s\n", (int)"abc".len2(), "x,y,z".split(",").join("+").data());
+}

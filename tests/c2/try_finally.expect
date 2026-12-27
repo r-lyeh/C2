@@ -1,0 +1,15 @@
+end finally(2) = 2
+~1 finally(2) = 10
+~2 caught 5 ~50 finally(2) = 2
+~3 ~60 finally(2) = -6
+ok inner after  fin0
+inner outer 7 fin1
+[0f0]f1][2f2]f3]
+first then 2
+a long text, kept on the heap for this
+a long text, kept on the heap for this!
+in the finally 4 out
+20
+closure 20
+4
+goto done

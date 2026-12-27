@@ -7,6 +7,10 @@
 //   while (c.resume()) next_frame();       // co_resume: true while it can go on, false once it returned
 //   c.free();
 //
+// A closure brings what it needs along, with no `void *`:
+//
+//   co *c = co_create([hero, steps = 3]() { for (int i : 0..steps) { hero.walk(); co_yield(); } });
+//
 // A hot reload is refused while a coroutine is suspended: its stack returns into the old program.
 // Let it finish (or co_free it) first.  Stacks are 1 MB unless co_create says otherwise; the system
 // only backs the pages a coroutine actually touches, so a shallow one costs a few KB of RAM.
@@ -19,6 +23,7 @@ void *__c2_co_create(void (*fn)(void *), void *arg, size_t stack);  // the host'
 int __c2_co_resume(void *c);
 void __c2_co_yield(void);
 int __c2_co_status(void *c);
+void *__c2_co_arg(void *c, void (*fn)(void *));                     // what c gives fn, if that's what it runs
 void *__c2_co_running(void);
 void __c2_co_destroy(void *c);
 
@@ -34,5 +39,28 @@ void __c2_co_destroy(void *c);
 [[export]] bool co_done(co *c) { return __c2_co_status(c) == CO_DEAD; }
 // the running coroutine, NULL outside of one
 [[export]] co *co_running(void) { return (co *)__c2_co_running(); }
+// one that runs a closure (runtime/closure.c2) keeps a copy of it, freed with the coroutine
+struct co_owned_ { void (*run)(co_owned_ *o); void (*drop)(co_owned_ *o); };
+void co_run_owned_(void *p) { co_owned_ *o = p; o->run(o); }
 // frees c and its stack (a suspended one is dropped where it was)
-[[export]] void co_free(co *c) { __c2_co_destroy(c); }
+[[export]] void co_free(co *c) {
+    co_owned_ *o = __c2_co_arg(c, co_run_owned_);
+    __c2_co_destroy(c);
+    if (o) o->drop(o);
+}
+
+#ifdef __C2_CLOSURES__                       // (the program has closures)
+#import "closure"
+// co_create([a, b]() { ... co_yield(); ... }): the coroutine keeps the closure, and co_free lets it go
+struct co_closure_ { co_owned_ head; closure(void()) f; };
+void co_closure_run_(co_owned_ *o) { ((co_closure_ *)o)->f(); }
+void co_closure_drop_(co_owned_ *o) { ((co_closure_ *)o)->f = NULL; free(o); }
+[[export]] co *co_create(closure(void()) f, size_t stack = 0) {
+    co_closure_ *o = calloc(1, sizeof *o);
+    if (!o) return NULL;
+    o->head.run = co_closure_run_, o->head.drop = co_closure_drop_, o->f = f;
+    co *c = (co *)__c2_co_create(co_run_owned_, o, stack);
+    if (!c) co_closure_drop_(&o->head);
+    return c;
+}
+#endif

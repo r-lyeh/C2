@@ -1,0 +1,67 @@
+// primes.cpp in C²: a trie of maps, from an arena as there
+enum { UPPER_BOUND = 20000000, PREFIX = 32338 };
+struct Node { map(char, Node *) children; bool terminal; };
+struct Item { Node *node; string prefix; };
+
+array(int) sieve(int limit) {
+    array(bool) prime;
+    prime.resize(limit + 1);
+    for (int x = 1; x * x < limit; ++x)
+        for (int y = 1; y * y < limit; ++y) {
+            int n = 4 * x * x + y * y;
+            if (n <= limit && (n % 12 == 1 || n % 12 == 5)) prime[n] = !prime[n];
+            n = 3 * x * x + y * y;
+            if (n <= limit && n % 12 == 7) prime[n] = !prime[n];
+            n = 3 * x * x - y * y;
+            if (x > y && n <= limit && n % 12 == 11) prime[n] = !prime[n];
+        }
+    for (int r = 5; r * r < limit; ++r)
+        if (prime[r]) for (int i = r * r; i < limit; i += r * r) prime[i] = false;
+    array(int) result = {2, 3};
+    for (int p = 5; p <= limit; ++p) if (prime[p]) result.push(p);
+    return result;
+}
+Node *trie(array(int) list) {
+    Node *root = calloc(1, sizeof *root);
+    for (int n : list) {
+        Node *head = root;
+        for (char ch : f"{n}") {
+            Node **next = &head.children[ch];
+            if (!*next) *next = calloc(1, sizeof **next);
+            head = *next;
+        }
+        head.terminal = true;
+    }
+    return root;
+}
+array(int) find(int upper_bound, int prefix) {
+    array(int) primes = sieve(upper_bound);
+    size_t size = (size_t)1 << 31;
+    char *memory = malloc(size);
+    allocator arena = arena_allocator(memory, size);
+    allocator_push(arena);
+    Node *head = trie(primes);
+    allocator_pop();
+
+    string text = f"{prefix}";
+    for (char ch : text) head = head.children[ch];
+    array(Item) queue;
+    queue.push((Item){head, text});
+    array(int) result;
+    for (size_t i = 0; i < queue.count(); i++) {
+        Node *top = queue[i].node;
+        string p = queue[i].prefix;
+        if (top.terminal) result.push(atoi(p.data()));
+        for (let (ch, next) : top.children) { queue.push((Item){next, p + f"{ch:c}"}); }
+    }
+    result.sort();
+    allocator_delete(arena);
+    free(memory);
+    return result;
+}
+int main() {
+    array(int) r = find(UPPER_BOUND, PREFIX);
+    printf("[");
+    for (let (i, n) : r.enumerate()) printf(i ? ", %d" : "%d", n);
+    printf("]\n");
+}

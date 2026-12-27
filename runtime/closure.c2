@@ -1,0 +1,63 @@
+// runtime/closure.c2: what a closure captured.  [a, b](int x) { return x * a + b; } makes one block of memory with
+// copies of a and b; every copy of the closure shares it, and the last one to go destroys the captures and frees it.
+// A closure(R(A, B)) is three words, in this order:
+//   code   R (*)(A, B, void *ctx): what a C library that takes a callback and a `void *user` last wants
+//   ctx    its second half: the captures (or the plain function it was made from)
+//   own    the same captures, counted (NULL: nothing captured)
+// Part of #import "runtime"; read only by programs that have closures.
+#import "heap"
+
+struct captures_header_ { long long refs; void (*drop)(void *); long long map, unused; };     // in front of them (32 bytes: they stay aligned)
+
+[[export]] struct c2captures { void *p; };
+
+// zeroed, with one owner; map: where the program's own code is in them (a hot reload moves it), kept after them
+[[export]] void *__c2_captures_new_(size_t size, void (*drop)(void *), const char *map) {
+    size_t ml = strlen(map) + 1;
+    captures_header_ *h = calloc(1, sizeof *h + size + ml);
+    if (!h) { fprintf(stderr, "closure: out of memory (%zu bytes)\n", size); abort(); }
+    h->refs = 1, h->drop = drop, h->map = (long long)size;
+    memcpy((char *)(h + 1) + size, map, ml);
+    return h + 1;
+}
+[[export]] void c2captures_free(c2captures *c) [[free]] {
+    captures_header_ *h = c->p ? (captures_header_ *)c->p - 1 : NULL;
+    c->p = NULL;
+    if (!h || __c2_atomic_op(4, &h->refs, 1) != 1) return;
+    if (h->drop) h->drop(h + 1);
+    free(h);
+}
+[[export]] c2captures c2captures_copy(const c2captures *c) [[copy]] {      // shared: they can't change
+    if (c->p) __c2_atomic_op(3, &((captures_header_ *)c->p - 1)->refs, 1);
+    return (c2captures){c->p};
+}
+
+#define closure(...) __c2_closure(__VA_ARGS__)
+#export closure
+
+// thrd_create(&t, [a, b]() { ... }): a thread that runs a closure, which it keeps until it ends (<threads.h>).  What the
+// closure returns, an int, is thrd_join's result (0 without one).  (The compiler takes a thrd_create of two arguments here)
+typedef unsigned long long thrd_t;                                         // (as <threads.h> has them)
+int thrd_create(thrd_t *thr, int (*fn)(void *), void *arg);
+void *__c2_libc_calloc(size_t c, size_t n);
+void __c2_libc_free(void *p);
+struct thrd_int_ { closure(int()) f; };
+struct thrd_void_ { closure(void()) f; };
+int thrd_run_int_(void *p) { thrd_int_ *o = p; int r = o->f(); o->f = NULL; __c2_libc_free(o); return r; }
+int thrd_run_void_(void *p) { thrd_void_ *o = p; o->f(); o->f = NULL; __c2_libc_free(o); return 0; }
+[[export]] int thrd_create_closure(thrd_t *thr, closure(int()) f) {
+    thrd_int_ *o = __c2_libc_calloc(1, sizeof *o);
+    if (!o) return 1;                                                      // thrd_nomem
+    o->f = f;
+    int r = thrd_create(thr, thrd_run_int_, o);
+    if (r) o->f = NULL, __c2_libc_free(o);
+    return r;
+}
+[[export]] int thrd_create_closure(thrd_t *thr, closure(void()) f) {
+    thrd_void_ *o = __c2_libc_calloc(1, sizeof *o);
+    if (!o) return 1;
+    o->f = f;
+    int r = thrd_create(thr, thrd_run_void_, o);
+    if (r) o->f = NULL, __c2_libc_free(o);
+    return r;
+}

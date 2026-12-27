@@ -1,0 +1,16 @@
+// a for-each over a string that a call makes: kept until the loop ends, and freed then
+#import "runtime"
+string mk() { return "a long string that isn't inside the object itself"; }
+struct S { string s; };
+int main() {
+    for (u32 c : string("ab")) printf("%c", c); puts("|");
+    for (u32 c : mk()) printf("%c", c); puts("|");
+    for (char c : reversed(mk())) printf("%c", c); puts("|");
+    for (string g : mk().glyphs()) printf("%s", g.data()); puts("|");
+    for (string g : reversed(mk().glyphs())) printf("%s", g.data()); puts("|");
+    for (let (i, c) : enumerate(mk())) { if (i > 5) break; printf("%ld%c ", i, c); } puts("|");
+    S s = {mk()}; S *p = &s; array(string) a = {"xy"}; string l = "q";
+    for (char c : p->s) { printf("%c", c); if (c == 'l') break; } for (char c : a[0]) printf("%c", c); for (char c : l) printf("%c", c); for (char c : (l)) printf("%c", c);
+    for (char c : f"{l}{l} long enough to be somewhere else altogether") { if (c == 'l') continue; printf("%c", c); } puts("");
+    for (string w : "a,b,c".split(",")) for (char c : w + mk()) { if (c == 'g') break; printf("%c", c); } puts("");
+}

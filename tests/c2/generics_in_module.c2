@@ -1,0 +1,6 @@
+// generic functions called inside a module: its own, the runtime's (sort), for its private types; and from the program
+#import "inc/generics_mod"
+int main() {
+    array(string) ks = {"b", "a", "ccc"}; sort_names(&ks); puts(ks.join(","));
+    puts(busiest(ks)); ks.sort(); printf("%s %d\n", biggest(ks).data(), biggest(array(int){3, 9, 4}));
+}

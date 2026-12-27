@@ -1,26 +1,36 @@
-// try/throw: throw(code) returns at once through every call in between, up to try(), which returns the
-// code (0: no throw).  Like a coroutine's yield it leaves code midway, but for good, and cleanly: the
-// defers it passes run, and their temporaries are destroyed.  A throw with no try around it is a bug: the
-// program says so and aborts.
+// throw(code) returns at once through every call in between, up to the try { } around them, and its catch gets the
+// code.  It leaves cleanly: the defers it passes run, and variables and temporaries are destroyed.  A throw with no
+// try around it is a bug: the program says so and aborts.
 
-void good() {
-    puts("still alive");
+enum Error { NONE, NOT_FOUND = 404, BROKEN = 500 };
+
+string load(string name) {
+    defer printf("(done with %s) ", name.data());    // runs on a throw too
+    if (name == "lost") throw(NOT_FOUND);
+    if (name == "old") throw(BROKEN);
+    return name + " loaded";
 }
 
-void fail() {
-    defer puts("end of turn");                      // runs on a throw too
-    throw(404);
-    puts("about to fail");
-    NULL[1] = 42;
+int count_loaded(array(string) names) {
+    int n = 0;
+    for (string s : names) {
+        try {
+            puts(load(s));
+            n++;                                     // the block sees the function's variables
+        } catch (Error e) {
+            printf("error %d\n", e);
+            if (e == BROKEN) return -1;              // and can return, break or continue
+        } finally {
+            printf("  (%d so far)\n", n);             // runs last, however they are left
+        }
+    }
+    return n;
 }
 
-void fail_with_args(void *text) {
-    defer printf("end of turn [%s]\n", (const char *)text);       // runs on a throw too
-    throw(404);
-}
+void fail(void *text) { defer printf("[%s] ", (const char *)text); throw(7); }
 
 int main() {
-    printf("good() throws: %d\n", try( good ));
-    printf("fail() throws: %d\n", try( fail ));
-    printf("fail_with_args() throws: %d\n", try( fail_with_args, "bye" ));
+    printf("%d\n", count_loaded({"map", "lost", "hero"}));
+    printf("%d\n", count_loaded({"map", "old", "hero"}));
+    printf("%d\n", try(fail, "bye"));                // as a call: the code, or 0 when nothing was thrown
 }

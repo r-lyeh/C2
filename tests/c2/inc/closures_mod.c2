@@ -1,0 +1,6 @@
+static int secret = 5;
+static int helper(int x) { return x + secret; }
+[[export]] closure(int(int)) scaler(int k) { return [k](int x) { return helper(x) * k; }; }
+[[export]] struct Bus { array(closure(void(string))) subs; };
+[[export]] void Bus_on(Bus *b, closure(void(string)) f) { b->subs.push(f); }
+[[export]] void Bus_emit(Bus *b, string s) { for (auto f : b->subs) f(s); }

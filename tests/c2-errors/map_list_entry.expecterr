@@ -1,0 +1,1 @@
+:2: error: map(string, int) = { {key, value}, ... }: a {key, value} expected, not '"a" '

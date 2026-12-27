@@ -6,4 +6,10 @@ int main() {
     co *c = co_create(walk);
     for (int frame = 1; c.resume(); frame++) printf("frame %d drawn\n", frame);
     c.free();
+
+    array(co *) guards;                              // from closures: each keeps a copy of what it needs
+    for (let (name, steps) : zip("Ada,Bo".split(","), 2..4))
+        guards.push(co_create([name, steps]() { for (int i : 0..steps) { printf("%s:%d ", name.data(), i); co_yield(); } }));
+    for (bool more = true; more; puts("")) { more = false; for (co *g : guards) more |= g.resume(); }
+    for (co *g : guards) g.free();
 }

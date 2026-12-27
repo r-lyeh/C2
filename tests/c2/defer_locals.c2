@@ -1,0 +1,35 @@
+// what a defer's block declares is destroyed at its end, and so are its temporaries; also when a return moves a local out
+#import "runtime"
+int alive;
+struct box { long n; };
+void box_free(box *b) [[free]] { if (b->n) alive--; b->n = 0; }
+box box_copy(const box *b) [[copy]] { if (b->n) alive++; return (box){b->n}; }
+box mk(int n) { alive++; return (box){n}; }
+array(string) list(int n) { array(string) r; for (int i : 0..n) r.push(f"item {i}, long enough to be on the heap"); return r; }
+int first() { return (int)mk(3).n; }                      // a temporary's first member isn't the temporary
+void one() { defer { box z = mk(9); printf("[%ld] ", z.n); } printf("one "); }
+box two() { box a = mk(1); defer { box z = mk(9); z = mk(8); } return a; }
+box three() { defer { box z = mk(9); } box a = mk(1); return a; }          // z where a was
+box four() { box a = mk(1); defer { box z = a; if (z.n == 1) { box y = z; z = y; } } return mk(2); }
+int five() { defer { for (int i : 0..5) { box z = mk(i + 1); if (i == 1) continue; if (i == 3) break; } } return first(); }
+array(string) six() { array(string) a = list(2); defer { array(string) b = list(3); b = list(4); printf("%d ", (int)list(5).count()); } return a; }
+void seven() { defer { defer { box y = mk(2); } box z = mk(3); } }
+void eight() { map(string, int) m; defer { map(string, int) k; k["a key that is long enough for the heap"] = 1; string s = list(2)[1]; printf("%s ", s.data()); } m["b"] = 2; }
+void fails() { box a = mk(1); defer { box z = mk(2); array(string) l = list(2); } throw(5); }
+void *__c2_libc_malloc(size_t n);
+void __c2_libc_free(void *p);
+int main() {
+    allocator a = allocator_new([](void *ud, void *p, size_t n, size_t o) -> void * { if (n) return __c2_libc_malloc(n); __c2_libc_free(p); return NULL; }, NULL, "count");
+    allocator_push(a);
+    one(); printf("%d\n", alive);
+    printf("%ld ", two().n); printf("%d\n", alive);
+    printf("%ld ", three().n); printf("%d\n", alive);
+    { box b = four(); printf("%ld ", b.n); } printf("%d\n", alive);
+    printf("%d ", five()); printf("%d\n", alive);
+    printf("%d\n", (int)six().count());
+    seven(); printf("%d\n", alive);
+    eight(); printf("%zu\n", a.used());
+    printf("%d ", try(fails)); printf("%d %zu\n", alive, a.used());
+    { box x = mk(1); x = mk(2); x = x; box y = mk(3); y = x; } printf("%d\n", alive);      // tiny ones, in registers
+    allocator_pop();
+}

@@ -1,0 +1,11 @@
+struct Item { string name; int n; };                     // private: a generic's version for it works too
+[[operator<]] bool item_less(Item a, Item b) { return a.n < b.n; }
+int depth(T *a, int n) { return n ? depth(a, n - 1) + 1 : 0; }
+[[export]] T biggest(array(T) a) { T b = a[0]; for (auto x : a) if (b < x) b = x; return b; }
+[[export]] void sort_names(array(string) *ks) { (*ks).sort(); }
+[[export]] string busiest(array(string) names) {
+    array(Item) all; for (let (i, s) : enumerate(names)) all.push({s, (int)(i * 7 % 5)});
+    double d = 1; printf("%d ", depth(&d, 3));
+    all.sort(); printf("%s ", all.sorted([](Item a, Item b) { return b < a; })[0].name.data());
+    return biggest(all).name + f"{biggest(names.each([](string s) { return (int)s.len(); }))}";
+}

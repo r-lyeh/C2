@@ -2335,7 +2335,11 @@ static void add_phi_operands (gen_ctx_t gen_ctx, MIR_reg_t reg, bb_insn_t phi) {
 }
 
 static bb_insn_t skip_redundant_phis (bb_insn_t def) {
+  bb_insn_t start = def, next;
   while (def->insn->code == MIR_PHI && def != def->insn->ops[0].data) def = def->insn->ops[0].data;
+  /* C²: each one passed points to the end now: with thousands of ways into a block (a function whose calls can
+     all throw), walking the same long chains again took minutes */
+  for (; start != def; start = next) next = start->insn->ops[0].data, start->insn->ops[0].data = def;
   return def;
 }
 
@@ -8422,6 +8426,16 @@ static int rewrite_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, MIR_reg_t base_reg,
             spill_restore_reg (gen_ctx, reg, base_reg, insn, TRUE, TRUE);
         }
       }
+    }
+  }
+  if (insn->code >= MIR_SELLT && insn->code <= MIR_SELEQS) { /* C²: four values, and two registers
+       to load them into: op2 and one of op3, op4 are used from memory where the target can */
+    rld_in_num = 0;
+    for (i = 2; i < nops; i++) {
+      op = &insn->ops[i];
+      if (op->mode != MIR_OP_VAR || op->u.var <= MAX_HARD_REG) continue;
+      MIR_reg_t loc = VARR_GET (MIR_reg_t, reg_renumber, op->u.var);
+      if (loc > MAX_HARD_REG) try_spilled_reg_mem (gen_ctx, insn, (int) i, loc, base_reg);
     }
   }
   addr_reload_p = rld_in_num > 2;

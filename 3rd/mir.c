@@ -155,7 +155,7 @@ int _MIR_reserved_name_p (MIR_context_t ctx, const char *name) {
 struct insn_desc {
   MIR_insn_code_t code;
   const char *name;
-  unsigned char op_modes[5];
+  unsigned char op_modes[6];
 };
 
 #define OUT_FLAG (1 << 7)
@@ -195,6 +195,12 @@ static const struct insn_desc insn_descs[] = {
   {MIR_DMIN, "dmin", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_DOUBLE, MIR_OP_BOUND}}, /* C² */
   {MIR_FMAX, "fmax", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_FLOAT, MIR_OP_BOUND}}, /* C² */
   {MIR_DMAX, "dmax", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_DOUBLE, MIR_OP_BOUND}}, /* C² */
+  {MIR_SELLT, "sellt", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_SELLTS, "sellts", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_SELULT, "selult", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_SELULTS, "selults", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_SELEQ, "seleq", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
+  {MIR_SELEQS, "seleqs", {MIR_OP_INT | OUT_FLAG, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_INT, MIR_OP_BOUND}}, /* C² */
   {MIR_FSQRT, "fsqrt", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}},     /* C²: square root */
   {MIR_DSQRT, "dsqrt", {MIR_OP_DOUBLE | OUT_FLAG, MIR_OP_DOUBLE, MIR_OP_BOUND}},
   {MIR_FFLOOR, "ffloor", {MIR_OP_FLOAT | OUT_FLAG, MIR_OP_FLOAT, MIR_OP_BOUND}}, /* C² */

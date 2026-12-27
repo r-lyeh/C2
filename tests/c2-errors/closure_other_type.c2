@@ -1,0 +1,4 @@
+#include <stdlib.h>
+int main() {
+    closure(int(int)) f = [](double x) { return 1; };
+}

@@ -1,0 +1,5 @@
+#import "runtime"
+struct Q { int x; };
+int main() {
+    array(Q) a = {{1}}; a.sort();
+}

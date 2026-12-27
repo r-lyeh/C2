@@ -18,7 +18,8 @@ showed, plus one new idea, and related ideas sit next to each other.  Read them 
 | **Preprocessor** | [03 preprocessor](03_preprocessor.c2), [04 macros that stay in their header](04_scoped_macros.c2) |
 | **Blocks and loops** | [10 a block's value](10_statement_expressions.c2), [12 declarations in an `if`](12_ifs.c2), [13 `for (x : xs)`, ranges](13_for_ranges.c2), [55 `defer`](55_defer.c2) |
 | **Functions** | [15 nested](15_nested_functions.c2), [16 overloaded](16_overloaded_functions.c2), [17 default arguments](17_default_arguments.c2), [19 named arguments](19_named_arguments.c2), [21 a call per argument](21_unrolled_calls.c2), [20 array lengths checked](20_arraylen_arguments.c2), [18 on function pointers](18_funcptr_arguments.c2), [59 weak ones](59_weak_functions.c2) |
-| **One function for every type** | [72 generics](72_generics.c2), [73 on lists: slice, map, max, count](73_lists.c2) |
+| **One function for every type** | [72 generics](72_generics.c2), [73 on lists: slice, sorted, each, filter, enumerate, zip](73_lists.c2) |
+| **Closures** | [75 captures, `closure(...)`, C callbacks](75_closures.c2), [76 threads from them](76_threads.c2) |
 | **Several results, taking apart** | [70 tuples](70_tuples.c2), [69 `let (a, b) = ...`](69_destructuring.c2) |
 | **Structs** | [23 names are types](23_struct_names.c2), [24 `.` on pointers](24_struct_pointers.c2), [25](25_implicit_constructors.c2) and [26 constructors](26_explicit_constructors.c2), [27 methods](27_methods.c2), [28 inheritance](28_inheritance.c2), [29 methods on numbers and text](29_literal_methods.c2), [31 operators](31_struct_operators.c2), [32 swizzles](32_swizzles.c2) |
 | **Memory: who frees** | [30 destructors](30_destructors.c2), [33 copies](33_copy_operator.c2), [34 structs that own](34_struct_ownership.c2), [74 unions that own](74_tagged_unions.c2), [45](45_allocators.c2), [46](46_allocator_scopes.c2) and [47 allocators](47_custom_allocators.c2) |

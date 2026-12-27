@@ -7,7 +7,7 @@ int main() {
     printf("%d %d %zu %d\n", s.find("green"), s.rfind(","), s.count(','), s.matchi("RED*"));   // 5 10 2 1
 
     array(string) parts = s.split(", ");                  // runs of ',' and ' ' cut it: red | green | blue
-    for (string *p : parts) printf("[%s] ", p); puts("");
+    for (string *p : parts) printf("[%s] ", p.data()); puts("");
     string back = parts.join(" + ");
     printf("%s\n", back);                                 // red + green + blue
 }

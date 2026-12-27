@@ -1,0 +1,6 @@
+// a program's own function for an array(T) comes before the runtime's of the same name, a generic one too
+#import "runtime"
+array(int) filter(array(int) a, int over) { array(int) r; for (int x : a) if (x > over) r.push(x); return r; }
+array(T) each(array(T) a) { array(T) r; for (T x : a) { r.push(x); r.push(x); } return r; }
+T first(T *p, int n) { return p[n]; }
+int main() { array(int) a = {1, 5, 9}; printf("%d %d %d\n", (int)a.filter(4).count(), (int)a.each().count(), a.first()); }

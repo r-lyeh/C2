@@ -1,0 +1,33 @@
+// closures with lists and generics: sorted, each, filter, S (*f)(T) parameters, nested ones
+struct V { double x, z; string n; };
+array(S) map2(array(T) a, S (*f)(T)) { array(S) r; for (T x : a) r.push(f(x)); return r; }
+S fold(array(T) a, S from, closure(S(S, T)) f) { for (T x : a) from = f(from, x); return from; }
+int sq(int x) { return x * x; }
+int add(int a, int b) { return a + b; }
+int cmp(const void *a, const void *b) { return *(int *)b - *(int *)a; }
+bool up(int a, int b) { return a < b; }
+int main() {
+    array(V) ps = {{1, 5, "a"}, {2, 3, "b"}, {3, 9, "c"}}; int k = 10;
+    for (V p : ps.sorted([](V a, V b) { return a.z < b.z; })) printf("%s ", p.n.data());
+    for (double z : ps.each([k](V v) { return v.z * k; })) printf("%g ", z);
+    for (V p : ps.filter([k](V v) { return v.z * 2 >= k, v.z > 4; })) printf("%s ", p.n.data());
+    for (string s : ps.each([k, t = string("a long suffix, that is on the heap")](V v) { return f"{v.n}{k}{t}"; })) printf("%s ", s.data());
+    puts("");
+    array(int) xs = {3, 1, 2};
+    for (int x : map2(xs, [k](int x) { return x + k; })) printf("%d ", x);
+    for (int x : map2(xs, sq)) printf("%d ", x);
+    for (int x : xs.each(sq).sorted(cmp)) printf("%d ", x);
+    for (int x : xs.sorted(up)) printf("%d ", x);
+    int far = 2; xs.sort([far](int a, int b) { return abs(a - far) < abs(b - far); }); for (int x : xs) printf("%d ", x);
+    printf("%d %d %d\n", xs.fold(0, add), xs.fold(1, [](int a, int b) { return a * b; }), fold(xs, 0, [k](int a, int b) { return a + b * k; }));
+    // nested
+    auto outer = [k](int a) { auto inner = [k, a](int b) { return k * 100 + a * 10 + b; }; return inner; };
+    printf("%d %d\n", outer(2)(3), outer(4)(5));
+    static int count; auto tick = [](void) { return ++count; }; tick(); tick(); printf("%d\n", count);
+    int grid[3] = {7, 8, 9}; auto g = [grid](int i) { return grid[i]; }; grid[0] = 0; printf("%d %d\n", g(0), g(2));
+    auto fact = [](int n) -> long { long r = 1; for (int i : 1..=n..1) { if (i == 13) break; r *= i; } return r; }; printf("%ld\n", fact(10));
+    map(string, closure(int(int, int))) ops; ops["add"] = add; ops["sub"] = [](int a, int b) { return a - b; }; ops["k"] = [k](int a, int b) { return k; };
+    printf("%d %d %d\n", ops["add"](5, 3), ops["sub"](5, 3), ops["k"](5, 3));
+    auto big = [](int n) { if (n > 2) return 1; return 2.5; }; printf("%g %g\n", big(3), big(1));
+    closure(void()) list[2] = { [k]() { printf("one %d ", k); }, []() { puts("two"); } }; for (auto f : list) f();
+}

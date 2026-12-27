@@ -1,0 +1,11 @@
+// Choices whose four values are all in memory (more of them than registers): the conditional move takes two from there.  It crashed c2
+int f(int *p) {
+    int a = p[0], b = p[1], c = p[2], d = p[3], e = p[4], g = p[5], h = p[6], i = p[7], j = p[8], k = p[9], l = p[10], m = p[11], n = p[12], o = p[13], q = p[14], r = p[15], s = p[16], t = p[17], u = p[18], v = p[19];
+    int z = 0;
+    for (int w = 0; w < 10; w++) {
+        z += a == b ? c : d; z ^= e == g ? h : i; z += j == k ? l : m; z ^= n == o ? q : r; z += s == t ? u : v;
+        a += z; b ^= a; c += b; d ^= c; e += d; g ^= e; h += g; i ^= h; j += i; k ^= j; l += k; m ^= l; n += m; o ^= n; q += o; r ^= q; s += r; t ^= s; u += t; v ^= u;
+    }
+    return z + a + b + c + d + e + g + h + i + j + k + l + m + n + o + q + r + s + t + u + v;
+}
+int main() { int p[20]; for (int i = 0; i < 20; i++) p[i] = i * 7 % 5; printf("%d\n", f(p)); return 0; }

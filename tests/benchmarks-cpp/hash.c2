@@ -1,0 +1,15 @@
+// hash.cpp in C²: a hash_map of C strings is map(const char *, int), which keeps its own copy of a key
+int main(int argc, char **argv) {
+    int n = argc == 2 ? atoi(argv[1]) : 500000, c = 0;
+    char buf[16];
+    map(const char *, int) X;
+    for (int i = 1; i <= n; i++) {
+        sprintf(buf, "%x", i);
+        X[buf] = i;
+    }
+    for (int i = n; i > 0; i--) {
+        sprintf(buf, "%d", i);
+        if (X[buf]) c++;
+    }
+    printf("%d\n", c);
+}

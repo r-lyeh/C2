@@ -17,7 +17,8 @@ int main() {                // () is (void); libc: no #includes
     printf("%d %d\n", int(3.9), u8(300));   // casts as calls
     int sq = ({ int t = 7; t * t; });       // a block's value
     int twice(int x) { return 2 * x; }      // nested function
-    printf("%d %d %llx\n", sq, twice(4), 'C2');
+    auto add = [sq](int x) { return x + sq; };   // closure
+    printf("%d %d %d %llx\n", sq, twice(4), add(1), 'C2');
 }
 ```
 
@@ -26,7 +27,7 @@ Output:
 ```text
 -1 65535 0.5 0 2000 3
 3 44
-49 8 4332
+49 8 50 4332
 ```
 
 ## Functions
@@ -139,42 +140,43 @@ hello, world x03 4.5|hd|7
 int main() {
     array(int) a;
     for (int i : 1..4) a.push(i * 10);      // 1 2 3
-    for (int *x : a) *x += 1;
-    map(string, int) age;
-    age["ana"] = 31; age["bo"] += 7;
-    set(int) seen;
-    for (int i : 0..9) seen += i % 3;
+    for (int *x : a) *x += 1;               // in place
+    map(string, int) age; age["ana"] = 31; age["bo"] += 7;
+    set(int) seen; for (int i : 0..9) seen += i % 3;
     allocator f = arena_allocator(malloc(4096), 4096);
     array(int) tmp [[allocator(f)]] = {4, 5};   // in arena f
     for (int x : reversed(a)) printf("%d ", x);
-    for (int i : 5..0..-2) printf("%d ", i);
-    for (int i : 1..=3) printf("%d ", i);
-    printf("| %d %zu ", age["ana"], age.count());
-    printf("%d %d\n", seen[2], a.pop());
+    for (int i : 5..0..-2) printf("%d ", i);    // and 1..=3
+    printf("| %d %zu %d %d\n", age["ana"], age.count(), seen[2], a.pop());
     array(int) b = a.count() > 9 ? {} : {7, 8, 9};   // lists
     printf("%d %d %d\n", b.has(8), (int)b.find(9), b[-1]);
+    for (let (i, x) : enumerate(b.slice(1))) printf("%ld:%d ", i, x);
+    for (let (name, years) : age) printf("%s %d ", name.data(), years);
+    for (let (x, y) : zip(a.sorted(), b)) printf("%d-%d\n", x, y);
 }
 ```
 
 Output:
 
 ```text
-31 21 11 5 3 1 1 2 3 | 31 2 1 31
+31 21 11 5 3 1 | 31 2 1 31
 1 2 9
+0:8 1:9 ana 31 bo 7 11-7
+21-8
 ```
 
 ## Errors, coroutines
 
 ```c
 void check(int hp) { if (hp <= 0) throw(7); }
-void turn(void *hp) { defer puts("end"); check(*(int *)hp); }
-void walk(void *arg) {
-    for (int i : 0..2) { printf("step %d ", i); co_yield(); }
-}
+void turn(int hp) { defer puts("end"); check(hp); }
 int main() {
-    int hp = 0;
-    printf("try: %d\n", try(turn, &hp));     // 7: thrown
-    co *c = co_create(walk);
+    int hp = 0, n = 2;
+    try { turn(hp); puts("fine"); }
+    catch (int code) { printf("caught %d\n", code); }
+    co *c = co_create([n]() {
+        for (int i : 0..n) { printf("step %d ", i); co_yield(); }
+    });
     while (c.resume()) printf("| ");
     c.free(); puts("");
 }
@@ -184,7 +186,7 @@ Output:
 
 ```text
 end
-try: 7
+caught 7
 step 0 | step 1 | 
 ```
 
@@ -200,8 +202,7 @@ T largest(array(T) a) {                     // for every T with >
 int main() {
     Apple a = 120, b = 90;                  // one member: no braces
     let (n, msg) = parse("42");             // a tuple, taken apart
-    int x = 1, y = 2;
-    (x, y) = (y, x);                        // swapped
+    int x = 1, y = 2; (x, y) = (y, x);  // swapped
     printf("%d %d %s %d %d ", heavier(&a, &b), n, msg, x, y);
     printf("%d\n", largest(array(int){3, 9, 4}));
 }

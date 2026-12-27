@@ -1,0 +1,1 @@
+:4: error: pick(): the closure takes a 'const struct E *', and pick calls it with a 'E'

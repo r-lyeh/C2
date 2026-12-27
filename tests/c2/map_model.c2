@@ -1,0 +1,27 @@
+// maps and sets of a few entries (searched one by one) and of more (the index): against a plain model, at each step
+#import "runtime"
+unsigned rs = 1; int rnd(int n) { rs = rs * 1103515245 + 12345; return (int)((rs >> 8) % (unsigned)n); }
+int main() {
+    long checks = 0;
+    for (int round : 0..300) {
+        map(int, int) m; map(string, int) ms; map(const char *, int) mt; set(long) st; map(short, int) mh;
+        int val[24] = {}, has[24] = {}, n = 0; char names[24][8];
+        for (int i : 0..24) snprintf(names[i], 8, "k%d", i);
+        int keys = 2 + rnd(22);
+        if (round % 7 == 0) { m.reserve(rnd(40)); ms.reserve(rnd(12)); }
+        for (int step : 0..60) {
+            int k = rnd(keys), op = rnd(10);
+            if (op < 6) { int v = rnd(1000); m[k] = v; ms[names[k]] = v; mt[names[k]] = v; mh[(short)k] = v; bool isnew = st.add((long)k); if (isnew == (has[k] != 0)) { printf("add %d\n", k); return 1; } if (!has[k]) has[k] = 1, n++; val[k] = v; }
+            else if (op < 9) { int d = m.del(k); if (d != has[k] || ms.del(names[k]) != d || mt.del(names[k]) != d || st.del((long)k) != d || mh.del((short)k) != d) { printf("del %d\n", k); return 1; } if (has[k]) has[k] = 0, n--; }
+            else if (!rnd(6)) { m.clear(); ms.clear(); mt.clear(); st.clear(); mh.clear(); n = 0; memset(has, 0, sizeof has); }
+            if ((int)m.count() != n || (int)ms.count() != n || (int)mt.count() != n || (int)st.count() != n || (int)mh.count() != n) { printf("count\n"); return 1; }
+            for (int i : 0..keys) {
+                int *p = m.get(i), *q = ms.get(names[i]), *r = mt.get(names[i]), *h = mh.get((short)i);
+                if ((p != NULL) != has[i] || (q != NULL) != has[i] || (r != NULL) != has[i] || st.has((long)i) != has[i] || (h != NULL) != has[i]) { printf("has %d\n", i); return 1; }
+                if (p && (*p != val[i] || *q != val[i] || *r != val[i] || *h != val[i])) { printf("val %d\n", i); return 1; }
+                checks++;
+            }
+        }
+    }
+    printf("%ld checks\n", checks);
+}

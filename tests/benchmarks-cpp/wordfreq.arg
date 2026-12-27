@@ -1,0 +1,1 @@
+echo ../benchmarks/bzip2.c 400

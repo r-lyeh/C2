@@ -1,0 +1,26 @@
+// f"..." and s.append(fmt, ...): the common pieces by hand, against snprintf; the sizes around what fits, and what doesn't
+#import "runtime"
+unsigned rs = 7; unsigned rnd() { rs = rs * 1103515245 + 12345; return rs >> 7; }
+int main() {
+    long long v[] = {0, 1, -1, 9, 10, -10, 99, 100, 2147483647, -2147483647 - 1, 9223372036854775807LL, -9223372036854775807LL - 1, 4294967296LL, 1000000007};
+    int n = sizeof v / sizeof *v, bad = 0, checks = 0;
+    char want[2000], text[600];
+    #define SAME(s) ((s).len() == strlen(want) && !strcmp((s).data(), want))
+    for (int i : 0..n) {
+        string a = f"{v[i]}", b = f"[{(int)v[i]}|{(unsigned long long)v[i]}]", c = f"{v[i]:x} {v[i]:8d}";
+        sprintf(want, "%lld", v[i]); bad += !SAME(a);
+        sprintf(want, "[%d|%llu]", (int)v[i], (unsigned long long)v[i]); bad += !SAME(b);
+        sprintf(want, "%llx %8lld", v[i], v[i]); bad += !SAME(c); checks += 3;
+    }
+    for (int len : 0..600) {                                 // a text of each length, alone and with a number either side
+        memset(text, 'a' + len % 26, sizeof text); text[len] = 0;
+        long long x = v[rnd() % n];
+        string a = f"{text}", b = f"{x}{text}{x}", c = "start "; c.append("%s, %lld%c", text, x, '!');
+        sprintf(want, "%s", text); bad += !SAME(a);
+        sprintf(want, "%lld%s%lld", x, text, x); bad += !SAME(b);
+        sprintf(want, "start %s, %lld!", text, x); bad += !SAME(c); checks += 3;
+    }
+    string s = "ab"; s.append("%s%s", "", ""); s.append("%%%d%%", 5); s += f"{'z'}{true}{1.5}{(void *)0 == 0}"; puts(s);
+    string z = f""; printf("%zu %d of %d\n", z.len(), bad, checks);
+    char nul = 0; string e = f"a{nul}b"; printf("%zu\n", e.len());
+}

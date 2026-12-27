@@ -1,0 +1,8 @@
+// a function that throws, named as one of the runtime's modules has: its callers notice
+#import "runtime"
+struct Save { int gold; };
+int load(string path) { if (path == "lost") throw(4); return 3; }
+int main() {
+    Save s = {5}; puts(s.json5());                    // (brings the runtime's saving and loading, with a load() of its own)
+    try { printf("%d\n", load("cave")); printf("%d\n", load("lost")); puts("no"); } catch (int e) { printf("caught %d\n", e); }
+}

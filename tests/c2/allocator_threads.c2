@@ -1,0 +1,25 @@
+// threads that share an allocator: what each counts adds up, also when one frees what another made
+#include <threads.h>
+#import "runtime"
+void *__c2_libc_malloc(size_t n);
+void __c2_libc_free(void *p);
+void *plain(void *ud, void *p, size_t n, size_t opts) { if (n) return __c2_libc_malloc(n); __c2_libc_free(p); return NULL; }
+int main() {
+    allocator a = allocator_new(plain, NULL, "shared");
+    allocator_push(a); char *before = malloc(1000); allocator_pop();
+    static char *v[4][5000];
+    thrd_t t[4];
+    for (int i : 0..4) thrd_create(&t[i], [a, i]() {
+        allocator_push(a);
+        for (int r : 0..20) { array(string) xs; for (int k : 0..200) xs.push(f"item {k} of the thread, too long to be kept in it"); }
+        for (int k : 0..5000) v[i][k] = malloc(10);
+        allocator_pop();
+    });
+    for (int i : 0..4) thrd_join(t[i], NULL);
+    printf("%zu\n", a.used());                                      // 1000 + 4 * 5000 * 10
+    for (int i : 0..4) thrd_create(&t[i], [i]() { for (int k : 0..5000) free(v[(i + 1) % 4][k]); });
+    for (int i : 0..4) thrd_join(t[i], NULL);
+    printf("%zu\n", a.used());
+    free(before);
+    printf("%zu %d\n", a.used(), strstr(a.stats(), "blocks: 0,") != NULL);
+}

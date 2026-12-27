@@ -1,0 +1,6 @@
+// closures in globals and statics, with captures
+int k = 3;
+auto f = [n = k * 2](int x) { return x + n; };
+static auto shout = [end = string("!")](string s) { return s + end; };
+closure(int(int)) table[] = { [](int x) { return x; }, [k = 7](int x) { return x * k; }, f };
+int main() { printf("%d %s", f(1), shout("hey").data()); for (auto t : table) printf(" %d", t(2)); static auto st = [q = 5]() { return q; }; printf(" %d\n", st()); }

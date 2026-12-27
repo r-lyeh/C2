@@ -1,0 +1,12 @@
+defer0 ~100 ; ~10 defer1 ~101 caught 1 ; ~20 defer2 ~102 ; ~30 defer3 ~103 caught 3 ; defer4 ~104 ~50 defer5 ~105 caught 5 ; defer6 ~106 ~20 3004
+error 7, with a text long enough for the heap
+in 1 out 2
+~30 x 2
+~50 temps 5
+0 42
+fine
+9 0
+1
+four 5
+4 caught, with a long tail for the heap
+5 3

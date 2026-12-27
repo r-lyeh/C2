@@ -127,8 +127,52 @@ void string_setlen_(string *str, size_t l) {
 // ----------------------------------------------------------------------------
 // extras
 
+// what an f"..." mostly asks for, by hand (vsnprintf takes 10 times as long, twice: to measure, then to write): %d %lld %llu %s %c,
+// all of it in 256 bytes.  Its length in buf, or -1: anything else, or more, is vsnprintf's
+static int string_simple_(char *buf, const char *fmt, va_list ap) {
+    int k = 0;
+    for (const char *f = fmt; *f; f++) {
+        if (k > 232) return -1;                         // (room for a number)
+        if (*f != '%') { buf[k++] = *f; continue; }
+        f++;
+        bool neg = false;
+        unsigned long long u;
+        if (*f == 's') {
+            const char *t = va_arg(ap, const char *);
+            if (!t) return -1;
+            for (; *t; t++) { if (k > 254) return -1; buf[k++] = *t; }
+            continue;
+        }
+        if (*f == 'c') { buf[k++] = (char)va_arg(ap, int); continue; }
+        if (*f == 'd') { int i = va_arg(ap, int); neg = i < 0; u = neg ? 0ULL - (unsigned long long)(long long)i : (unsigned long long)i; }
+        else if (f[0] == 'l' && f[1] == 'l' && (f[2] == 'd' || f[2] == 'u')) {
+            u = va_arg(ap, unsigned long long);
+            if (f[2] == 'd' && (long long)u < 0) neg = true, u = 0ULL - u;
+            f += 2;
+        } else return -1;
+        char t[20];
+        int n = 0;
+        while (u >> 32) {                               // 9 digits at a time: a 32-bit / 10 is a multiplication, a 64-bit one a division
+            unsigned long long q = u / 1000000000;
+            unsigned low = (unsigned)(u - q * 1000000000);
+            for (int i = 0; i < 9; i++) { unsigned d = low / 10; t[n++] = (char)('0' + (low - d * 10)); low = d; }
+            u = q;
+        }
+        unsigned w = (unsigned)u;
+        do { unsigned d = w / 10; t[n++] = (char)('0' + (w - d * 10)); w = d; } while (w);
+        if (neg) buf[k++] = '-';
+        while (n) buf[k++] = t[--n];
+    }
+    return k;
+}
+
 [[export]] string* string_appendv(string *str, const char *fmt, va_list ap) {
     va_list ap2;
+    va_copy(ap2, ap);
+    char few[256];
+    int k = string_simple_(few, fmt, ap2);
+    va_end(ap2);
+    if (k >= 0) return k ? str.append_n(few, (size_t)k) : str;
     va_copy(ap2, ap);
     int l = vsnprintf(NULL, 0, fmt, ap);
     if( l > 0 ) {

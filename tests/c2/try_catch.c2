@@ -1,0 +1,29 @@
+// try { } catch (int code) { }: in loops, nested, with returns, temporaries, closures; what it leaves is destroyed
+struct Res { int id; }; [[destructor]] void Res_free(Res *r) { if (r.id) printf("~%d ", r.id); r.id = 0; }
+int risky(int n) { Res r = {n * 10}; string s = "a long string on the heap for this one, sure"; if (n % 2) throw(n); return n; }
+int f(int n) {
+    int got = 0;
+    for (int i : 0..n) {
+        try {
+            Res in = {i + 100}; defer printf("defer%d ", i);
+            if (i == 4) continue; if (i == 6) break;
+            got += risky(i);
+        } catch (int code) { printf("caught %d ", code); got += 1000; }
+        printf("; ");
+    }
+    try { return risky(2) + got; } catch (int e) { return -e; }
+}
+string text(int n) { try { throw(n); } catch (int e) { return f"error {e}, with a text long enough for the heap"; } return "no"; }
+int main() {
+    printf("%d\n", f(8)); puts(text(7));
+    try { try { throw(1); } catch (int a) { printf("in %d ", a); throw(2); } puts("no"); } catch (int b) { printf("out %d\n", b); }
+    int x = 1; try { x = 2; risky(3); x = 3; } catch { printf("x %d\n", x); }
+    try { printf("%s\n", f"{text(1)} {risky(5)}".data()); } catch (int e) { printf("temps %d\n", e); }
+    auto g = [x](int k) { try { if (k) throw(k + x); return 0; } catch (int e) { return e; } }; printf("%d %d\n", g(0), g(40));
+    printf("%d %d\n", try([x]() { throw(x + 7); }), try([]() { puts("fine"); }));
+    enum Err { NONE, DISK, NET }; try { throw(NET); } catch (Err e) { printf("%d\n", e == NET); }
+    int n = 0; while (true) { try { n++; if (n < 5) throw(n); break; } catch (int e) { if (e == 4) printf("four "); } } printf("%d\n", n);
+    printf("%d %s\n", ({ int r = 0; try { throw(4); } catch (int e) { r = e; } r; }), ({ string s = "abc and a long tail for the heap"; try { throw(4); } catch (int e) { s = "caught, with a long tail for the heap"; } s; }).data());
+    switch (n) { case 5: try { throw(5); } catch (int e) { printf("%d ", e); } break; default: puts("d"); }
+    try { goto out; } catch (int e) { } out: try { throw(3); } catch (int e) { printf("%d\n", e); }
+}

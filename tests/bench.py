@@ -6,7 +6,9 @@
     python bench.py -k nbody --repeat 3
 
 Each benchmark is NAME.c with NAME.arg (a shell snippet that echoes the arguments) and, usually,
-NAME.expect (expected stdout).  JIT runners (c2, c2m) are timed compile+run; --cc compilers are
+NAME.expect (expected stdout).  tests/benchmarks-cpp has pairs, NAME.cpp and the same program in C², NAME.c2:
+    python3 tests/bench.py tests/benchmarks-cpp --c2m "" --cc "g++ -O2=g++ -O2 -w -o {exe} {src}"
+  JIT runners (c2, c2m) are timed compile+run; --cc compilers are
 built first and only the run is timed.  Results: a table on stdout and bench_results.csv.
 
 Where `perf` works (Linux), each run is also counted in instructions (perf stat -e instructions:u);
@@ -146,7 +148,9 @@ def main():
     if a.c2: a.c2 = os.path.abspath(a.c2)
     if a.c2m: a.c2m = os.path.abspath(a.c2m)
 
-    names = sorted(f[:-2] for f in os.listdir(a.dir) if f.endswith('.c') and f[:-2] not in SKIP and a.filter in f)
+    pairs = any(f.endswith('.cpp') for f in os.listdir(a.dir))   # NAME.cpp for the --cc ones, the same in C² (NAME.c2) for c2
+    ext = '.cpp' if pairs else '.c'
+    names = sorted(f[:-len(ext)] for f in os.listdir(a.dir) if f.endswith(ext) and f[:-len(ext)] not in SKIP and a.filter in f)
     runners = []   # (label, kind, command)
     for spec in a.cc:                                  # the table's columns: cc | cc -O1 | cc -O2 | c2 | cc / c2
         label, _, cmd = spec.partition('=')
@@ -162,7 +166,7 @@ def main():
     cfile = os.path.join(tmp, 'perf.txt')
     for i, b in enumerate(names):
         print('[%d/%d] %s %s' % (i + 1, len(names), b, ' '.join(bench_args(os.path.join(a.dir, b + '.arg')))), flush=True)
-        src = os.path.join(a.dir, b + '.c')
+        src = os.path.join(a.dir, b + ext)
         args = bench_args(os.path.join(a.dir, b + '.arg'))
         expect = os.path.join(a.dir, b + '.expect')
         expect = open(expect, 'rb').read().replace(b'\r\n', b'\n') if os.path.exists(expect) else None
@@ -178,7 +182,7 @@ def main():
             elif kind == 'c2m':
                 full = cmd + [src, '-eg'] + args
             else:
-                full = cmd + [src] + args
+                full = cmd + ([os.path.join(a.dir, b + '.c2'), '--'] if pairs else [src]) + args
             best, res = None, None
             for _ in range(a.repeat):
                 dt, out, err = run(full, a.dir, a.timeout, cfile if counting else None, how)

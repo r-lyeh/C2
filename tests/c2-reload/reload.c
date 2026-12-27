@@ -104,6 +104,33 @@ static void persist(void) {
     CHECK(strstr(C2_errors(c2), "pointed to 'f1'") != NULL, "warning: %s", C2_errors(c2));
 }
 
+static void closures(void) {
+    /* a persisted closure moves to the new program's code when its text and its captures are the same */
+#define PRE "closure(int(int)) mk(int k, string s) { return [k, s](int x) { return x * k + (int)s.len(); }; }\nint half(int x) { return x / " 
+#define G "[[persist]] closure(int(int)) f;  [[persist]] array(closure(int(int))) all;  struct B { string n; closure(int(int)) act; int (*fp)(int); };  [[persist]] B b;  [[persist]] map(string, closure(int(int))) m;\n" \
+          "[[persist]] closure(int(int)) nested, plain, gone;\n"
+#define CALLS "int c1(void) { return f(2); }  int c2(void) { int t = 0; for (auto g : all) t += g(10); return t; }  int c3(void) { return b.act(5) + b.fp(8); }\n" \
+              "int c4(void) { return m[\"a\"](3); }  int c5(void) { return nested(1); }  int c6(void) { return plain(100); }  int c7(void) { return gone == NULL; }\n"
+    compile(PRE "2; }\n" G CALLS "void set(void) { f = mk(3, \"a text long enough to be on the heap, I think\"); all.push(f); all.push(half); all.push([](int x) { return x + 1; }); b = {\"b\", mk(4, \"\"), half};\n"
+            "  m[\"a\"] = mk(5, \"z\"); nested = [g = mk(6, \"\"), h = half](int x) { return g(x) + h(20); }; plain = half; int q = 1; gone = [q](int x) { return q; }; }");
+    FN(void (*)(void), "set")();
+    CHECK(FN(int (*)(void), "c1")() == 51 && FN(int (*)(void), "c2")() == 75 + 5 + 11 && FN(int (*)(void), "c3")() == 24, "closures, before");
+    CHECK(FN(int (*)(void), "c4")() == 16 && FN(int (*)(void), "c5")() == 16 && FN(int (*)(void), "c6")() == 50 && !FN(int (*)(void), "c7")(), "closures, before (2)");
+    for (int i = 0; i < 3; i++) {
+        compile("int pad(int x) { return [x](int y) { return x + y; }(1); }\n" PRE "4; }\n" G CALLS "void same(void) { all.push([](int x) { return x + 1; }); int q = 1; auto n = [g = mk(6, \"\"), h = half](int x) { return g(x) + h(20); }; }");
+        CHECK(FN(int (*)(void), "c1")() == 51, "f: %d", FN(int (*)(void), "c1")());
+        CHECK(FN(int (*)(void), "c2")() == 75 + 2 + 11, "an array of them: %d", FN(int (*)(void), "c2")());
+        CHECK(FN(int (*)(void), "c3")() == 22, "a struct's: %d", FN(int (*)(void), "c3")());
+        CHECK(FN(int (*)(void), "c4")() == 16, "a map's: %d", FN(int (*)(void), "c4")());
+        CHECK(FN(int (*)(void), "c5")() == 11, "one that captured another: %d", FN(int (*)(void), "c5")());
+        CHECK(FN(int (*)(void), "c6")() == 25, "a plain function's, the new half: %d", FN(int (*)(void), "c6")());
+        CHECK(FN(int (*)(void), "c7")(), "one the new program doesn't have is empty");
+        if (!i) CHECK(strstr(C2_errors(c2), "'gone' held a closure that the new program doesn't have") != NULL, "warning: %s", C2_errors(c2));
+    }
+    compile("struct B { string n; closure(int(int)) act; int (*fp)(int); int more = 7; };  [[persist]] B b;  int nact(void) { return b.act == NULL; }");
+    CHECK(FN(int (*)(void), "nact")() && strstr(C2_errors(c2), "'b.act' held a closure") != NULL, "moved field by field: %s", C2_errors(c2));
+}
+
 static void on_reload(void) {
     /* __on_reload runs after the persisted values are in, and not on the first compile */
     const char *src = "[[persist]] int reloads;  int seen_score;  [[persist]] int score = 1;\n"
@@ -413,6 +440,23 @@ static void host_api(void) {
     }
     CHECK(n == 2 && r == 42 && s.x == 11 && s.y == 22, "C2_functions: %d functions, add %d, v2add %g %g", n, r, s.x, s.y);
     CHECK(f && !strcmp(f[1].signature, "V2 v2add(V2 a, V2 b)"), "a signature (%s)", f ? f[1].signature : "-");
+    static const char *sigs[][2] = {{"add", "int add(int a, int b)"}, {"v2add", "V2 v2add(V2 a, V2 b)"}, {"sum", "int sum(int n, ...)"},
+        {"cmp", "int cmp(int (*f)(int, const char *s), int (*rows)[4])"}, {"nope", NULL}};
+    CHECK(!C2_signature(c2, "nope"), "C2_signature: none");
+    CHECK(compile_("typedef struct { float x, y; } V2;\nint add(int a, int b) { return a + b; }\nV2 v2add(V2 a, V2 b) { return a; }\n"
+                   "int sum(int n, ...) { return n; }\nint cmp(int (*f)(int, const char *s), int rows[3][4]) { return 0; }\n") || 1, "");
+    for (int i = 0; i < 5; i++) {
+        const char *g = C2_signature(c2, sigs[i][0]);
+        CHECK(g ? sigs[i][1] && !strcmp(g, sigs[i][1]) : !sigs[i][1], "C2_signature(%s): %s", sigs[i][0], g ? g : "NULL");
+    }
+    CHECK(!*C2_compile(c2, "sig.c2", "struct Hero { string name; int hp; };\nvoid Hero_hit(Hero *h, int damage = 10) { h.hp -= damage; }\n"
+                       "int show(int x) { return x; }\nint show(string s) { return 1; }\narray(string) names(array(int) xs) { return {}; }\n"), "sig.c2");
+    static const char *more[][2] = {{"sqrt", "double sqrt(double x)"}, {"Hero_hit", "void Hero_hit(Hero *h, int damage = 10)"},
+        {"show", "int show(int x)\nint show(string s)"}, {"names", "array(string) names(array(int) xs)"}, {"add", NULL}};
+    for (int i = 0; i < 5; i++) {
+        const char *g = C2_signature(c2, more[i][0]);
+        CHECK(g ? more[i][1] && !strcmp(g, more[i][1]) : !more[i][1], "C2_signature(%s): %s", more[i][0], g ? g : "NULL");
+    }
     C2_compile(c2, "game.c2", "int main() {\n    int y = undefined_name + 1;\n    return y;\n}\n");
     const C2Diagnostic *d = C2_diagnostics(c2, &n);
     CHECK(n == 1 && d[0].severity == 2 && d[0].line == 2 && d[0].column == 13 && !strcmp(d[0].file, "game.c2") &&
@@ -719,6 +763,7 @@ int main(void) {
         if (m == 2) C2_set_lazy(c2, 1);
         printf("reload: at [%s] basics\n", mode_name); basics();
         printf("reload: at [%s] persist\n", mode_name); persist();
+        printf("reload: at [%s] closures\n", mode_name); closures();
         printf("reload: at [%s] keep_previous\n", mode_name); keep_previous();
         printf("reload: at [%s] on_reload\n", mode_name); on_reload();                                         /* (starts a fresh C2) */
         printf("reload: at [%s] coroutines\n", mode_name); coroutines();

@@ -1,0 +1,4 @@
+a long text, kept on the heap for this
+2
+[looked at by the defer, and on the heap too] looked at by the defer, and on the heap too
+2000 0

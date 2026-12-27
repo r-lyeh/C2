@@ -212,8 +212,8 @@ Output:
 The preprocessor learned new tricks too: `#embed` pastes a file's bytes into an initializer,
 `__VA_OPT__(x)` produces `x` only when a variadic macro got arguments, and `#elifdef` / `#elifndef`
 shorten `#elif defined(...)`. A `.c2` (or `.h2`) file has `__C2__` defined, to the language's version
-(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`105`:
-1.0.5), so a header shared with other compilers can tell them apart:
+(`202612` now), and the `c2` compiler defines `__C2C__` for C files too, to its own version (`106`:
+1.0.6), so a header shared with other compilers can tell them apart:
 
 ```c
 // file: embed_me.txt
@@ -456,7 +456,7 @@ A module's macros stay inside it too, unless `#export`ed, as a header's do.
 
 A C program is often several `.c` files linked together. `c2 main.c2 util.c more.c2` compiles them as one
 program: each file is its own translation unit, as with a C compiler and a linker, so its `static`
-functions and globals and its types are its own, and the rest of its functions and globals are the
+functions and globals, its types and its macros are its own, and the rest of its functions and globals are the
 program's. The files after the first one, up to the first argument that isn't a source file (or `--`),
 are the program's; the arguments after them are the program's arguments. The same from inside a file:
 `#import "util.c"`, with the `.c`, and for a host, `C2_add_file(c2, "util.c")`.
@@ -766,7 +766,7 @@ Output:
 A function can be defined inside another one, next to where it is used. It is visible in the
 enclosing block and can call itself. It is a plain function, not a closure: a pointer to it can be called at any time,
 also when the enclosing function has returned. So it can use that one's `static`s, `constexpr`s and enumerators, but
-its other locals are an error, even with a global of the same name; pass those as parameters:
+its other locals are an error, even with a global of the same name; pass those as parameters, or write a closure (next):
 
 ```c
 int main() {
@@ -782,6 +782,57 @@ Output:
 ```text
 49 120 1
 ```
+
+### Closures
+
+`[a, b](int x) { ... }` is a function written where a value goes. Between the `[ ]` are the variables it *captures*: it
+gets a copy of each, made there and then, and its body sees them by their names. After the `( )` comes its return
+type, `-> T`; left out, it is whatever the body returns:
+
+```c
+double apply(closure(double(double)) f, double x) { return f(x); }
+closure(int(int)) adder(int n) { return [n](int x) { return x + n; }; }   // outlives adder()
+int main() {
+    double sag = 12, width = 4;
+    auto drop = [sag, width](double y) { return -sag * (y / width); };
+    sag = 0;                                          // drop has its own
+    printf("%g %g\n", drop(2), apply(drop, 1));
+
+    closure(double(double)) curve = width > 9 ? drop : [](double y) { return y * y; };
+    printf("%g ", curve(3));
+    curve = sqrt;                                     // any function of that type
+    printf("%g %d\n", curve(16), adder(10)(5));
+
+    int total = 0;
+    auto count = [p = &total, twice = 2](int n) { *p += n * twice; };   // p, twice: new names, with a value
+    count(3); count(4);
+    printf("%d\n", total);
+}
+```
+
+Output:
+
+```text
+-6 -3
+9 4 15
+14
+```
+
+- **Its type** is `closure(R(A, B))`: what it returns, then its parameters. Use it for variables, parameters, members, and
+  lists of them: `array(closure(void()))`, `map(string, closure(int(int, int)))`. An empty one is `NULL`: `if (f) f(3);`.
+- **Captures are constant copies**, a `string`, an array or a struct too. To change something outside, capture a pointer to
+  it, `[p = &total]`; it is up to you that the variable is still there when the closure runs. There is no `[&]` or `[=]`. To
+  hand an array over without a copy, name it anew: `[ys = xs]` moves it. Globals and `static`s need no capture.
+- **It frees itself.** Copies of a closure share what it captured, and the last one to go destroys it. Making a closure with
+  captures takes one `malloc`; none when they fit in 8 bytes and own nothing (a number or two, a pointer).
+- **With no captures, `[](int x) { ... }` is a plain function pointer**: `int (*f)(int)`, fine for `qsort` or a C library. It
+  costs nothing.
+- **C callbacks with a `void *user`**, when it is their *last* parameter, take a closure's two halves: `on_event(f.code, f.ctx)`
+  for a `void (*)(int event, void *user)` and a `closure(void(int))`. Keep `f` while the library may call it. A C callback
+  with nowhere for a `void *` can only take a closure without captures.
+- Lists take them: `xs.sorted([](V a, V b) { return a.z < b.z; })`, `xs.each([k](int x) { return x * k; })`, `xs.filter(...)`. A
+  generic's parameter `S (*f)(T)` takes a function or a closure.
+- Default values of its parameters work in a direct `auto f = [](int x, int y = 5) {...}`, not through a `closure(...)`.
 
 ### `defer`: cleanup next to the setup
 
@@ -899,6 +950,34 @@ iteration needs a clause, or a lock:
 The threads are kept between loops: starting a loop takes microseconds. A loop that can't be shared
 (its header isn't `i = a; i < b; i += c`, or a `return` or `break` leaves it) runs on one thread, with the same
 result, and `c2 -v` says why. A parallel loop inside another is a plain one. With `-det`, everything is.
+
+### Threads
+
+C11's `<threads.h>` works as in C. `thrd_create` also takes a [closure](#closures), so what a thread needs comes along with
+no struct and no `void *`:
+
+```c
+#import "runtime"
+#include <threads.h>
+int main() {
+    string name = "a level with a long name, loaded meanwhile";
+    thrd_t t;
+    thrd_create(&t, [name]() { return (int)name.len(); });
+    int res;
+    thrd_join(t, &res);
+    printf("%d\n", res);
+}
+```
+
+Output:
+
+```text
+42
+```
+
+The closure takes nothing, and returns an `int` (`thrd_join`'s result) or nothing (0). What it captured is freed when the thread
+ends; one left with `thrd_exit` doesn't free it. Captures are copies: to share a variable, capture a pointer to it, `[p = &hits]`, and make it
+`_Atomic` or guard it with a `mtx_t`. A plain function of no argument works too; one with an argument is C's, `thrd_create(&t, fn, arg)`.
 
 ### Overloading
 
@@ -2071,6 +2150,7 @@ formats it as printf does: two overloads, picked by the arguments), `append_n` (
 (keeps the memory), `reserve`, `remove` (every occurrence, in place), `first` and `last` (or `front` and
 `back`: a `char`, 0 when empty), `reverse` (in place), `copy`, `equal`, `debug` and
 `free`. `string_n("hello", 4)` makes one from the first 4 bytes.
+Text that isn't a `string` has the ones that only read it: `"a,b".split(",")`, `"hello".find("l")`, `p.len()` of a `char *`.
 
 The constructor takes four forms: `string()` is empty, `string("text")` copies it (`string(NULL)` is
 empty), `string(f"hp {hp}")` or `string(s)` copies another string, and `string("%s: %d", name, hp)` is
@@ -2288,6 +2368,44 @@ Output:
 1 2 | 2 0
 ```
 
+These give a **new** list and leave `xs` as it was, so they can follow one another:
+
+| C² | Python | |
+|---|---|---|
+| `xs.slice(1, 3)`, `xs.slice(1)`, `xs.slice(-2)` | `xs[1:3]`, `xs[1:]`, `xs[-2:]` | a negative end counts from the last one; past an end stops there |
+| `xs.sorted()`, `xs.sorted(cmp)` | `sorted(xs)` | by the items' `<`: numbers, text, a struct with `[[operator<]]` |
+| `xs.reversed()` | `xs[::-1]` | |
+| `xs.each(f)` | `[f(x) for x in xs]` | a list of whatever `f` returns |
+| `xs.filter(ok)` | `[x for x in xs if ok(x)]` | |
+
+`cmp` is `less(a, b)`, true when `a` goes first (a function or a closure, `[](V a, V b) { return a.z < b.z; }`), or one of C's
+for `qsort`. `xs.sort()` and `xs.reverse()` do it in place. Equal items stay in the order they were (except with one of
+`qsort`'s, which doesn't promise that):
+
+```c
+double half(int x) { return x / 2.0; }
+bool odd(int x) { return x % 2; }
+int main() {
+    array(int) xs = {5, 3, 8, 1};
+    for (int x : xs.slice(1, 3)) printf("%d ", x);
+    for (int x : xs.sorted()) printf("%d ", x);
+    for (double d : xs.filter(odd).sorted().each(half)) printf("%g ", d);
+    printf("| %d %zu\n", xs[0], xs.count());
+    array(string) words = "pear,fig,apple".split(",");
+    words.sort();
+    puts(words.join(" "));
+}
+```
+
+Output:
+
+```text
+3 8 1 3 5 8 0.5 1.5 2.5 | 5 4
+apple fig pear
+```
+
+A function of yours with one of these names, taking an `array(T)`, is used instead.
+
 `xs` is a pointer underneath, but it isn't one to move: `xs += 5` and `xs++` are errors (`xs + 1` is a plain `int *`). And an
 item's methods aren't the array's: `names.len()` is an error, where `names[0].len()` is the first name's length and
 `names.count()` how many there are.
@@ -2298,24 +2416,37 @@ That works because `array(T)` is a type the compiler knows, not only a `T *`. Th
 and sets below: `ages.set("ana", 31)`, `seen.add(3)`. A name after `.` is never expanded as a macro of
 its own, so `.set(` is the method even though `set(K)` is a macro.
 
+#### Local arrays without `malloc`
+
+An `array(T)` that never leaves its function keeps its first items in the function's own frame: no `malloc`, no `free`. That's 8 items, or
+as many as fit in 256 bytes; past that it moves to the heap by itself. The compiler looks at what the function does with the array:
+
+| The frame | The heap, as ever |
+|---|---|
+| `xs[i]`, `xs.push(1)` and the other methods, `for (x : xs)`, `f(xs)`, `f"{xs[0]}"` | `return xs`, `other = xs`, `h.items = xs`, `&xs`, `[xs]() {...}`, `if (xs)`, `array_push(xs, 1)` |
+
+Nothing else changes, except that an allocator pushed doesn't see an array that small. As before, a pointer to an item is good until the array
+grows or its block ends.
+
 ### Maps and sets
 
 `map(K, V)` is a hash map that is also a plain pointer, to a dense array of `{ key, value }` entries
 (with the hash index stored before them), kept in insertion order. `m[k]` is `m.at(k)`: the value
 for key `k`, added zeroed when missing. For a set, `s[k]` is `s.has(k)`, `s += k` adds `k` (once)
-and `s -= k` removes it (if it is there):
+and `s -= k` removes it (if it is there). A map starts from a list of `{key, value}`, a set from one of keys, wherever an array takes
+its items (a variable, an argument, `m = {...}`, `map(string, int){ {"a", 1} }`):
 
 ```c
 #import "runtime"
 int main() {
-    map(string, int) ages;
+    map(string, int) ages = { {"ana", 30} };
     ages.set("ana", 31);
     ages["bo"] += 7;                         // added zeroed when missing
     printf("%d %d %zu %d\n", ages["ana"], *ages.get("bo"), ages.count(), ages.has("cy"));
     for (auto *e : ages) printf("%s=%d ", e.key.data(), e.value);
     puts("");
 
-    set(int) seen;
+    set(int) seen = {0, 1};
     for (int i : 0..10) seen += i % 3;
     seen -= 1;
     printf("%zu distinct, has 2: %d, has 1: %d\n", seen.count(), seen[2], seen[1]);
@@ -2430,6 +2561,12 @@ ana 31, bo 7, total 101
 31 21 11 8 4 0 
 ```
 
+A pointer to an `array(T)`, a map, a set or a `string` walks what it points to, as its methods work through one: with
+`array(int) *xs`, `for (int x : xs)` and `xs.push(3)`. (`xs[i]` stays C's, the i-th array of several; an item is `(*xs)[i]`. A
+function that only reads or changes items can take `array(int) xs`: nothing is copied, and `xs[i]` is an item. A `printf("%d", xs[i])`
+that should have been `(*xs)[i]` gets a warning, as any value that its `%` can't read.) C strings,
+`const char *names[]`, walk as they are with `let`, or as strings of the loop's own, to change, with `for (string s : names)`.
+
 A map gives its entries (`e.key`, `e.value`), and `keys()` or `values()` one side; a set its keys.
 `reversed(x)`, or `x.reversed()`, walks any of these back to front: a range from its last value
 (`reversed(0..10..4)` is 8 4 0), an array or `array(T)` from its end, a map or a set from its newest
@@ -2437,6 +2574,30 @@ entry, text by its bytes (`char`) or its UTF-8 characters (`u32`). It is part of
 function: nothing is copied. (`a.reverse()`, by contrast, turns an `array(T)` or a `string` around in
 place.) Text also walks by *glyph*, what a reader takes for one character, with `for (string g :
 s.glyphs())`: chapter 11.
+
+`for (let (a, b) : things)` names the parts of each item: a map's key and value, or a struct's or a tuple's members in order (`_`
+skips one). `enumerate(x)`, or `x.enumerate()`, numbers the items from 0 and `zip(x, y)` walks two or more things side by side until
+one ends; both take anything a loop does. The names are copies, as `T x` is:
+
+```c
+#import "runtime"
+int main() {
+    map(string, int) age = { {"ana", 31}, {"bo", 7} };
+    for (let (name, years) : age) printf("%s %d, ", name.data(), years);
+    array(string) loot = {"gold", "rope"};
+    for (let (i, item) : enumerate(loot)) printf("%ld %s, ", i, item.data());
+    for (let (item, n) : zip(loot, 10..0)) printf("%s x%d, ", item.data(), n);
+    for (let (i, (name, _)) : enumerate(age)) printf("%ld %s ", i, name.data());
+    puts("");
+}
+```
+
+Output:
+
+```text
+ana 31, bo 7, 0 gold, 1 rope, gold x10, rope x9, 0 ana 1 bo 
+```
+
 `break`, `continue` and `defer` work as in any loop. Two more kinds come later: `reflect(T)` walks a
 type's fields (chapter 15), and a type of your own walks with a method `bool T_next(T *it, X *out)`,
 called until it returns false.
@@ -2483,7 +2644,7 @@ Output:
 ```text
 frame: 328 bytes in use
 50 hits, the last 2401; note from the frame: 1
-{ name: "frame", used: 0, peak: 462, blocks: 0, calls: 12 }
+{ name: "frame", used: 0, peak: 462, blocks: 0, calls: 8 }
 ```
 
 An *arena* hands memory out in order from a buffer and gets it back all at once with `arena_reset`;
@@ -2528,7 +2689,9 @@ Output:
 
 Up to 63 allocators live at once (`allocator_delete(a)` frees one's place). Each block of theirs
 carries a word in front of it, a random number of this run with the allocator's place and generation,
-so a block from anywhere else (the C library's) is never taken for one of theirs.
+so a block from anywhere else (the C library's) is never taken for one of theirs. That costs 16 bytes and a few nanoseconds
+a block, on top of what your function takes: a simple pool beats the C library's `malloc`. With threads, your function
+is called from each one that uses the allocator: it needs a lock of its own if they share it.
 
 A container, or a string, can have an allocator of its own, whatever is on top: `[[allocator(a)]]`
 after its name.
@@ -2569,7 +2732,7 @@ int main() {
 Output:
 
 ```text
-level 691 bytes, engine 48 bytes
+level 339 bytes, engine 48 bytes
 ```
 
 A global container's or a module's allocator is read when it is first needed, so it can be set after
@@ -2617,9 +2780,36 @@ step 3
 frame 3 drawn
 ```
 
+What the coroutine needs can come along in a closure (chapter 5), instead of through a `void *`. The coroutine keeps its
+own copy, until `co_free`:
+
+```c
+#import "runtime"
+int main() {
+    string name = "Ada";
+    int steps = 2, walked = 0;
+    co *c = co_create([name, steps, p = &walked]() {
+        for (int i : 0..steps) { *p += 1; printf("%s walks\n", name.data()); co_yield(); }
+    });
+    while (c.resume()) puts("...");
+    c.free();
+    printf("%d steps\n", walked);
+}
+```
+
+Output:
+
+```text
+Ada walks
+...
+Ada walks
+...
+2 steps
+```
+
 `co_resume` returns true while the coroutine can go on. `co_status`, `co_done` and `co_running` tell
 where things stand. Each coroutine gets a 1 MB stack, but the system only backs the pages it touches,
-so a shallow one costs a few KB; `co_create`'s third argument sets another size. A program that embeds
+so a shallow one costs a few KB; `co_create(f, stack: 64 KiB)` sets another size. A program that embeds
 C² can't hot-reload while a coroutine is paused, since its stack returns into the old code. Coroutines
 run on [minicoro](https://github.com/edubart/minicoro): `c2 -C` output needs `3rd/minicoro.h` on its
 include path.
@@ -2627,18 +2817,78 @@ include path.
 ## 14. Errors: try and throw
 
 C reports errors through return values, which every caller must check and pass up. That is fine for
-one level and painful for five. `try` and `throw` (in `#import "runtime/try"`, part of `runtime`) skip the
-levels in between: `try(fn, arg)` runs `fn(arg)` and returns 0, unless something below it calls
-`throw(code)`. Then every call in between returns at once, and `try` returns the code.
+one level and painful for five. `throw(code)` skips the levels in between: every function returns at once, up to the
+`try { }` that is around the call, and its `catch` gets the code, an `int` (or an enum):
 
 ```c
 #import "runtime"
-void check(int hp) { if (hp <= 0) throw(1); }
-void turn(void *hp) {
-    defer puts("end of turn");               // runs on a throw too
-    check(*(int *)hp);
-    puts("still alive");
+enum Error { NONE, NO_FILE, BAD_LEVEL };
+int load(string path) {
+    defer printf("closing %s\n", path.data());         // runs on a throw too
+    if (path == "lost.map") throw(NO_FILE);
+    return 3;
 }
+int main() {
+    for (string path : "cave.map,lost.map".split(",")) {
+        try {
+            int rooms = load(path);
+            printf("%d rooms\n", rooms);
+        } catch (Error e) {
+            printf("failed: error %d\n", e);
+        }
+    }
+}
+```
+
+Output:
+
+```text
+closing cave.map
+3 rooms
+closing lost.map
+failed: error 1
+```
+
+The block is part of its function: it sees and changes the variables around it, and `return`, `break` and `continue` work in it
+as anywhere. `catch { ... }` leaves the code out. A `throw(e)` in the `catch` passes the error on to the next `try` out.
+
+A `finally { ... }` after them runs last, however they are left: at their end, by a `return`, a `break`, or a throw that goes on.
+With a `finally`, the `catch` can be left out: the error then passes through.
+
+```c
+#import "runtime"
+int play(int level) {
+    try {
+        if (level > 2) throw(level);
+        return 1;
+    } catch (int e) {
+        printf("no level %d, ", e);
+    } finally {
+        printf("music off, ");
+    }
+    return 0;
+}
+int main() {
+    printf("%d\n", play(1));
+    printf("%d\n", play(3));
+}
+```
+
+Output:
+
+```text
+music off, 1
+no level 3, music off, 0
+```
+
+It is a `defer` written after the block instead of before, with a `defer`'s limits: no `return` or `break` out of it, and no `try { }` in it.
+
+`try(fn, arg)` is the same as a call, for a function you have already: it runs `fn(arg)` and returns the code, or 0
+when nothing was thrown. It also runs a function of no argument, `try(fn)`, one of two, `try(fn, a, b)`, and a closure:
+
+```c
+#import "runtime"
+void turn(void *hp) { if (*(int *)hp <= 0) throw(7); puts("still alive"); }
 int main() {
     int hp = 10;
     printf("try: %d\n", try(turn, &hp));
@@ -2651,18 +2901,15 @@ Output:
 
 ```text
 still alive
-end of turn
 try: 0
-end of turn
-try: 1
+try: 7
 ```
 
 On the way out, every function runs its `defer`s and destroys its variables and temporaries, exactly as a `return`
 would, so a throw doesn't leak. How it works: `throw` sets a flag, and the compiler follows each call
 that might lead to a `throw()` with a check of that flag (one load and one branch); a set flag returns
 from the function. It works out which calls those are from the whole program: a call to a function
-that never reaches a `throw()` gets no check, so the demo above has three checks for nearly two
-hundred calls. Calls through function pointers and into C get one only when a function that throws
+that never reaches a `throw()` gets no check. Calls through function pointers and into C get one only when a function that throws
 has been used as a value somewhere (passing it to `try()` doesn't count). Programs that never throw
 pay nothing.
 
@@ -2673,7 +2920,7 @@ Some limits:
 - A throw inside a coroutine (chapter 13) ends the coroutine and continues from its `co_resume()`.
 - `throw(0)` aborts, since 0 is what `try` returns when nothing was thrown; so does a throw outside of
   any `try`.
-- `try` runs a function of no argument, `try(fn)`, one, `try(fn, arg)`, or two, `try(fn, a, b)`.
+- A `try { }` can't be written in a `defer` or a `finally`: put it in a function, and call that.
 
 ---
 
@@ -3568,7 +3815,7 @@ initializer, with a warning that names it.
 | `void f(int a, int b) ... f(1, 0)` | `void f(int a, int b = 0) ... f(1)` |
 | headers with `static` helpers and `#undef`s | modules: `#import`, `[[export]]` |
 | `free(x)` on every path, by hand | `[[free]]`, `[[copy]]`, temporaries |
-| `if (err) return err;` at each level | `try` / `throw` |
+| `if (err) return err;` at each level | `throw(err)`, `try { } catch (int err) { } finally { }` |
 | `char buf[64]; snprintf(...)` | `string`, `f"..."` |
 
 Things C² keeps from C, unchanged: the types and their sizes (`long` is 64-bit everywhere, Windows
@@ -3593,19 +3840,24 @@ Common tasks, for someone who knows C, Python or C++. Every row is run by a test
 | know how many | `xs.count()` for an array, map or set; `s.len()` for a string; `countof(a)` for a C array | [Arrays](#arrays) |
 | know whether it's in the list, and where | `xs.has(2)`, `xs.find(2)` (-1: it isn't) | [Arrays](#arrays) |
 | get the last one | `xs[-1]` or `xs.last()` | [Arrays](#arrays) |
-| sort, reverse | `xs.sort(by_value)`, `xs.reverse()`; only to walk it, `for (int x : reversed(xs))` | [Arrays](#arrays) |
+| sort, reverse | `xs.sort()`, `xs.sort(cmp)`, `xs.reverse()`; a new list, `xs.sorted()`; only to walk it, `for (int x : reversed(xs))` | [Arrays](#arrays) |
+| take a part, map, filter | `xs.slice(1, 3)`, `xs.each(f)`, `xs.filter(ok)` | [Arrays](#arrays) |
 | copy a list | `xs.copy()` (`ys = xs` moves it) | [Copies](#copies) |
 | loop over items, or indexes | `for (int x : xs)`, `for (int i : 0..xs.count())` | [One loop](#one-loop-for-everything) |
-| map keys to values | `map(string, int) age; age["ana"] = 31; age.has("ana")` | [Maps and sets](#maps-and-sets) |
-| walk a map | `for (auto *e : age) ... e.key, e.value` | [Maps and sets](#maps-and-sets) |
+| loop over items *and* indexes | `for (let (i, x) : enumerate(xs))` | [One loop](#one-loop-for-everything) |
+| loop over two lists at once | `for (let (a, b) : zip(xs, ys))` | [One loop](#one-loop-for-everything) |
+| map keys to values | `map(string, int) age = { {"ana", 31} }; age["bo"] = 7; age.has("ana")` | [Maps and sets](#maps-and-sets) |
+| walk a map | `for (let (name, years) : age)`; to change it, `for (auto *e : age) ... e.key, e.value` | [Maps and sets](#maps-and-sets) |
 | write one function for every type | `T largest(array(T) xs) { ... }`, no `template` | [Generic functions](#generic-functions) |
-| have my own `slice`, `map`, `max` of a list | the same, called `xs.slice(1, 3)`: tour/73_lists.c2 | [Generic functions](#generic-functions) |
+| have my own `max`, `count` of a list | the same, called `xs.largest()`: tour/73_lists.c2 | [Generic functions](#generic-functions) |
 | return several values | `(int, string) parse(...)`, `let (v, msg) = parse("42");` | [Tuples](#tuples) |
 | name the arguments of a call | `spawn("bat", count: 2)` | [Named arguments](#named-arguments) |
 | add a method to a type | `int Hero_level(Hero *h)`, called `h.level()` | [7](#7-methods) |
 | index my own type | `[[operator[]]]`, a `T *` one and a `const T *` one | [10](#10-operators) |
-| write a closure | there are none yet: a nested function sees no locals, pass them as arguments | [Blocks](#5-blocks-and-functions) |
+| write a closure (a lambda) | `auto f = [a, b](double y) { return a * y + b; };`, its type `closure(double(double))` | [Closures](#closures) |
+| start a thread with what it needs | `thrd_create(&t, [name]() { ... });` | [Threads](#threads) |
+| sort by a field | `xs.sort([](V a, V b) { return a.z < b.z; })` | [Closures](#closures) |
 | close or free at every exit | `defer fclose(f);` | [5](#5-blocks-and-functions) |
-| stop at an error, and catch it | `throw(7)`, `try(risky, arg)` | [14](#14-errors-try-and-throw) |
+| stop at an error, and catch it | `throw(7)`, `try { risky(); } catch (int code) { ... }` | [14](#14-errors-try-and-throw) |
 | save and load a struct | `h.save("hero.json5")`, `h.load("hero.json5")` | [Saving](#saving-and-loading) |
 

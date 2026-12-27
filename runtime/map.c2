@@ -29,12 +29,13 @@
 //
 // Order: entries stay in insertion order until a deletion, which moves the last entry into the hole.
 // Don't add or delete while looping over the map; pointers from map_get / map_at are valid until
-// the next change.  The index uses open addressing with linear probing and backward-shift deletion
+// the next change.  A few entries (4 with string keys, 16 with numbers, 8 with others) are looked at one by one, with no index.  The index uses open addressing with linear probing and backward-shift deletion
 // (no tombstones), and grows at 3/4 full.  Out of memory aborts with a message.
 // A map holding a different typed map: `typedef map(int, float) Weights;` names the type once, so
 // it can be passed to functions and assigned (each `map(K, V)` is a new struct type, as in C).
 
-[[export]] struct map_header { size_t count, cap; unsigned *slots; size_t nslots; };   // 32 bytes
+[[export]] struct map_header { size_t count, cap; unsigned *slots; size_t nslots; };   // 32 bytes (nslots 0: no index yet)
+enum { MAP_FEW_ = 8, MAP_FEW_NUMBERS_ = 16, MAP_FEW_OPS_ = 4 };
 
 #define map_hdr_(m) ((map_header *)(void *)(m) - 1)
 #define map_kind_(m) _Generic((m)->key, char *: 1, const char *: 1, default: 0)
@@ -50,6 +51,8 @@ unsigned long long map_hash_(const void *key, size_t ksize, int kind, void *cons
     unsigned long long h = 1469598103934665603ULL;
     if (ops) h = ((map_hash_fn_)ops[1])(key);
     else if (kind) for (; *p; p++) h = (h ^ *p) * 1099511628211ULL;
+    else if (ksize == 4) h = (h ^ *(const unsigned *)key) * 0x9e3779b97f4a7c15ULL;
+    else if (ksize == 8) h = (h ^ *(const unsigned long long *)key) * 0x9e3779b97f4a7c15ULL;
     else for (size_t i = 0; i < ksize; i++) h = (h ^ p[i]) * 1099511628211ULL;
     h ^= h >> 31; h *= 0x7fb5d329728ea185ULL; h ^= h >> 27;
     return h;
@@ -71,8 +74,22 @@ long map_slot_(void *m, const void *key, size_t esize, size_t ksize, int kind, u
     }
 }
 
+// a small map's: its entries one by one; the entry's index, or -1
+long map_few_(void *m, const void *key, size_t esize, size_t ksize, int kind, void *const *ops) {
+    const char *e = m;
+    long n = (long)map_hdr_(m)->count;
+    if (ops) { map_eq_fn_ eq = (map_eq_fn_)ops[0]; for (long i = 0; i < n; i++, e += esize) if (eq(e, key)) return i; }
+    else if (kind) { const char *k = *(const char *const *)key; for (long i = 0; i < n; i++, e += esize) { const char *t = *(const char *const *)e; if (*t == *k && !strcmp(t, k)) return i; } }
+    else if (ksize == 4) { unsigned k = *(const unsigned *)key; for (long i = 0; i < n; i++, e += esize) if (*(const unsigned *)e == k) return i; }
+    else if (ksize == 8) { unsigned long long k = *(const unsigned long long *)key; for (long i = 0; i < n; i++, e += esize) if (*(const unsigned long long *)e == k) return i; }
+    else if (ksize == 1) { char k = *(const char *)key; for (long i = 0; i < n; i++, e += esize) if (*e == k) return i; }
+    else for (long i = 0; i < n; i++, e += esize) if (!memcmp(e, key, ksize)) return i;
+    return -1;
+}
+
 [[export]] long map_find_(void *m, const void *key, size_t esize, size_t ksize, int kind, void *const *ops = NULL) {
     if (!m || !map_hdr_(m)->count) return -1;
+    if (!map_hdr_(m)->nslots) return map_few_(m, key, esize, ksize, kind, ops);
     long i = map_slot_(m, key, esize, ksize, kind, (unsigned)map_hash_(key, ksize, kind, ops), ops);
     return i < 0 ? -1 : (long)map_hdr_(m)->slots[2 * i + 1] - 1;
 }
@@ -97,16 +114,22 @@ void map_rehash_(map_header *hd, size_t nslots) {
 // have moved; *at = the entry's index, *added = 1 if it is new.  With ops (a key type that owns
 // memory), the key is the map's own copy
 [[export]] void *map_put_(void *m, const void *key, size_t esize, size_t ksize, int kind, size_t *at, int *added, void *const *ops = NULL) {
-    unsigned h = (unsigned)map_hash_(key, ksize, kind, ops);
+    unsigned h = 0;
     *added = 0;
-    if (m && map_hdr_(m)->count) {
+    int few = !m || (!map_hdr_(m)->nslots && map_hdr_(m)->count < (ops ? MAP_FEW_OPS_ : kind || ksize > 8 ? MAP_FEW_ : MAP_FEW_NUMBERS_));   // (no index, and none needed for one more)
+    if (m && !map_hdr_(m)->nslots) {
+        long i = map_few_(m, key, esize, ksize, kind, ops);
+        if (i >= 0) { *at = (size_t)i; return m; }
+    }
+    if (!few) h = (unsigned)map_hash_(key, ksize, kind, ops);
+    if (!few && map_hdr_(m)->nslots && map_hdr_(m)->count) {
         long i = map_slot_(m, key, esize, ksize, kind, h, ops);
         if (i >= 0) { *at = map_hdr_(m)->slots[2 * i + 1] - 1; return m; }
     }
     map_header *hd = m ? map_hdr_(m) : NULL;
     size_t count = hd ? hd->count : 0;
     if (!hd || count == hd->cap) {                      // room for one more entry
-        size_t cap = hd && hd->cap ? hd->cap * 2 : 8;   // (an empty block of its own: [[allocator]])
+        size_t cap = hd && hd->cap ? hd->cap * 2 : 4;   // (an empty block of its own: [[allocator]])
         if (cap > (SIZE_MAX - sizeof(map_header)) / esize || cap > 0x7fffffff) { fprintf(stderr, "map: too large\n"); abort(); }
         map_header *g = realloc(hd, sizeof(map_header) + cap * esize);
         if (!g) { fprintf(stderr, "map: out of memory (%zu entries)\n", cap); abort(); }
@@ -115,7 +138,17 @@ void map_rehash_(map_header *hd, size_t nslots) {
         hd = g;
         m = hd + 1;
     }
-    if ((count + 1) * 4 > hd->nslots * 3) map_rehash_(hd, hd->nslots ? hd->nslots * 2 : 16);
+    if (!few && !hd->nslots) {                           // the index, of those there are
+        size_t ns = 16;
+        while (hd->cap * 4 > ns * 3) ns *= 2;
+        map_rehash_(hd, ns);
+        for (size_t i = 0; i < count; i++) {
+            unsigned eh = (unsigned)map_hash_((char *)m + i * esize, ksize, kind, ops);
+            size_t j = eh & (ns - 1);
+            while (hd->slots[2 * j + 1]) j = (j + 1) & (ns - 1);
+            hd->slots[2 * j] = eh, hd->slots[2 * j + 1] = (unsigned)i + 1;
+        }
+    } else if (!few && (count + 1) * 4 > hd->nslots * 3) map_rehash_(hd, hd->nslots * 2);
     char *e = (char *)m + count * esize;
     memset(e, 0, esize);
     if (ops) ((map_copy_fn_)ops[2])(e, key);
@@ -124,10 +157,12 @@ void map_rehash_(map_header *hd, size_t nslots) {
         if (!copy) { fprintf(stderr, "map: out of memory\n"); abort(); }
         memcpy(e, &copy, sizeof copy);
     } else memcpy(e, key, ksize);
-    size_t mask = hd->nslots - 1, j = h & mask;
-    while (hd->slots[2 * j + 1]) j = (j + 1) & mask;
-    hd->slots[2 * j] = h;
-    hd->slots[2 * j + 1] = (unsigned)count + 1;
+    if (!few) {
+        size_t mask = hd->nslots - 1, j = h & mask;
+        while (hd->slots[2 * j + 1]) j = (j + 1) & mask;
+        hd->slots[2 * j] = h;
+        hd->slots[2 * j + 1] = (unsigned)count + 1;
+    }
     hd->count = count + 1;
     *at = count;
     *added = 1;
@@ -143,8 +178,8 @@ void map_rehash_(map_header *hd, size_t nslots) {
     if (!g) { fprintf(stderr, "map: out of memory (%zu entries)\n", n); abort(); }
     if (!hd) memset(g, 0, sizeof *g);
     g->cap = n;
-    size_t ns = g->nslots ? g->nslots : 16;
-    while (n * 4 > ns * 3) ns *= 2;
+    size_t ns = g->nslots;                               // (none yet: map_put_ makes it, for cap entries)
+    while (ns && n * 4 > ns * 3) ns *= 2;
     if (ns != g->nslots) map_rehash_(g, ns);
     return g + 1;
 }
@@ -169,15 +204,17 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
                         void (*vfree)(void *) = NULL, size_t voff = 0) {   // vfree: the value's destructor
     if (!m || !map_hdr_(m)->count) return 0;
     map_header *hd = map_hdr_(m);
-    long i = map_slot_(m, key, esize, ksize, kind, (unsigned)map_hash_(key, ksize, kind, ops), ops);
+    bool few = !hd->nslots;
+    long i = few ? map_few_(m, key, esize, ksize, kind, ops) : map_slot_(m, key, esize, ksize, kind, (unsigned)map_hash_(key, ksize, kind, ops), ops);
     if (i < 0) return 0;
-    size_t at = hd->slots[2 * i + 1] - 1, last = hd->count - 1;
+    size_t at = few ? (size_t)i : hd->slots[2 * i + 1] - 1, last = hd->count - 1;
     char *e = (char *)m + at * esize;
     if (vfree) vfree(e + voff);
     if (ops && ops[3]) ((map_free_fn_)ops[3])(e);
     else if (kind) free(*(char **)e);
-    map_unslot_(hd, (size_t)i);
-    if (at != last) {                                  // move the last entry into the hole
+    if (!few) map_unslot_(hd, (size_t)i);
+    if (few) { if (at != last) memcpy(e, (char *)m + last * esize, esize); }
+    else if (at != last) {                                  // move the last entry into the hole
         char *l = (char *)m + last * esize;
         size_t mask = hd->nslots - 1;
         unsigned h = (unsigned)map_hash_(l, ksize, kind, ops);
@@ -198,7 +235,7 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
     if (ops && ops[3]) for (size_t i = 0; i < hd->count; i++) ((map_free_fn_)ops[3])((char *)m + i * esize);
     else if (kind) for (size_t i = 0; i < hd->count; i++) free(*(char **)((char *)m + i * esize));
     hd->count = 0;
-    memset(hd->slots, 0, hd->nslots * 2 * sizeof(unsigned));
+    if (hd->nslots) memset(hd->slots, 0, hd->nslots * 2 * sizeof(unsigned));
 }
 
 [[export]] void map_none_(const char *what) {
@@ -211,7 +248,7 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
 
 [[export]] void map_free_(void *m, size_t esize, int kind, void *const *ops = NULL,
                           void (*vfree)(void *) = NULL, size_t voff = 0) {
-    if (!m || __c2_cgone_(map_hdr_(m))) return;      // (its arena was reset: nothing left to free)
+    if (!m || (__c2_allocators && __c2_cgone_(map_hdr_(m)))) return;      // (its arena was reset: nothing left to free)
     map_clear_(m, esize, kind, ops, vfree, voff);
     free(map_hdr_(m)->slots);
     free(map_hdr_(m));
@@ -220,7 +257,12 @@ void map_unslot_(map_header *hd, size_t i) {           // empty slot i, shifting
 // runtime/heap.c2's: a map's operations run with its block's allocator on top (its keys, index and values
 // go there); [[allocator(a)]] on a global gives it its block when it first grows
 #import "heap"
-#define map_in_(m_, nm_) int pu_ = __c2_cpush_(*m_ ? (void *)map_hdr_(*m_) : (*m_ = __c2_cbound_(m_, 32)) ? (void *)map_hdr_(*m_) : NULL, nm_, __FILE__LINE__)
+[[export]] int map_into_(void *var, const char *what, const char *where) {      // (as array_into_)
+    void **m = (void **)var;
+    if (!*m) *m = __c2_cbound_(var, 32);
+    return __c2_cpush_(*m ? (void *)map_hdr_(*m) : NULL, what, where);
+}
+#define map_in_(m_, nm_) int pu_ = !__c2_allocators ? 0 : map_into_(m_, nm_, __FILE__LINE__)
 #define map_out_() if (pu_) allocator_pop()
 
 #define map(K, V) struct { K key; V value; } * [[__c2_map]]

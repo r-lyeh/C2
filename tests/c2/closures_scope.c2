@@ -1,0 +1,10 @@
+// a closure (whose type C² declares there and then) leaves the block's own functions, structs and enumerators alone
+int main() {
+    enum { TEN = 10 }; enum Kind : unsigned char { A, B }; struct P { int x; };
+    int twice(int x) { return 2 * x; }
+    int sq = 7; string s = "s";
+    auto add = [sq, s](int x) { return x + sq + (int)s.len(); };
+    P p = {3}; Kind k = B;
+    auto local = [p, k](int x) { return x + p.x + k + TEN; };
+    printf("%d %d %d %d %d\n", twice(4), add(1), TEN + k, local(1), p.x);
+}
