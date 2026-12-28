@@ -1,0 +1,22 @@
+// flags: --trace
+// (c2 -C: skipped: it traces what runs here)
+int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+struct hero { int hp; };
+void hit(hero h, int by, float k, bool hard, char how) { h.hp -= by; }
+void say(const char *text, string s) { printf("%s%s", text, s.data()); }
+int gcd(int a, int b) { return b ? gcd(b, a % b) : a; }
+int many(int x) { return x; }
+int risky(int x) { if (!x) throw(3); return risky(x - 1); }
+void steps(int n) [[yield]] { for (int i : 0..n) { many(i); yield; } }
+int main() {
+    int twice(int x) { return many(x) * 2; }
+    hero h = {10};
+    h.hit(3, 1.5f, true, 'x');
+    say("a \"b\"\n", "longer than forty bytes, so the line has only a part\n");
+    gcd(12, 18);
+    try { risky(2); } catch (int e) { twice(e); }
+    auto p = steps(3); p(); many(10); p(); twice(11);
+    for (int i : 0..1000) many(5);
+    auto f = [h](int k) { return many(k); }; f(12);
+    return fib(3) - 2;
+}

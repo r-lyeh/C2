@@ -1295,6 +1295,7 @@ struct pattern {
      $ - finish successfully matching
      r - register
      h[0-63] - hard register with given number
+     Q - C²: a value of a conditional move: register, 0, or 64 bits of the frame (a spilled register)
 
         memory with indexed reg offset:
      m[0-3] - int (signed or unsigned) type memory of size 8,16,32,64-bits
@@ -1918,6 +1919,14 @@ static const struct pattern patterns[] = {
    "9bc07c00:ffe0fc00 hdb rn1 rm2; 9b007c00:ffe0fc00 rd0 rn1 rm2; "
    "eb00001f:ff20001f hn1f hmb"},
 
+  /* C²: op0 = op3 < op4 ? op2 : op1, see out_sel: */
+  {MIR_SELLT, "r Q Q r r", ""},   {MIR_SELLT, "r Q Q r I", ""},
+  {MIR_SELLTS, "r Q Q r r", ""},  {MIR_SELLTS, "r Q Q r I", ""},
+  {MIR_SELULT, "r Q Q r r", ""},  {MIR_SELULT, "r Q Q r I", ""},
+  {MIR_SELULTS, "r Q Q r r", ""}, {MIR_SELULTS, "r Q Q r I", ""},
+  {MIR_SELEQ, "r Q Q r r", ""},   {MIR_SELEQ, "r Q Q r I", ""},
+  {MIR_SELEQS, "r Q Q r r", ""},  {MIR_SELEQS, "r Q Q r I", ""},
+
   /* [u]mulo[s] insns uses zero flag to check overflow: */
   {MUL_BO, "l", BNE},  /* b.ne */
   {MUL_BNO, "l", BEQ}, /* b.eq */
@@ -2045,6 +2054,14 @@ static int pattern_match_p (gen_ctx_t gen_ctx, const struct pattern *pat, MIR_in
     op = insn->ops[nop];
     switch (start_ch = *p) {
     case 'X': break;
+    case 'Q':
+      if (op.mode == MIR_OP_VAR || ((op.mode == MIR_OP_INT || op.mode == MIR_OP_UINT) && op.u.i == 0))
+        break;
+      if (op.mode != MIR_OP_VAR_MEM || op.u.var_mem.type != MIR_T_I64
+          || op.u.var_mem.base != FP_HARD_REG || op.u.var_mem.index != MIR_NON_VAR
+          || op.u.var_mem.disp < 0 || op.u.var_mem.disp > 0x7fffffff)
+        return FALSE;
+      break;
     case 'r':
       if (op.mode != MIR_OP_VAR) return FALSE;
       break;
@@ -2298,6 +2315,47 @@ static uint32_t invert_short_branch (uint32_t opcode) {
   return opcode ^ (1 << 24);                        /* cbz<->cbnz */
 }
 
+/* C²: a conditional move, op0 = op3 < op4 ? op2 : op1.  Spilled values are loaded after the comparison:
+   loads keep the flags, and the registers op3 and op4 may have been loaded into are free then.  */
+#define TARGET_SEL_FROM_FRAME
+static void out_sel (gen_ctx_t gen_ctx, MIR_insn_t insn) {
+  MIR_insn_code_t code = insn->code;
+  int s32 = code == MIR_SELLTS || code == MIR_SELULTS || code == MIR_SELEQS, imm, shift;
+  uint32_t cond = code == MIR_SELLT || code == MIR_SELLTS     ? 11 /* lt */
+                  : code == MIR_SELULT || code == MIR_SELULTS ? 3 /* lo */
+                                                              : 0 /* eq */;
+  uint32_t reg[3], cmp = insn->ops[3].u.var << 5 | (s32 ? 0 : 0x80000000u);
+
+  gen_assert (insn->ops[0].mode == MIR_OP_VAR && insn->ops[3].mode == MIR_OP_VAR);
+  if (insn->ops[4].mode == MIR_OP_VAR) {
+    cmp |= 0x6b00001f | insn->ops[4].u.var << 16; /* cmp Rn,Rm */
+  } else {
+    shift = arithm_const (insn->ops[4].u.u, &imm);
+    gen_assert (shift >= 0);
+    cmp |= 0x7100001f | (uint32_t) imm << 10 | (uint32_t) shift << 22; /* cmp Rn,imm12{,lsl 12} */
+  }
+  put_uint64 (gen_ctx, cmp, 4);
+  for (int i = 1; i <= 2; i++)
+    reg[i] = insn->ops[i].mode == MIR_OP_VAR       ? insn->ops[i].u.var
+             : insn->ops[i].mode == MIR_OP_VAR_MEM ? MIR_NON_VAR
+                                                   : 31 /* xzr */;
+  for (int i = 1; i <= 2; i++) {
+    if (insn->ops[i].mode != MIR_OP_VAR_MEM) continue;
+    uint32_t disp = (uint32_t) insn->ops[i].u.var_mem.disp;
+    uint32_t r = reg[3 - i] == TEMP_INT_HARD_REG1 ? TEMP_INT_HARD_REG2 : TEMP_INT_HARD_REG1;
+    reg[i] = r;
+    if (disp % 8 == 0 && disp / 8 < (1 << 12)) {
+      put_uint64 (gen_ctx, 0xf9400000 | disp / 8 << 10 | FP_HARD_REG << 5 | r, 4); /* ldr r,[fp,disp] */
+    } else {
+      put_uint64 (gen_ctx, 0xd2800000 | (disp & 0xffff) << 5 | r, 4); /* movz r,disp */
+      put_uint64 (gen_ctx, 0xf2a00000 | (disp >> 16) << 5 | r, 4);    /* movk r,disp>>16,lsl 16 */
+      put_uint64 (gen_ctx, 0xf8606800 | r << 16 | FP_HARD_REG << 5 | r, 4); /* ldr r,[fp,r] */
+    }
+  }
+  /* csel Rd,Rn,Rm,cond: */
+  put_uint64 (gen_ctx, 0x9a800000 | reg[1] << 16 | cond << 12 | reg[2] << 5 | insn->ops[0].u.var, 4);
+}
+
 static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacement,
                       void **jump_addrs) {
   MIR_context_t ctx = gen_ctx->ctx;
@@ -2306,6 +2364,10 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
   label_ref_t lr;
   int switch_table_adr_insn_start = -1;
 
+  if (insn->code >= MIR_SELLT && insn->code <= MIR_SELEQS) {
+    out_sel (gen_ctx, insn);
+    return;
+  }
   if (insn->code == MIR_ALLOCA
       && (insn->ops[1].mode == MIR_OP_INT || insn->ops[1].mode == MIR_OP_UINT))
     insn->ops[1].u.u = (insn->ops[1].u.u + 15) & -16;

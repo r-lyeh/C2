@@ -62,10 +62,13 @@ static inline size_t bitmap_size (bitmap_t bm) {
 static inline void bitmap_clear (bitmap_t bm) { VARR_TRUNC (bitmap_el_t, bm, 0); }
 
 static inline void bitmap_expand (bitmap_t bm, size_t nb) {
-  size_t i, len = VARR_LENGTH (bitmap_el_t, bm);
+  size_t len = VARR_LENGTH (bitmap_el_t, bm);
   size_t new_len = (nb + BITMAP_WORD_BITS - 1) / BITMAP_WORD_BITS;
 
-  for (i = len; i < new_len; i++) VARR_PUSH (bitmap_el_t, bm, (bitmap_el_t) 0);
+  if (len >= new_len) return;
+  VARR_EXPAND (bitmap_el_t, bm, new_len); /* C²: all at once, not word by word */
+  memset (bm->varr + len, 0, (new_len - len) * sizeof (bitmap_el_t));
+  bm->els_num = new_len;
 }
 
 static inline int bitmap_bit_p (const_bitmap_t bm, size_t nb) {
@@ -137,6 +140,20 @@ static inline int bitmap_set_bit_range_p (bitmap_t bm, size_t nb, size_t len) {
 
 static inline int bitmap_clear_bit_range_p (bitmap_t bm, size_t nb, size_t len) {
   return bitmap_set_or_clear_bit_range_p (bm, nb, len, FALSE);
+}
+
+/* C²: DST |= SRC and DST &= ~SRC, for a short SRC: only its words are looked at */
+static inline void bitmap_add (bitmap_t dst, const_bitmap_t src) {
+  size_t len = VARR_LENGTH (bitmap_el_t, src);
+
+  bitmap_expand (dst, len * BITMAP_WORD_BITS);
+  for (size_t i = 0; i < len; i++) dst->varr[i] |= src->varr[i];
+}
+static inline void bitmap_take (bitmap_t dst, const_bitmap_t src) {
+  size_t len = VARR_LENGTH (bitmap_el_t, src);
+
+  if (len > VARR_LENGTH (bitmap_el_t, dst)) len = VARR_LENGTH (bitmap_el_t, dst);
+  for (size_t i = 0; i < len; i++) dst->varr[i] &= ~src->varr[i];
 }
 
 static inline void bitmap_copy (bitmap_t dst, const_bitmap_t src) {

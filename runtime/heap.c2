@@ -16,7 +16,7 @@
 //
 // The program's malloc, calloc, realloc, free and strdup (and so its strings, arrays and maps) use the
 // allocator on top of the stack: allocator_push(a) ... allocator_pop().  At the bottom: `heap`, the C
-// library's malloc as it is, so a block from it can go to C code that frees it.  Any other allocator's
+// library's malloc as it is, so a block from it can go to C code that frees it (not under c2 -rpmalloc).  Any other allocator's
 // block carries one word in front of it (p[-1]: a random magic of this run, a generation, a slot), and
 // the block's size before that: free(p) and realloc(p) find the allocator that made it, whichever is on
 // top now; a block without that word is the C library's.

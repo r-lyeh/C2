@@ -1,0 +1,11 @@
+// flags: --profile=0
+// (c2 -C: skipped: it profiles what runs here)
+#include <threads.h>
+int busy(int n) { thrd_sleep(&(timespec){0, 60000000}, NULL); return n; }     // (clock time: waiting counts)
+int half(int n) { return busy(n) - n; }
+int gen(int n) [[yield]] { for (int i : 0..n) { yield i; half(i); } }
+int main() {
+    int t = 0;
+    for (int x : gen(3)) t += x;
+    printf("%d\n", t);
+}

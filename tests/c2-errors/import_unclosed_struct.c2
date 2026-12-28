@@ -1,0 +1,3 @@
+#import "inc/unclosed_struct"
+#import "inc/fine"
+int main() { return b_two() - 2; }

@@ -1,0 +1,1 @@
+:2: error: yield without a value: this coroutine gives 'int'

@@ -1,0 +1,93 @@
+// flags: -rpmalloc
+// c2 -rpmalloc: the program's malloc family is rpmalloc's, and blocks of the C library's go back to it
+#import "runtime"
+#include <stdlib.h>
+#include <threads.h>
+#ifndef _WIN32
+#include <stdio.h>
+long getline(char **line, size_t *cap, FILE *f);
+int posix_memalign(void **out, size_t al, size_t n);
+#endif
+#include <stdint.h>
+
+uint32_t seed = 1;
+uint32_t rnd() { seed = seed * 1103515245 + 12345; return seed >> 8; }
+
+// sizes from 1 byte to 40 MB, each block full of its own byte
+bool churn(int rounds, size_t top) {
+    static char *p[64]; static size_t n[64];
+    bool ok = true;
+    for (int i : 0..rounds) {
+        int k = rnd() % 64;
+        size_t want = 1 + (rnd() % top >> rnd() % 20);
+        if (p[k] && rnd() % 2) {
+            size_t least = n[k] < want ? n[k] : want;
+            char c = p[k][0];
+            p[k] = realloc(p[k], want);
+            if (p[k][0] != c || p[k][least - 1] != c) ok = false;
+            memset(p[k], c, want), n[k] = want;
+        } else {
+            if (p[k] && (p[k][0] != (char)k || p[k][n[k] - 1] != (char)k)) ok = false;
+            free(p[k]);
+            p[k] = i % 3 ? malloc(want) : calloc(1, want);
+            if (i % 3 == 0 && (p[k][0] || p[k][want - 1] || p[k][want / 2])) ok = false;
+            memset(p[k], k, want), n[k] = want;
+        }
+        if ((uintptr_t)p[k] % 16) ok = false;
+    }
+    for (int k : 0..64) free(p[k]), p[k] = NULL;
+    return ok;
+}
+int worker(void *arg) {
+    char **box = arg;
+    for (int i : 0..20000) {                            // blocks made here, half freed by main
+        char *q = malloc(1 + i % 500);
+        q[0] = (char)i;
+        if (i % 2) free(q); else box[i / 2] = q;
+    }
+    return 0;
+}
+int main() {
+    printf("%d %d %d\n", (int)(churn(20000, 5000)), (int)(churn(3000, 3 << 20)), (int)(churn(300, 40 << 20)));
+
+    char *cwd = getcwd(NULL, 0);                       // the C library's block: its free, its realloc
+    cwd = realloc(cwd, 5000);
+    printf("%d\n", (int)(cwd[0] != 0));
+    free(cwd);
+    free(NULL);
+    char *z = realloc(NULL, 10); strcpy(z, "from null"); printf("%s\n", z); free(z);
+
+    static char *box[4][10000];
+    thrd_t t[4];
+    for (int i : 0..4) thrd_create(&t[i], worker, box[i]);
+    for (int i : 0..4) thrd_join(t[i], NULL);
+    bool ok = true;
+    for (int i : 0..4) for (int k : 0..10000) { if (box[i][k][0] != (char)(k * 2)) ok = false; free(box[i][k]); }
+    printf("%d\n", (int)(ok));
+
+    map(string, array(int)) m;                         // the containers and allocators on top of it
+    for (int i : 0..5000) m[f"key {i % 700}"].push(i);
+    printf("%d %d\n", (int)(m.count()), (int)(m["key 5"].count()));
+    allocator a = debug_allocator(heap);
+    allocator_push(a);
+    string s = "a string of the debug allocator's, long enough";
+    s += "!";
+    allocator_pop();
+    printf("%s\n", s);
+#ifndef _WIN32
+    FILE *f = tmpfile();                               // getline grows the program's own buffer
+    for (int i : 0..500) fputc('a' + i % 26, f);
+    fputs("\nend\n", f);
+    rewind(f);
+    size_t cap = 8;
+    char *line = malloc(cap);
+    long n = getline(&line, &cap, f), n2 = getline(&line, &cap, f);
+    printf("%d %d %c\n", (int)(n), (int)(n2), line[0]);
+    free(line);
+    void *al = NULL;
+    printf("%d %d\n", (int)(posix_memalign(&al, 4096, 100)), (int)((uintptr_t)al % 4096));
+    free(al);
+#else
+    printf("%d %d %c\n", (int)(501), (int)(4), 'e'); printf("%d %d\n", (int)(0), (int)(0));
+#endif
+}

@@ -73,7 +73,22 @@ struct MIR_context {
   struct interp_ctx *interp_ctx;
   void *setjmp_addr;      /* used in interpreter to call setjmp directly not from a shim and FFI */
   void *wrapper_end_addr; /* used by generator */
+  /* C²: of a worker (_MIR_new_worker): the context whose functions it generates, and its lock */
+  MIR_context_t shared_ctx;
+  void (*shared_lock) (void *arg, int on_p);
+  void *shared_arg;
 };
+
+/* C²: what a worker shares with the others is done in the shared context, one at a time.  Inside, the context
+   is the shared one, and so a function called from there takes no lock.  */
+static MIR_context_t shared_enter (MIR_context_t ctx) {
+  if (ctx->shared_ctx == NULL) return ctx;
+  ctx->shared_lock (ctx->shared_arg, TRUE);
+  return ctx->shared_ctx;
+}
+static void shared_leave (MIR_context_t ctx) {
+  if (ctx->shared_ctx != NULL) ctx->shared_lock (ctx->shared_arg, FALSE);
+}
 
 #define error_func ctx->error_func
 #define func_redef_permission_p ctx->func_redef_permission_p
@@ -471,7 +486,7 @@ static string_t string_store (MIR_context_t ctx, VARR (string_t) * *strs,
   return string;
 }
 
-static struct string get_ctx_string (MIR_context_t ctx, MIR_str_t str) {
+static struct string get_ctx_string (MIR_context_t ctx, MIR_str_t str) { /* C²: a worker has its own */
   return string_store (ctx, &strings, &string_tab, str);
 }
 
@@ -798,6 +813,7 @@ MIR_context_t _MIR_init (MIR_alloc_t alloc, MIR_code_alloc_t code_alloc) {
   ctx->scan_ctx = NULL;
   ctx->hard_reg_ctx = NULL;
   ctx->interp_ctx = NULL;
+  ctx->shared_ctx = NULL;
 #ifndef NDEBUG
   for (MIR_insn_code_t c = 0; c < MIR_INVALID_INSN; c++) mir_assert (c == insn_descs[c].code);
 #endif
@@ -970,6 +986,44 @@ void MIR_other_finish (MIR_context_t ctx) {
 /* Free the generated machine code of CTX.  */
 void MIR_code_finish (MIR_context_t ctx) {
   if (ctx->machine_code_ctx != NULL) code_finish (ctx);
+}
+
+/* C²: a context to generate functions of SHARED (MIR_gen_init, MIR_gen, MIR_gen_finish) while others do the same with
+   other functions: what it needs for itself (instructions, the generator's data) is taken from ALLOC, only its.
+   The SHARED one must be linked up to its interfaces (MIR_link's set_interface), and nobody uses it meanwhile.  LOCK (ARG,
+   TRUE) and LOCK (ARG, FALSE) are around the little that is shared.  */
+MIR_context_t _MIR_new_worker (MIR_context_t shared, MIR_alloc_t alloc,
+                               void (*lock) (void *arg, int on_p), void *arg) {
+  MIR_context_t ctx = MIR_malloc (alloc, sizeof (struct MIR_context));
+
+  if (ctx == NULL) return NULL;
+  *ctx = *shared;
+  ctx->gen_ctx = NULL;
+  ctx->c2mir_ctx = NULL;
+  ctx->alloc = alloc;
+  ctx->shared_ctx = shared;
+  ctx->shared_lock = lock;
+  ctx->shared_arg = arg;
+  if ((ctx->string_ctx = MIR_malloc (alloc, sizeof (struct string_ctx))) == NULL) {
+    MIR_free (alloc, ctx);
+    return NULL;
+  }
+  string_init (alloc, &strings, &string_tab); /* names of its temporaries: gone with them */
+  VARR_CREATE (char, temp_string, alloc, 64);
+  VARR_CREATE (uint8_t, temp_data, alloc, 64);
+  VARR_CREATE (uint8_t, used_label_p, alloc, 64);
+  VARR_CREATE (MIR_op_t, temp_ops, alloc, 0);
+  return ctx;
+}
+
+void _MIR_finish_worker (MIR_context_t ctx) {
+  VARR_DESTROY (char, temp_string);
+  VARR_DESTROY (uint8_t, temp_data);
+  VARR_DESTROY (uint8_t, used_label_p);
+  VARR_DESTROY (MIR_op_t, temp_ops);
+  string_finish (ctx->alloc, &strings, &string_tab);
+  MIR_free (ctx->alloc, ctx->string_ctx);
+  MIR_free (ctx->alloc, ctx);
 }
 
 void MIR_finish (MIR_context_t ctx) {
@@ -1568,8 +1622,23 @@ static MIR_reg_t new_func_reg (MIR_context_t ctx, MIR_func_t func, MIR_type_t ty
   return res;
 }
 
+/* C²: FUNC's tables, which are in the shared context's memory, have no room for one more register */
+static int new_reg_grows_p (MIR_func_t func) {
+  func_regs_t func_regs = func->internal;
+#define TAB_FULL_P(tab) ((tab)->els_bound == VARR_LENGTH (HTAB_EL (size_t), (tab)->els))
+  return (VARR_LENGTH (MIR_var_t, func->vars) >= VARR_CAPACITY (MIR_var_t, func->vars)
+          || VARR_LENGTH (reg_desc_t, func_regs->reg_descs)
+               >= VARR_CAPACITY (reg_desc_t, func_regs->reg_descs)
+          || TAB_FULL_P (func_regs->name2rdn_tab) || TAB_FULL_P (func_regs->reg2rdn_tab));
+#undef TAB_FULL_P
+}
+
 MIR_reg_t MIR_new_func_reg (MIR_context_t ctx, MIR_func_t func, MIR_type_t type, const char *name) {
-  return new_func_reg (ctx, func, type, name, NULL);
+  if (ctx->shared_ctx == NULL || !new_reg_grows_p (func))
+    return new_func_reg (ctx, func, type, name, NULL);
+  MIR_reg_t res = new_func_reg (shared_enter (ctx), func, type, name, NULL);
+  shared_leave (ctx);
+  return res;
 }
 
 MIR_reg_t MIR_new_global_func_reg (MIR_context_t ctx, MIR_func_t func, MIR_type_t type,
@@ -1577,10 +1646,23 @@ MIR_reg_t MIR_new_global_func_reg (MIR_context_t ctx, MIR_func_t func, MIR_type_
   if (hard_reg_name == NULL)
     MIR_get_error_func (ctx) (MIR_hard_reg_error,
                               "global var %s should have non-null hard reg name", name);
-  return new_func_reg (ctx, func, type, name, hard_reg_name);
+  MIR_reg_t res = new_func_reg (shared_enter (ctx), func, type, name, hard_reg_name);
+  shared_leave (ctx);
+  return res;
 }
 
-static reg_desc_t *find_rd_by_name (MIR_context_t ctx MIR_UNUSED, const char *name,
+/* C²: room for one more in the function's table, which is in the shared context's memory */
+static void room_for_rd (MIR_context_t ctx, func_regs_t func_regs, reg_desc_t rd) {
+  if (ctx->shared_ctx == NULL
+      || VARR_LENGTH (reg_desc_t, func_regs->reg_descs) < VARR_CAPACITY (reg_desc_t, func_regs->reg_descs))
+    return;
+  shared_enter (ctx);
+  VARR_PUSH (reg_desc_t, func_regs->reg_descs, rd);
+  VARR_POP (reg_desc_t, func_regs->reg_descs);
+  shared_leave (ctx);
+}
+
+static reg_desc_t *find_rd_by_name (MIR_context_t ctx, const char *name,
                                     MIR_func_t func) {
   func_regs_t func_regs = func->internal;
   size_t rdn, temp_rdn;
@@ -1590,6 +1672,7 @@ static reg_desc_t *find_rd_by_name (MIR_context_t ctx MIR_UNUSED, const char *na
   rd.type = MIR_T_I64;
   rd.reg = 0; /* to eliminate warnings */
   temp_rdn = VARR_LENGTH (reg_desc_t, func_regs->reg_descs);
+  room_for_rd (ctx, func_regs, rd);
   VARR_PUSH (reg_desc_t, func_regs->reg_descs, rd);
   if (!HTAB_DO (size_t, func_regs->name2rdn_tab, temp_rdn, HTAB_FIND, rdn)) {
     VARR_POP (reg_desc_t, func_regs->reg_descs);
@@ -1608,6 +1691,7 @@ static reg_desc_t *find_rd_by_reg (MIR_context_t ctx, MIR_reg_t reg, MIR_func_t 
   rd.name = NULL;
   rd.type = MIR_T_I64; /* to eliminate warnings */
   temp_rdn = VARR_LENGTH (reg_desc_t, func_regs->reg_descs);
+  room_for_rd (ctx, func_regs, rd);
   VARR_PUSH (reg_desc_t, func_regs->reg_descs, rd);
   if (!HTAB_DO (size_t, func_regs->reg2rdn_tab, temp_rdn, HTAB_FIND, rdn)) {
     VARR_POP (reg_desc_t, func_regs->reg_descs);
@@ -2438,7 +2522,7 @@ MIR_insn_t _MIR_new_unspec_insn (MIR_context_t ctx, size_t nops, ...) {
   return new_insn (ctx, MIR_UNSPEC, nops, argp);
 }
 
-void _MIR_register_unspec_insn (MIR_context_t ctx, uint64_t code, const char *name, size_t nres,
+static void mir_register_unspec_insn_1 (MIR_context_t ctx, uint64_t code, const char *name, size_t nres,
                                 MIR_type_t *res_types, size_t nargs, int vararg_p,
                                 MIR_var_t *args) {
   MIR_proto_t proto;
@@ -2451,6 +2535,13 @@ void _MIR_register_unspec_insn (MIR_context_t ctx, uint64_t code, const char *na
   } else {
     assert (strcmp (proto->name, name) == 0);
   }
+}
+
+void _MIR_register_unspec_insn (MIR_context_t ctx, uint64_t code, const char *name, size_t nres,
+                                MIR_type_t *res_types, size_t nargs, int vararg_p,
+                                MIR_var_t *args) {
+  mir_register_unspec_insn_1 (shared_enter (ctx), code, name, nres, res_types, nargs, vararg_p, args);
+  shared_leave (ctx);
 }
 
 MIR_insn_t MIR_copy_insn (MIR_context_t ctx, MIR_insn_t insn) {
@@ -4347,14 +4438,15 @@ MIR_item_t _MIR_builtin_proto (MIR_context_t ctx, MIR_module_t module, const cha
   MIR_var_t *args = alloca (nargs * sizeof (MIR_var_t));
   MIR_item_t proto_item;
   MIR_module_t saved_module;
+  MIR_context_t worker = ctx;
 
   va_start (argp, nargs);
-  saved_module = curr_module;
   for (i = 0; i < nargs; i++) {
     args[i].type = va_arg (argp, MIR_type_t);
     args[i].name = va_arg (argp, const char *);
   }
   va_end (argp);
+  ctx = shared_enter (worker);
   name = _MIR_uniq_string (ctx, name);
   proto_item = item_tab_find (ctx, name, module);
   if (proto_item != NULL) {
@@ -4366,6 +4458,7 @@ MIR_item_t _MIR_builtin_proto (MIR_context_t ctx, MIR_module_t module, const cha
         for (i = 0; i < nargs; i++)
           if (args[i].type != VARR_GET (MIR_var_t, proto_item->u.proto->args, i).type) break;
         if (i >= nargs) {
+          shared_leave (worker);
           return proto_item;
         }
       }
@@ -4380,10 +4473,11 @@ MIR_item_t _MIR_builtin_proto (MIR_context_t ctx, MIR_module_t module, const cha
   DLIST_REMOVE (MIR_item_t, curr_module->items, proto_item);
   DLIST_PREPEND (MIR_item_t, curr_module->items, proto_item); /* make it first in the list */
   curr_module = saved_module;
+  shared_leave (worker);
   return proto_item;
 }
 
-MIR_item_t _MIR_builtin_func (MIR_context_t ctx, MIR_module_t module, const char *name,
+static MIR_item_t mir_builtin_func_1 (MIR_context_t ctx, MIR_module_t module, const char *name,
                               void *addr) {
   MIR_item_t item, ref_item;
   MIR_module_t saved_module = curr_module;
@@ -4420,6 +4514,13 @@ MIR_item_t _MIR_builtin_func (MIR_context_t ctx, MIR_module_t module, const char
     curr_module = saved_module;
   }
   return item;
+}
+
+MIR_item_t _MIR_builtin_func (MIR_context_t ctx, MIR_module_t module, const char *name,
+                              void *addr) {
+  MIR_item_t res = mir_builtin_func_1 (shared_enter (ctx), module, name, addr);
+  shared_leave (ctx);
+  return res;
 }
 
 /* New Page */
@@ -4604,13 +4705,20 @@ static uint8_t *add_code (MIR_context_t ctx MIR_UNUSED, code_holder_t *ch_ptr, c
   return mem;
 }
 
-uint8_t *_MIR_publish_code (MIR_context_t ctx, const uint8_t *code,
+static uint8_t *mir_publish_code_1 (MIR_context_t ctx, const uint8_t *code,
                             size_t code_len) { /* thread safe */
   code_holder_t *ch_ptr;
   uint8_t *res = NULL;
 
   if ((ch_ptr = get_last_code_holder (ctx, code_len)) != NULL)
     res = add_code (ctx, ch_ptr, code, code_len);
+  return res;
+}
+
+uint8_t *_MIR_publish_code (MIR_context_t ctx, const uint8_t *code,
+                            size_t code_len) { /* thread safe */
+  uint8_t * res = mir_publish_code_1 (shared_enter (ctx), code, code_len);
+  shared_leave (ctx);
   return res;
 }
 
@@ -4639,14 +4747,21 @@ void *_MIR_get_func_thunk (MIR_context_t ctx, MIR_item_t func_item) {
   return _MIR_get_thunk (ctx);
 }
 
-uint8_t *_MIR_publish_func_code (MIR_context_t ctx, MIR_item_t func_item, const uint8_t *code,
+static uint8_t *mir_publish_func_code_1 (MIR_context_t ctx, MIR_item_t func_item, const uint8_t *code,
                                  size_t code_len) {
   if (code_len > func_item->u.func->code_room) return publish_aligned_code (ctx, code, code_len);
   _MIR_change_code (ctx, func_item->addr, code, code_len);
   return func_item->addr;
 }
 
-uint8_t *_MIR_publish_code_by_addr (MIR_context_t ctx, void *addr, const uint8_t *code,
+uint8_t *_MIR_publish_func_code (MIR_context_t ctx, MIR_item_t func_item, const uint8_t *code,
+                                 size_t code_len) {
+  uint8_t * res = mir_publish_func_code_1 (shared_enter (ctx), func_item, code, code_len);
+  shared_leave (ctx);
+  return res;
+}
+
+static uint8_t *mir_publish_code_by_addr_1 (MIR_context_t ctx, void *addr, const uint8_t *code,
                                     size_t code_len) {
   code_holder_t *ch_ptr = get_last_code_holder (ctx, 0);
   uint8_t *res = NULL;
@@ -4656,7 +4771,14 @@ uint8_t *_MIR_publish_code_by_addr (MIR_context_t ctx, void *addr, const uint8_t
   return res;
 }
 
-void _MIR_change_code (MIR_context_t ctx, uint8_t *addr, const uint8_t *code,
+uint8_t *_MIR_publish_code_by_addr (MIR_context_t ctx, void *addr, const uint8_t *code,
+                                    size_t code_len) {
+  uint8_t * res = mir_publish_code_by_addr_1 (shared_enter (ctx), addr, code, code_len);
+  shared_leave (ctx);
+  return res;
+}
+
+static void mir_change_code_1 (MIR_context_t ctx, uint8_t *addr, const uint8_t *code,
                        size_t code_len) { /* thread safe */
   MIR_code_reloc_t reloc;
   size_t len, start;
@@ -4670,7 +4792,13 @@ void _MIR_change_code (MIR_context_t ctx, uint8_t *addr, const uint8_t *code,
   _MIR_flush_code_cache (addr, addr + code_len);
 }
 
-void _MIR_update_code_arr (MIR_context_t ctx, uint8_t *base, size_t nloc,
+void _MIR_change_code (MIR_context_t ctx, uint8_t *addr, const uint8_t *code,
+                       size_t code_len) { /* thread safe */
+  mir_change_code_1 (shared_enter (ctx), addr, code, code_len);
+  shared_leave (ctx);
+}
+
+static void mir_update_code_arr_1 (MIR_context_t ctx, uint8_t *base, size_t nloc,
                            const MIR_code_reloc_t *relocs) { /* thread safe */
   size_t i, len, start, max_offset = 0;
 
@@ -4682,6 +4810,12 @@ void _MIR_update_code_arr (MIR_context_t ctx, uint8_t *base, size_t nloc,
   if (!set_batch_code (ctx, base, base + max_offset + sizeof (void *), nloc, relocs, 0))
     _MIR_set_code (ctx->code_alloc, start, len, base, nloc, relocs, 0);
   _MIR_flush_code_cache (base, base + max_offset + sizeof (void *));
+}
+
+void _MIR_update_code_arr (MIR_context_t ctx, uint8_t *base, size_t nloc,
+                           const MIR_code_reloc_t *relocs) { /* thread safe */
+  mir_update_code_arr_1 (shared_enter (ctx), base, nloc, relocs);
+  shared_leave (ctx);
 }
 
 void _MIR_update_code (MIR_context_t ctx, uint8_t *base, size_t nloc, ...) { /* thread safe */
@@ -4698,10 +4832,16 @@ void _MIR_update_code (MIR_context_t ctx, uint8_t *base, size_t nloc, ...) { /* 
   _MIR_update_code_arr (ctx, base, nloc, relocs);
 }
 
-uint8_t *_MIR_get_new_code_addr (MIR_context_t ctx, size_t size) {
+static uint8_t *mir_get_new_code_addr_1 (MIR_context_t ctx, size_t size) {
   code_holder_t *ch_ptr = get_last_code_holder (ctx, size);
 
   return ch_ptr == NULL ? NULL : ch_ptr->free;
+}
+
+uint8_t *_MIR_get_new_code_addr (MIR_context_t ctx, size_t size) {
+  uint8_t * res = mir_get_new_code_addr_1 (shared_enter (ctx), size);
+  shared_leave (ctx);
+  return res;
 }
 
 static void code_init (MIR_context_t ctx) {
@@ -6471,6 +6611,7 @@ static int func_reg_p (MIR_context_t ctx MIR_UNUSED, MIR_func_t func, const char
 
   rd.name = (char *) name;
   rdn = VARR_LENGTH (reg_desc_t, func_regs->reg_descs);
+  room_for_rd (ctx, func_regs, rd);
   VARR_PUSH (reg_desc_t, func_regs->reg_descs, rd);
   res = HTAB_DO (size_t, func_regs->name2rdn_tab, rdn, HTAB_FIND, tab_rdn);
   VARR_POP (reg_desc_t, func_regs->reg_descs);

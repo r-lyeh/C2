@@ -1,0 +1,31 @@
+// a field's attributes: before its type, after its name, after its default or its bits, all the same
+#import "runtime/reflect"
+struct A {
+    [[skip]] float a = 3;
+    float b [[skip]];
+    float c [[skip]] = 3;
+    float d = 3 [[skip]];
+    float e = 3;
+    int f [[skip]] : 3;
+    int g : 3 [[skip]];
+    int h : 3;
+    int i [[skip]] = 1, j = 2, k [[skip]], l;
+    int m [[name("health")]] = 5;
+    int n = 5 [[name("mana")]];
+    [[name("gold")]] int o = 5;
+    int p [[clamp(0, 10)]] = 5;
+    int q = 5 [[clamp(0, 10)]];
+    int r [[clamp(0, 10), skip]] = 5;
+    string s [[clamp(3)]] = "abc";
+    int t [[skip]] = 1, : 0, u = 2;
+};
+int main() {
+    A x;
+    auto t = reflect(A);
+    for (int i = 0; i < t.count; i++) if (t.fields[i].flags & C2_SKIP) printf("%s ", t.fields[i].name);
+    puts("");
+    printf("%g %g %g %d %d %d %d %d %s\n", x.a, x.c, x.d, x.i, x.j, x.m, x.p, x.r, x.s.data());
+    for (int i = 0; i < t.count; i++) if (t.fields[i].flags & C2_CLAMP) printf("%s clamped ", t.fields[i].name);
+    for (int i = 0; i < t.count; i++) if (t.fields[i].key) printf("%s is %s ", t.fields[i].name, t.fields[i].key);
+    puts("");
+}

@@ -1,0 +1,15 @@
+ ms main()  trace_fields.c2:9
+ ms   step(me={id=7, kind="elf", at.x=0, at.y=0, name="Ada", tag="abcdefgh", alive=true, ptr=NULL, next=NULL}, dt=0.5)  trace_fields.c2:6
+ ms   step(me={id=8, kind="elf", at.x=0.5, at.y=0, name="Ada", tag="abcdefgh", alive=true, ptr=NULL, next=NULL}, dt=0.25)  trace_fields.c2:6
+ ms   area(v={x=2, y=3}, it=NULL)  trace_fields.c2:7
+ ms   one(x=0)  trace_fields.c2:8
+ ms   one(x=1)  trace_fields.c2:8
+ ms   one(x=2)  trace_fields.c2:8
+ ms   one(x=3)  trace_fields.c2:8
+ ms   one(x=4)  trace_fields.c2:8
+ ms   one(x=999)  trace_fields.c2:8
+ ms   one(x=5)  trace_fields.c2:8
+ ms   one(x=5)  trace_fields.c2:8
+ ms   one(x=5)  trace_fields.c2:8
+ ms   one() 47 more
+ ms   one(x=6)  trace_fields.c2:8

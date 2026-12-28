@@ -1,0 +1,48 @@
+// [[yield]]: values of every kind, helpers that yield, owners freed on break, exceptions, several coroutines at once
+struct vec2 { float x, y; };
+string words(string text) [[yield]] { for (string w : text.split(" ")) yield w + "!"; }
+vec2 path(int n) [[yield]] { for (int i : 0..n) yield {i, i * 2}; }
+array(int) rows(int n) [[yield]] { for (int i : 0..n) { array(int) r = {}; for (int k : 0..i + 1) r.push(k); yield r; } }
+const char *names() [[yield]] { yield "ann"; yield "bob"; }
+int items(array(int) xs) [[yield]] { defer puts("(done)"); for (int x : xs) { if (x < 0) return; yield x; } }
+int nested(int n) [[yield]] { for (int a : 0..n) for (int b : items({a, a + 10})) yield b; }
+void visit(closure(void(int)) f, int n) { for (int i : 0..n) f(i); }
+int via(int n) [[yield]] { visit([n](int i) { yield i * n; }, n); }
+int twice(int n) [[yield]] { void both(int k) { yield k; yield -k; } for (int i : 1..n..1) both(i); }
+struct tree { int v; tree *l, *r; };
+int tree_walk(tree *t) [[yield]] { if (!t) return; for (int v : tree_walk(t->l)) yield v; yield t->v; for (int v : t->r.walk()) yield v; }
+[[tagged]] union tok { int num; char op; };
+tok lex(const char *s) [[yield]] { for (; *s; s++) if (*s >= '0' && *s <= '9') yield {.num = *s - '0'}; else yield {.op = *s}; }
+(int, string) pairs() [[yield]] { yield (1, "one"); yield (2, "two"); }
+int main() {
+    for (string s : words("a bc def")) printf("%s ", s.data());
+    for (string s : words("x y z")) { printf("%s ", s.data()); if (s == "y!") break; }
+    puts("");
+    for (vec2 p : path(3)) printf("%g,%g ", p.x, p.y);
+    puts("");
+    for (array(int) r : rows(3)) printf("%zu ", r.count());
+    for (auto n : names()) printf("%s ", n);
+    puts("");
+    array(int) xs = {1, 2, 3, -1, 4};
+    for (int x : items(xs)) printf("%d ", x);
+    for (int x : items(xs)) { printf("%d ", x); break; }
+    puts("");
+    for (int x : nested(2)) printf("%d ", x);
+    for (int x : via(4)) printf("%d ", x);
+    for (int x : twice(3)) printf("%d ", x);
+    puts("");
+    tree a = {1}, c = {3}, b = {2, &a, &c};
+    for (int v : b.walk()) printf("%d ", v);
+    puts("");
+    for (tok t : lex("1+2")) switch (t) { case num: printf("n%d ", t.num); break; case op: printf("%c ", t.op); break; }
+    puts("");
+    for ((int, string) p : pairs()) printf("%d %s ", p._0, p._1.data());
+    puts("");
+    array(closure(bool(int *))) all = {};
+    all.push(items({7, 8})); all.push(twice(2));
+    auto same = all[0];
+    int v;
+    all[0](&v); printf("%d ", v); same(&v); printf("%d\n", v);
+    for (auto g : all) while (g(&v)) printf("%d ", v);
+    puts("");
+}

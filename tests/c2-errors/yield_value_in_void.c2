@@ -1,0 +1,4 @@
+void f(int n) [[yield]] {
+    yield n;
+}
+int main() { auto p = f(1); }

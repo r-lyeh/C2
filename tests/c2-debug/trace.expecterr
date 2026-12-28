@@ -1,0 +1,29 @@
+ ms main()  trace.c2:11
+ ms   hit(h={...}, by=3, k=1.5, hard=true, how='x')  trace.c2:5
+ ms   say(text="a \"b\"\n", s="longer than forty bytes, so the line has"...)  trace.c2:6
+ ms   gcd(a=12, b=18)  trace.c2:7
+ ms   gcd(a=18, b=12)  trace.c2:7
+ ms   gcd(a=12, b=6)  trace.c2:7
+ ms   gcd(a=6, b=0)  trace.c2:7
+ ms   risky(x=2)  trace.c2:9
+ ms   risky(x=1)  trace.c2:9
+ ms   risky(x=0)  trace.c2:9
+ ms   twice(x=3)  trace.c2:12
+ ms     many(x=3)  trace.c2:8
+ ms   steps(n=3)  trace.c2:10
+ ms   many(x=0)  trace.c2:8
+ ms   many(x=10)  trace.c2:8
+ ms   many(x=1)  trace.c2:8
+ ms   twice(x=11)  trace.c2:12
+ ms     many(x=11)  trace.c2:8
+ ms   many(x=5)  trace.c2:8
+ ms   many(x=5)  trace.c2:8
+ ms   many(x=5)  trace.c2:8
+many() 997 more
+ ms   closure(k=12)  trace.c2:20
+ ms     many(x=12)  trace.c2:8
+ ms   fib(n=3)  trace.c2:3
+ ms     fib(n=1)  trace.c2:3
+ ms   fib(n=2)  trace.c2:3
+ ms     fib(n=0)  trace.c2:3
+ ms   fib(n=1)  trace.c2:3

@@ -560,6 +560,11 @@ extern MIR_alloc_t MIR_get_alloc (MIR_context_t ctx);
    per each written piece of code.  Return the previous state.  */
 extern int MIR_set_code_batch (MIR_context_t ctx, int on_p);
 
+/* C²: contexts to generate functions of one on several threads (see mir.c) */
+extern MIR_context_t _MIR_new_worker (MIR_context_t ctx, MIR_alloc_t alloc,
+                                      void (*lock) (void *arg, int on_p), void *arg);
+extern void _MIR_finish_worker (MIR_context_t worker);
+
 extern int MIR_get_func_redef_permission_p (MIR_context_t ctx);
 extern void MIR_set_func_redef_permission (MIR_context_t ctx, int flag_p);
 

@@ -1,0 +1,8 @@
+// Two files of a program with the same struct, each from its own text: the header's here, its own in the .c
+#import "inc/units_types.c"
+#include <stdio.h>
+#include "inc/units_types.h"
+extern struct db *current;
+struct node { int a; };
+static int own(struct node *n) { return n->a; }
+int main(void) { struct node n = {5}; db *d = db_open(); void *p = d; printf("%d %d %d %d\n", db_close(d), db_close(current), own(&n), db_first(d, &n)); db_each(db_close); return p == 0; }

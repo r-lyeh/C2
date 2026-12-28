@@ -1,4 +1,4 @@
-# C² on Linux and macOS: the counterpart of make.bat.
+# C² on Linux and macOS, and on Windows with mingw's gcc: the counterpart of make.bat.
 #   make          build ./c2, unoptimized with debug symbols (-O0 -g; MIR objects are cached in .build/)
 #   make release  build ./c2, optimized without debug symbols (-O2)
 #   make clang    build with clang; make clang release, or release clang
@@ -26,6 +26,11 @@ ARGS   ?=
 IS_CLANG := $(findstring clang,$(shell $(CC) --version 2>/dev/null))
 MIRFLAGS := $(CFLAGS) -DNDEBUG -fsigned-char $(if $(IS_CLANG),,-fno-tree-sra -Wno-abi)
 LIBS     := -lm $(if $(filter Darwin,$(shell uname -s)),,-ldl -lpthread)
+ifeq ($(OS),Windows_NT)                           # mingw (MSYS2's too).  With cl: make.bat
+ifeq ($(findstring cygwin,$(shell $(CC) -dumpmachine)),)
+LIBS     := -lm -ladvapi32 -static -Wl,--stack,8388608
+endif
+endif
 OBJ      := .build/$(notdir $(CC))$(if $(filter release,$(MAKECMDGOALS)),-release)
 MIR_SRC  := $(wildcard 3rd/*.c 3rd/*.h)
 # switching between debug, release and compilers rebuilds ./c2: .build/config changes with them
@@ -34,8 +39,13 @@ $(shell mkdir -p .build; [ "`cat .build/config 2>/dev/null`" = "$(CONFIG)" ] || 
 
 all: c2
 
-c2: c2.c c2.h $(OBJ)/mir.o $(OBJ)/mir-gen.o .build/config
-	$(CC) $(CFLAGS) -DNDEBUG -o $@ c2.c $(OBJ)/mir.o $(OBJ)/mir-gen.o $(LIBS)
+c2: c2.c c2.h $(OBJ)/mir.o $(OBJ)/mir-gen.o $(OBJ)/rpmalloc.o .build/config
+	$(CC) $(CFLAGS) -DNDEBUG -DC2_RPMALLOC -o $@ c2.c $(OBJ)/mir.o $(OBJ)/mir-gen.o $(OBJ)/rpmalloc.o $(LIBS)
+
+# rpmalloc, for c2 -rpmalloc (always optimized)
+$(OBJ)/rpmalloc.o: 3rd/c2-rpmalloc.c 3rd/rpmalloc/rpmalloc.c 3rd/rpmalloc/rpmalloc.h
+	@mkdir -p $(OBJ)
+	$(CC) -O2 -DNDEBUG -c -o $@ $<
 
 c2_example: example.c c2.h $(OBJ)/mir.o $(OBJ)/mir-gen.o
 	$(CC) $(CFLAGS) -DNDEBUG -o $@ example.c $(OBJ)/mir.o $(OBJ)/mir-gen.o $(LIBS)

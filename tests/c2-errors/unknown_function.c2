@@ -1,0 +1,9 @@
+void visible(int x) { }      // (c2 -C: skipped: there the C compiler looks for it)
+float speed() {
+    float v = 5;
+    return visble(v);
+}
+int main() {
+    frobnicate(speed());
+    return 0;
+}

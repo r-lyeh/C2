@@ -1,0 +1,1 @@
+:2: error: yield with a value: this coroutine gives none (void ... [[yield]])

@@ -1,0 +1,18 @@
+// flags: --trace={}
+// (c2 -C: skipped: it traces what runs here)
+struct vec2 { float x, y; };
+struct item { int id; };
+struct player { struct { int id; const char *kind; }; vec2 at; string name; char tag[8]; bool alive; double *ptr; int bits : 3; player *next; };
+void step(player *me, float dt) { me->at.x += dt; me->id++; }
+int area(vec2 v, const item *it) { return (int)(v.x * v.y); }
+int one(int x) { return x; }
+int main() {
+    player p = {.id = 7, .kind = "elf", .name = "Ada", .tag = "abcdefgh", .alive = true};
+    step(&p, 0.5f);
+    step(&p, 0.25f);
+    area((vec2){2, 3}, NULL);
+    for (int i : 0..5) one(i);
+    one(999);
+    for (int i : 0..50) one(5);
+    one(6);
+}

@@ -1,0 +1,39 @@
+// (c ? a : b) with a and b both in memory, of one type: a method called on it, its address and a store in a field of it are those of the one
+// picked, as in C++.  Anything else is a value, as in C
+struct vec { float x, y; int n[2]; };
+struct box { vec at; array(int) all; string name; };
+void vec_move(vec *v, float d) { v->x += d; v->y += d; }
+float vec_sum(vec v) { return v.x + v.y; }
+enum Color { RED, BLUE };
+vec make(float x) { return (vec){x, x}; }
+int calls;
+bool yes() { calls++; return true; }
+
+int main() {
+    array(double) a = {}, b = {};
+    for (int i = 0; i < 5; i++) (i % 2 == 0 ? a : b).push((double)i);
+    puts(f"{a.count()} {a[2]} {b.count()} {b[1]} {(a.count() > 9 ? a : b).count()}");
+
+    vec p = {1, 1}, q = {2, 2}, r = {3, 3}, *pp = &p;
+    bool no = false;
+    (no ? p : q).x = 7;                                     // a store
+    (no ? *pp : r).n[1] += 4;
+    (yes() ? p : q).move(10);                               // a method that changes it, c read once
+    ((no ? p : no ? q : r)).y++;                            // another conditional in it
+    vec *at = &(no ? p : q);
+    at->y = 8;
+    puts(f"{p.x} {p.y}, {q.x} {q.y}, {r.x} {r.y} {r.n[1]}, {calls}");
+    puts(f"{(no ? make(1) : make(2)).sum()} {(no ? p : make(5)).sum()} {(no ? RED : BLUE)}");
+
+    box s = {}, t = {};
+    (no ? s.all : t.all).push(3);
+    (no ? s : t).name = "t's";
+    (no ? s : t).at.x = 5;
+    map(string, int) m = {}, o = {};
+    (no ? m : o).set("k", 2);
+    puts(f"{t.all[0]} {t.name} {t.at.x} {s.all.count()} {o.count()}");
+    int x = 1, y = 2;
+    *(&(no ? x : y)) = 9;
+    puts(f"{x} {y} {(no ? x : y) == 9}");
+    return 0;
+}

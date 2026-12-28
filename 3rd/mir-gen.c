@@ -219,6 +219,7 @@ DEF_VARR (MIR_op_t);
 DEF_VARR (MIR_insn_t);
 
 struct gen_ctx {
+  struct mem_groups *mem_groups; /* C²: see DSE */
   MIR_context_t ctx;
   unsigned optimize_level; /* 0: fast gen; 1: RA+combiner; >=2: full pipeline (default, levels >2
                               are the same) */
@@ -4053,14 +4054,15 @@ static int get_gvn_3usops (MIR_insn_t insn, uint32_t *p1, uint32_t *p2) {
     if ((const_p = get_gvn_3usops (insn, &p1, &p2))) val = p1 op p2; \
   } while (0)
 
-#define GVN_IOP30(op)                                          \
-  do {                                                         \
-    if (get_gvn_op (insn, 2, &val) && val != 0) GVN_IOP3 (op); \
+/* C²: a division by -1 isn't folded: the smallest number / -1 traps on x86-64, here in the compiler */
+#define GVN_IOP30(op)                                                       \
+  do {                                                                      \
+    if (get_gvn_op (insn, 2, &val) && val != 0 && val != -1) GVN_IOP3 (op); \
   } while (0)
 
 #define GVN_IOP3S0(op)                                          \
   do {                                                          \
-    if (get_gvn_op (insn, 2, &val) && val != 0) GVN_IOP3S (op); \
+    if (get_gvn_op (insn, 2, &val) && (int32_t) val != 0 && (int32_t) val != -1) GVN_IOP3S (op); \
   } while (0)
 
 #define GVN_UOP30(op)                                          \
@@ -5084,6 +5086,105 @@ static int alloca_arg_p (gen_ctx_t gen_ctx MIR_UNUSED, MIR_insn_t call_insn) {
   return FALSE;
 }
 
+/* C²: The memory locations of a function in groups, for DSE: a load makes live all it may be, and looking at each
+   of thousands of locations for each of thousands of loads was most of a big function's time.  A group: the same
+   aliases and, for those known to be in an alloca at a known displacement (exact ones), the same alloca.  */
+typedef struct {
+  MIR_alias_t alias, nonalias;
+  MIR_insn_t def_insn; /* of the exact ones, NULL for a group of others */
+  bitmap_t locs;       /* all of it */
+  uint32_t *by_disp;   /* of exact ones: by displacement */
+  size_t len;
+} mem_group_t;
+
+struct mem_groups {
+  mem_group_t *groups;
+  size_t len, size;
+  bitmap_t not_alloca; /* locations not in an alloca */
+};
+
+static int exact_mem_p (mem_attr_t *attr) {
+  return (attr->alloca_flag & MUST_ALLOCA) && attr->disp_def_p && attr->def_insn != NULL;
+}
+
+static void sort_by_disp (uint32_t *v, uint32_t *temp, size_t n, mem_attr_t *attrs) { /* merge sort */
+  size_t half = n / 2, i = 0, j = half, k = 0;
+  if (n < 2) return;
+  sort_by_disp (v, temp, half, attrs);
+  sort_by_disp (v + half, temp, n - half, attrs);
+  while (i < half || j < n)
+    temp[k++] = j >= n || (i < half && attrs[v[i]].disp <= attrs[v[j]].disp) ? v[i++] : v[j++];
+  memcpy (v, temp, n * sizeof (uint32_t));
+}
+
+static void make_mem_groups (gen_ctx_t gen_ctx) {
+  struct mem_groups *mg = gen_ctx->mem_groups = gen_malloc (gen_ctx, sizeof (struct mem_groups));
+  mem_attr_t *attrs = VARR_ADDR (mem_attr_t, mem_attrs);
+  size_t n = VARR_LENGTH (mem_attr_t, mem_attrs), g = 0;
+  uint32_t *group = gen_malloc (gen_ctx, (n + 1) * sizeof (uint32_t));
+
+  mg->groups = NULL;
+  mg->len = mg->size = 0;
+  mg->not_alloca = bitmap_create2 (gen_alloc (gen_ctx), n);
+  for (size_t i = 1; i < n; i++) {
+    MIR_insn_t def = exact_mem_p (&attrs[i]) ? attrs[i].def_insn : NULL;
+    if (!attrs[i].alloca_flag) bitmap_set_bit_p (mg->not_alloca, i);
+#define SAME_GROUP_P(G) \
+  ((G)->alias == attrs[i].alias && (G)->nonalias == attrs[i].nonalias && (G)->def_insn == def)
+    if (g >= mg->len || !SAME_GROUP_P (&mg->groups[g])) /* (mostly the last one's) */
+      for (g = 0; g < mg->len && !SAME_GROUP_P (&mg->groups[g]); g++)
+        ;
+#undef SAME_GROUP_P
+    if (g == mg->len) {
+      if (mg->len == mg->size) {
+        size_t size = mg->size == 0 ? 16 : 2 * mg->size;
+        mem_group_t *groups = gen_malloc (gen_ctx, size * sizeof (mem_group_t));
+        if (mg->len != 0) memcpy (groups, mg->groups, mg->len * sizeof (mem_group_t));
+        if (mg->groups != NULL) gen_free (gen_ctx, mg->groups);
+        mg->groups = groups;
+        mg->size = size;
+      }
+      mem_group_t *new_group = &mg->groups[mg->len++];
+      new_group->alias = attrs[i].alias;
+      new_group->nonalias = attrs[i].nonalias;
+      new_group->def_insn = def;
+      new_group->locs = bitmap_create2 (gen_alloc (gen_ctx), n);
+      new_group->by_disp = NULL;
+      new_group->len = 0;
+    }
+    bitmap_set_bit_p (mg->groups[g].locs, i);
+    mg->groups[g].len++;
+    group[i] = (uint32_t) g;
+  }
+  for (g = 0; g < mg->len; g++) {
+    mem_group_t *gr = &mg->groups[g];
+    if (gr->def_insn == NULL) continue;
+    gr->by_disp = gen_malloc (gen_ctx, gr->len * sizeof (uint32_t));
+    gr->len = 0;
+  }
+  for (size_t i = 1; i < n; i++) {
+    mem_group_t *gr = &mg->groups[group[i]];
+    if (gr->def_insn != NULL) gr->by_disp[gr->len++] = (uint32_t) i;
+  }
+  for (g = 0; g < mg->len; g++)
+    if (mg->groups[g].def_insn != NULL)
+      sort_by_disp (mg->groups[g].by_disp, group, mg->groups[g].len, attrs);
+  gen_free (gen_ctx, group);
+}
+
+static void free_mem_groups (gen_ctx_t gen_ctx) {
+  struct mem_groups *mg = gen_ctx->mem_groups;
+
+  for (size_t g = 0; g < mg->len; g++) {
+    bitmap_destroy (mg->groups[g].locs);
+    if (mg->groups[g].by_disp != NULL) gen_free (gen_ctx, mg->groups[g].by_disp);
+  }
+  if (mg->groups != NULL) gen_free (gen_ctx, mg->groups);
+  bitmap_destroy (mg->not_alloca);
+  gen_free (gen_ctx, mg);
+  gen_ctx->mem_groups = NULL;
+}
+
 static void update_call_mem_live (gen_ctx_t gen_ctx, bitmap_t mem_live, MIR_insn_t call_insn) {
   gen_assert (MIR_call_code_p (call_insn->code));
   gen_assert (call_insn->ops[0].mode == MIR_OP_REF
@@ -5091,10 +5192,7 @@ static void update_call_mem_live (gen_ctx_t gen_ctx, bitmap_t mem_live, MIR_insn
   if (full_escape_p || alloca_arg_p (gen_ctx, call_insn)) {
     bitmap_set_bit_range_p (mem_live, 1, VARR_LENGTH (mem_attr_t, mem_attrs));
   } else {
-    mem_attr_t *mem_attr_addr = VARR_ADDR (mem_attr_t, mem_attrs);
-
-    for (size_t i = 1; i < VARR_LENGTH (mem_attr_t, mem_attrs); i++)
-      if (!mem_attr_addr[i].alloca_flag) bitmap_set_bit_p (mem_live, i);
+    bitmap_add (mem_live, gen_ctx->mem_groups->not_alloca);
   }
 }
 
@@ -5126,20 +5224,33 @@ static int alloca_mem_intersect_p (gen_ctx_t gen_ctx, uint32_t nloc1, MIR_type_t
 
 static void make_live_from_mem (gen_ctx_t gen_ctx, MIR_op_t *mem_ref, bitmap_t gen, bitmap_t kill,
                                 int must_alloca_p) {
-  mem_attr_t *mem_attr_addr = VARR_ADDR (mem_attr_t, mem_attrs);
+  struct mem_groups *mg = gen_ctx->mem_groups;
+  mem_attr_t *attrs = VARR_ADDR (mem_attr_t, mem_attrs);
+  uint32_t nloc = mem_ref->u.var_mem.nloc;
+  mem_attr_t *attr = &attrs[nloc];
 
-  gen_assert (mem_ref->mode == MIR_OP_VAR_MEM);
-  for (size_t i = 1; i < VARR_LENGTH (mem_attr_t, mem_attrs); i++) {
-    if (!may_alias_p (mem_ref->u.var_mem.alias, mem_attr_addr[i].alias, mem_ref->u.var_mem.nonalias,
-                      mem_attr_addr[i].nonalias))
+  gen_assert (mem_ref->mode == MIR_OP_VAR_MEM && nloc != 0);
+  for (mem_group_t *g = mg->groups; g < mg->groups + mg->len; g++) {
+    if (!may_alias_p (mem_ref->u.var_mem.alias, g->alias, mem_ref->u.var_mem.nonalias, g->nonalias))
       continue;
-    if (must_alloca_p && (mem_attr_addr[i].alloca_flag & MUST_ALLOCA)
-        && !alloca_mem_intersect_p (gen_ctx, mem_ref->u.var_mem.nloc, mem_ref->u.var_mem.type,
-                                    (uint32_t) i, mem_attr_addr[i].type))
+    if (!must_alloca_p || g->def_insn == NULL || !attr->disp_def_p || attr->def_insn != g->def_insn) {
+      bitmap_add (gen, g->locs);
+      if (kill != NULL) bitmap_take (kill, g->locs);
       continue;
-    /* all aliased but unintersected must alloca: */
-    bitmap_set_bit_p (gen, i);
-    if (kill != NULL) bitmap_clear_bit_p (kill, i);
+    }
+    /* the same alloca: those that intersect it, none longer than 16 bytes */
+    int64_t end = attr->disp + (int64_t) _MIR_type_size (gen_ctx->ctx, mem_ref->u.var_mem.type);
+    size_t lo = 0, hi = g->len;
+    while (lo < hi) {
+      size_t mid = (lo + hi) / 2;
+      if (attrs[g->by_disp[mid]].disp <= attr->disp - 16) lo = mid + 1; else hi = mid;
+    }
+    for (; lo < g->len && attrs[g->by_disp[lo]].disp < end; lo++) {
+      uint32_t i = g->by_disp[lo];
+      if (!alloca_mem_intersect_p (gen_ctx, nloc, mem_ref->u.var_mem.type, i, attrs[i].type)) continue;
+      bitmap_set_bit_p (gen, i);
+      if (kill != NULL) bitmap_clear_bit_p (kill, i);
+    }
   }
 }
 
@@ -5222,6 +5333,7 @@ static void dse (gen_ctx_t gen_ctx) {
   bb_insn_t bb_insn, prev_bb_insn;
   bitmap_t live = temp_bitmap;
 
+  make_mem_groups (gen_ctx);
   calculate_mem_live_info (gen_ctx);
   for (bb_t bb = DLIST_HEAD (bb_t, curr_cfg->bbs); bb != NULL; bb = DLIST_NEXT (bb_t, bb)) {
     bitmap_copy (live, bb->mem_live_out);
@@ -5253,6 +5365,7 @@ static void dse (gen_ctx_t gen_ctx) {
       }
     }
   }
+  free_mem_groups (gen_ctx);
   DEBUG (1, { fprintf (debug_file, "%5ld removed dead stores\n", dead_stores_num); });
 }
 
@@ -6051,9 +6164,16 @@ struct lr_ctx {
   live_range_t free_lr_list;
   lr_bb_t free_lr_bb_list;
   int curr_point;
-  bitmap_t live_vars, referenced_vars;
+  bitmap_t live_vars;
   bitmap_t points_with_born_vars, points_with_dead_vars, points_with_born_or_dead_vars;
   VARR (live_range_t) * var_live_ranges;
+  /* C²: calls seen so far; var -> how many when it became live, and the last BB referring to it: what a set of
+     live vars walked at each call, and a set of references for each BB, said (a function with many calls and
+     temporaries: their product) */
+  int lr_calls_num, lr_bbs_num;
+  VARR (int) * var_live_calls;
+  VARR (int) * var_last_bb;
+  VARR (char) * bb_local_vars;
   VARR (int) * point_map;
 };
 
@@ -6065,11 +6185,15 @@ struct lr_ctx {
 #define free_lr_bb_list gen_ctx->lr_ctx->free_lr_bb_list
 #define curr_point gen_ctx->lr_ctx->curr_point
 #define live_vars gen_ctx->lr_ctx->live_vars
-#define referenced_vars gen_ctx->lr_ctx->referenced_vars
 #define points_with_born_vars gen_ctx->lr_ctx->points_with_born_vars
 #define points_with_dead_vars gen_ctx->lr_ctx->points_with_dead_vars
 #define points_with_born_or_dead_vars gen_ctx->lr_ctx->points_with_born_or_dead_vars
 #define var_live_ranges gen_ctx->lr_ctx->var_live_ranges
+#define lr_calls_num gen_ctx->lr_ctx->lr_calls_num
+#define lr_bbs_num gen_ctx->lr_ctx->lr_bbs_num
+#define var_live_calls gen_ctx->lr_ctx->var_live_calls
+#define var_last_bb gen_ctx->lr_ctx->var_last_bb
+#define bb_local_vars gen_ctx->lr_ctx->bb_local_vars
 #define point_map gen_ctx->lr_ctx->point_map
 
 static int var_to_scan_var (gen_ctx_t gen_ctx, MIR_reg_t var) {
@@ -6183,6 +6307,61 @@ static void set_bb_weights (gen_ctx_t gen_ctx) {
   VARR_TRUNC (bb_t, worklist, 0);
 }
 
+/* C²: Most vars of a big function are temporaries: set and used in one BB, and so live at no BB's end.  They stay
+   out of the BBs' sets, which are then as wide as the other vars need, not as the function.  bb_local_vars: for a
+   var, 0 if it isn't such a one, 1 if it is, 2 while it's live in the BB being looked at.  */
+static inline int bb_local_var_p (gen_ctx_t gen_ctx, int var) {
+  return scan_vars_num == 0 && VARR_GET (char, bb_local_vars, var) != 0;
+}
+static inline int live_gen_set (gen_ctx_t gen_ctx, bb_t bb, int var) {
+  if (!bb_local_var_p (gen_ctx, var)) return bitmap_set_bit_p (bb->live_gen, var);
+  int res = VARR_GET (char, bb_local_vars, var) == 1;
+  VARR_SET (char, bb_local_vars, var, 2);
+  return res;
+}
+static inline int live_gen_clear (gen_ctx_t gen_ctx, bb_t bb, int var) {
+  if (!bb_local_var_p (gen_ctx, var)) return bitmap_clear_bit_p (bb->live_gen, var);
+  int res = VARR_GET (char, bb_local_vars, var) == 2;
+  VARR_SET (char, bb_local_vars, var, 1);
+  return res;
+}
+static void find_bb_local_vars (gen_ctx_t gen_ctx, MIR_reg_t max_var) {
+  MIR_reg_t var;
+  int op_num;
+  insn_var_iterator_t iter;
+  bb_t bb;
+
+  if (scan_vars_num != 0) return;
+  VARR_TRUNC (char, bb_local_vars, 0);
+  VARR_TRUNC (int, var_last_bb, 0);
+  for (var = 0; var <= max_var; var++) {
+    VARR_PUSH (char, bb_local_vars, var > MAX_HARD_REG);
+    VARR_PUSH (int, var_last_bb, -1); /* here: the BB it's in */
+  }
+  for (MIR_insn_t insn = DLIST_HEAD (MIR_insn_t, curr_func_item->u.func->insns); insn != NULL;
+       insn = DLIST_NEXT (MIR_insn_t, insn)) {
+    bb = get_insn_bb (gen_ctx, insn);
+    if (insn->code == MIR_PHI) { /* its inputs are live at other BBs' ends */
+      for (size_t i = 1; i < insn->nops; i++)
+        if (insn->ops[i].mode == MIR_OP_VAR)
+          VARR_SET (char, bb_local_vars, insn->ops[i].u.var, 0);
+      var = insn->ops[0].u.var;
+      if (VARR_GET (int, var_last_bb, var) != -1) VARR_SET (char, bb_local_vars, var, 0);
+      VARR_SET (int, var_last_bb, var, (int) bb->index);
+      continue;
+    }
+    FOREACH_IN_INSN_VAR (gen_ctx, iter, insn, var, op_num) { /* not set before in this BB */
+      if (VARR_GET (int, var_last_bb, var) != (int) bb->index)
+        VARR_SET (char, bb_local_vars, var, 0);
+    }
+    FOREACH_OUT_INSN_VAR (gen_ctx, iter, insn, var, op_num) {
+      int last = VARR_GET (int, var_last_bb, var);
+      if (last != -1 && last != (int) bb->index) VARR_SET (char, bb_local_vars, var, 0);
+      VARR_SET (int, var_last_bb, var, (int) bb->index);
+    }
+  }
+}
+
 static MIR_insn_t initiate_bb_live_info (gen_ctx_t gen_ctx, MIR_insn_t bb_tail_insn, int freq_p) {
   bb_t bb = get_insn_bb (gen_ctx, bb_tail_insn);
   MIR_insn_t insn;
@@ -6207,31 +6386,31 @@ static MIR_insn_t initiate_bb_live_info (gen_ctx_t gen_ctx, MIR_insn_t bb_tail_i
       ssa_live_info_p = TRUE;
       var = insn->ops[0].u.var;
       if ((scan_var = var_to_scan_var (gen_ctx, var)) < 0) continue;
-      if (bitmap_clear_bit_p (bb->live_gen, scan_var) && optimize_level != 0)
+      if (live_gen_clear (gen_ctx, bb, scan_var) && optimize_level != 0)
         (int_var_type_p (gen_ctx, var) ? bb_int_pressure-- : bb_fp_pressure--);
-      bitmap_set_bit_p (bb->live_kill, scan_var);
+      if (!bb_local_var_p (gen_ctx, scan_var)) bitmap_set_bit_p (bb->live_kill, scan_var);
       continue;
     }
     if (MIR_call_code_p (insn->code) && scan_vars_num == 0) {
-      bitmap_ior (bb->live_kill, bb->live_kill, call_used_hard_regs[MIR_T_UNDEF]);
+      bitmap_add (bb->live_kill, call_used_hard_regs[MIR_T_UNDEF]);
       if (global_hard_regs != NULL)
         bitmap_ior_and_compl (bb->live_gen, global_hard_regs, bb->live_gen,
                               call_used_hard_regs[MIR_T_UNDEF]);
       else
-        bitmap_and_compl (bb->live_gen, bb->live_gen, call_used_hard_regs[MIR_T_UNDEF]);
+        bitmap_take (bb->live_gen, call_used_hard_regs[MIR_T_UNDEF]);
     }
     FOREACH_OUT_INSN_VAR (gen_ctx, insn_var_iter, insn, var, op_num) { /* output vars */
       if ((scan_var = var_to_scan_var (gen_ctx, var)) < 0) continue;
-      if (bitmap_clear_bit_p (bb->live_gen, scan_var) && optimize_level != 0)
+      if (live_gen_clear (gen_ctx, bb, scan_var) && optimize_level != 0)
         (int_var_type_p (gen_ctx, var) ? bb_int_pressure-- : bb_fp_pressure--);
-      bitmap_set_bit_p (bb->live_kill, scan_var);
+      if (!bb_local_var_p (gen_ctx, scan_var)) bitmap_set_bit_p (bb->live_kill, scan_var);
       if (freq_p && var > MAX_HARD_REG)
         reg_infos[var].freq
           = reg_infos[var].freq < LONG_MAX - bb_freq ? reg_infos[var].freq + bb_freq : LONG_MAX;
     }
     FOREACH_IN_INSN_VAR (gen_ctx, insn_var_iter, insn, var, op_num) { /* input vars */
       if ((scan_var = var_to_scan_var (gen_ctx, var)) < 0) continue;
-      if (bitmap_set_bit_p (bb->live_gen, scan_var) && optimize_level != 0)
+      if (live_gen_set (gen_ctx, bb, scan_var) && optimize_level != 0)
         increase_pressure (int_var_type_p (gen_ctx, var), bb, &bb_int_pressure, &bb_fp_pressure);
       if (freq_p && var > MAX_HARD_REG)
         reg_infos[var].freq
@@ -6262,9 +6441,9 @@ static MIR_insn_t initiate_bb_live_info (gen_ctx_t gen_ctx, MIR_insn_t bb_tail_i
       bitmap_t reg_args;
 
       if (optimize_level != 0)
-        bitmap_ior (bb->live_gen, bb->live_gen, ((bb_insn_t) insn->data)->call_hard_reg_args);
+        bitmap_add (bb->live_gen, ((bb_insn_t) insn->data)->call_hard_reg_args);
       else if ((reg_args = ((insn_data_t) insn->data)->u.call_hard_reg_args) != NULL)
-        bitmap_ior (bb->live_gen, bb->live_gen, reg_args);
+        bitmap_add (bb->live_gen, reg_args);
     }
   }
   return insn;
@@ -6294,6 +6473,7 @@ static void initiate_live_info (gen_ctx_t gen_ctx, int freq_p) {
   if (global_hard_regs != NULL && scan_vars_num == 0) /* exit bb */
     bitmap_copy (DLIST_EL (bb_t, curr_cfg->bbs, 1)->live_out, global_hard_regs);
   if (optimize_level != 0 && freq_p) set_bb_weights (gen_ctx);
+  find_bb_local_vars (gen_ctx, max_var);
   for (MIR_insn_t tail = DLIST_TAIL (MIR_insn_t, curr_func_item->u.func->insns); tail != NULL;)
     tail = initiate_bb_live_info (gen_ctx, tail, freq_p);
 }
@@ -6492,10 +6672,12 @@ static void finish_lrs (gen_ctx_t gen_ctx) {
 static inline int make_var_dead (gen_ctx_t gen_ctx, MIR_reg_t var, int scan_var, int point,
                                  int insn_p) {
   live_range_t lr;
-  if (insn_p && scan_vars_num == 0) bitmap_set_bit_p (referenced_vars, var);
+  if (insn_p && scan_vars_num == 0) VARR_SET (int, var_last_bb, var, lr_bbs_num);
   lr = VARR_GET (live_range_t, var_live_ranges, var);
   if (bitmap_clear_bit_p (live_vars, scan_var)) {
     lr->finish = point;
+    if (scan_vars_num == 0 && var > MAX_HARD_REG && VARR_GET (int, var_live_calls, var) != lr_calls_num)
+      bitmap_set_bit_p (curr_cfg->call_crossed_regs, var);
   } else {
     /* insn with unused result: result still needs a hard register */
     VARR_SET (live_range_t, var_live_ranges, var, create_live_range (gen_ctx, point, point, lr));
@@ -6507,8 +6689,9 @@ static inline int make_var_live (gen_ctx_t gen_ctx, MIR_reg_t var, int scan_var,
                                  int insn_p) {
   live_range_t lr;
   lr = VARR_GET (live_range_t, var_live_ranges, var);
-  if (insn_p && scan_vars_num == 0) bitmap_set_bit_p (referenced_vars, var);
+  if (insn_p && scan_vars_num == 0) VARR_SET (int, var_last_bb, var, lr_bbs_num);
   if (!bitmap_set_bit_p (live_vars, scan_var)) return FALSE;
+  if (scan_vars_num == 0) VARR_SET (int, var_live_calls, var, lr_calls_num);
   /* Always start new live range for starting living at bb end or if
      the last live range is covering a whole bb: */
   if (!insn_p || lr == NULL || lr->lr_bb != NULL
@@ -6643,8 +6826,8 @@ static void process_bb_ranges (gen_ctx_t gen_ctx, bb_t bb, MIR_insn_t start_insn
   DEBUG (2, {
     fprintf (debug_file, "  ------BB%u end: point=%d\n", (unsigned) bb->index, curr_point);
   });
-  bitmap_clear (referenced_vars);
-  bitmap_clear (live_vars);
+  gen_assert (bitmap_empty_p (live_vars)); /* (the BB before left it so) */
+  lr_bbs_num++;
   if (bb->live_out != NULL) FOREACH_BITMAP_BIT (bi, bb->live_out, nel) {
       make_var_live (gen_ctx, scan_var_to_var (gen_ctx, (int) nel), (int) nel, curr_point, FALSE);
     }
@@ -6680,13 +6863,7 @@ static void process_bb_ranges (gen_ctx_t gen_ctx, bb_t bb, MIR_insn_t start_insn
           make_var_live (gen_ctx, (MIR_reg_t) nel, (int) nel, curr_point, TRUE);
         }
       }
-      FOREACH_BITMAP_BIT (bi, live_vars, nel) {
-        MIR_reg_t live_reg;
-
-        if (nel <= MAX_HARD_REG) continue;
-        live_reg = (MIR_reg_t) nel;
-        bitmap_set_bit_p (curr_cfg->call_crossed_regs, live_reg);
-      }
+      lr_calls_num++; /* what is live here crosses the call: seen when it's dead (make_var_dead) */
     }
     if (incr_p) curr_point++;
     incr_p = FALSE;
@@ -6712,15 +6889,16 @@ static void process_bb_ranges (gen_ctx_t gen_ctx, bb_t bb, MIR_insn_t start_insn
   gen_assert (bitmap_equal_p (bb->live_in, live_vars));
   FOREACH_BITMAP_BIT (bi, bb->live_in, nel) {
     make_var_dead (gen_ctx, scan_var_to_var (gen_ctx, (int) nel), (int) nel, curr_point, FALSE);
-    if (scan_vars_num == 0 && !bitmap_bit_p (referenced_vars, nel))
+    if (scan_vars_num == 0 && VARR_GET (int, var_last_bb, nel) != lr_bbs_num)
       add_lr_bb (gen_ctx, (MIR_reg_t) nel, bb);
   }
   if (scan_vars_num == 0) { /* setup spill info for RA */
     bitmap_clear (bb->spill_gen);
     bitmap_clear (bb->spill_kill);
-    FOREACH_BITMAP_BIT (bi, referenced_vars, nel) {
-      if (nel > MAX_HARD_REG) bitmap_set_bit_p (bb->spill_kill, nel);
-    }
+#ifndef NDEBUG /* C²: only checked and printed */
+    for (nel = MAX_HARD_REG + 1; nel < VARR_LENGTH (int, var_last_bb); nel++)
+      if (VARR_GET (int, var_last_bb, nel) == lr_bbs_num) bitmap_set_bit_p (bb->spill_kill, nel);
+#endif
   }
   if (!bitmap_empty_p (bb->live_in)) curr_point++;
 }
@@ -6738,6 +6916,14 @@ static void build_live_ranges (gen_ctx_t gen_ctx) {
   max_var = get_max_var (gen_ctx);
   gen_assert (VARR_LENGTH (live_range_t, var_live_ranges) == 0);
   for (i = 0; i <= max_var; i++) VARR_PUSH (live_range_t, var_live_ranges, NULL);
+  lr_calls_num = lr_bbs_num = 0;
+  bitmap_clear (live_vars);
+  VARR_TRUNC (int, var_live_calls, 0);
+  VARR_TRUNC (int, var_last_bb, 0);
+  if (scan_vars_num == 0) {
+    for (i = 0; i <= max_var; i++) VARR_PUSH (int, var_live_calls, 0);
+    for (i = 0; i <= max_var; i++) VARR_PUSH (int, var_last_bb, 0);
+  }
   if (optimize_level == 0) {
     for (head_insn = insn = DLIST_HEAD (MIR_insn_t, curr_func_item->u.func->insns); insn != NULL;
          insn = next_insn) {
@@ -6783,7 +6969,9 @@ static void init_live_ranges (gen_ctx_t gen_ctx) {
   VARR_CREATE (live_range_t, var_live_ranges, alloc, 0);
   VARR_CREATE (int, point_map, alloc, 1024);
   live_vars = bitmap_create2 (alloc, DEFAULT_INIT_BITMAP_BITS_NUM);
-  referenced_vars = bitmap_create2 (alloc, DEFAULT_INIT_BITMAP_BITS_NUM);
+  VARR_CREATE (int, var_live_calls, alloc, 0);
+  VARR_CREATE (int, var_last_bb, alloc, 0);
+  VARR_CREATE (char, bb_local_vars, alloc, 0);
   points_with_born_vars = bitmap_create2 (alloc, DEFAULT_INIT_BITMAP_BITS_NUM);
   points_with_dead_vars = bitmap_create2 (alloc, DEFAULT_INIT_BITMAP_BITS_NUM);
   points_with_born_or_dead_vars = bitmap_create2 (alloc, DEFAULT_INIT_BITMAP_BITS_NUM);
@@ -6793,7 +6981,9 @@ static void finish_live_ranges (gen_ctx_t gen_ctx) {
   VARR_DESTROY (live_range_t, var_live_ranges);
   VARR_DESTROY (int, point_map);
   bitmap_destroy (live_vars);
-  bitmap_destroy (referenced_vars);
+  VARR_DESTROY (int, var_live_calls);
+  VARR_DESTROY (int, var_last_bb);
+  VARR_DESTROY (char, bb_local_vars);
   bitmap_destroy (points_with_born_vars);
   bitmap_destroy (points_with_dead_vars);
   bitmap_destroy (points_with_born_or_dead_vars);
@@ -7510,7 +7700,15 @@ struct ra_ctx {
   MIR_reg_t start_mem_loc;
   VARR (MIR_reg_t) * reg_renumber;
   VARR (allocno_info_t) * sorted_regs;
-  VARR (bitmap_t) * used_locs, *busy_used_locs; /* indexed by bb or point */
+  VARR (bitmap_t) * used_locs; /* indexed by point: its stack slots */
+  /* C²: its hard regs, HARD_REG_WORDS for a point: [0] the used ones, [1] those that no live range gap can give
+     back.  And the same for each block of LOCS_BLOCK points: used somewhere in it.  */
+  VARR (bitmap_el_t) * point_regs[2], *block_regs[2];
+  /* Stack slots by blocks: used somewhere in the block; used in all of it (then not said
+     again in used_locs of its points) */
+  VARR (bitmap_t) * slots_somewhere, *slots_throughout;
+  bitmap_el_t alloc_hard_regs[MIR_T_BOUND][MAX_HARD_REG / BITMAP_WORD_BITS + 1]; /* those a type may get */
+  char alloc_hard_regs_p[MIR_T_BOUND];                                          /* it's set */
   VARR (bitmap_t) * var_bbs;
   VARR (lr_gap_t) * spill_gaps, *curr_gaps; /* used to find live ranges to spill */
   bitmap_t lr_gap_bitmaps[MAX_HARD_REG + 1];
@@ -7528,7 +7726,12 @@ struct ra_ctx {
 #define reg_renumber gen_ctx->ra_ctx->reg_renumber
 #define sorted_regs gen_ctx->ra_ctx->sorted_regs
 #define used_locs gen_ctx->ra_ctx->used_locs
-#define busy_used_locs gen_ctx->ra_ctx->busy_used_locs
+#define slots_somewhere gen_ctx->ra_ctx->slots_somewhere
+#define slots_throughout gen_ctx->ra_ctx->slots_throughout
+#define alloc_hard_regs gen_ctx->ra_ctx->alloc_hard_regs
+#define alloc_hard_regs_p gen_ctx->ra_ctx->alloc_hard_regs_p
+#define point_regs gen_ctx->ra_ctx->point_regs
+#define block_regs gen_ctx->ra_ctx->block_regs
 #define var_bbs gen_ctx->ra_ctx->var_bbs
 #define spill_gaps gen_ctx->ra_ctx->spill_gaps
 #define curr_gaps gen_ctx->ra_ctx->curr_gaps
@@ -7622,6 +7825,48 @@ static int allocno_info_compare_func (const void *a1, const void *a2) {
   return reg1 < reg2 ? -1 : 1; /* make sort stable */
 }
 
+#define LOCS_BLOCK 64 /* points */
+#define HARD_REG_WORDS (MAX_HARD_REG / BITMAP_WORD_BITS + 1)
+
+/* C²: hard reg HR is used (SET_P) or not from point FROM to TO, in point_regs[W] */
+static void mark_range_reg (gen_ctx_t gen_ctx, int w, int from, int to, MIR_reg_t hr, int set_p) {
+  bitmap_el_t bit = (bitmap_el_t) 1 << hr % BITMAP_WORD_BITS;
+  bitmap_el_t *points = VARR_ADDR (bitmap_el_t, point_regs[w]) + hr / BITMAP_WORD_BITS;
+  bitmap_el_t *blocks = VARR_ADDR (bitmap_el_t, block_regs[w]) + hr / BITMAP_WORD_BITS;
+  int j, b;
+
+  if (from > to) return;
+  if (set_p) {
+    for (j = from; j <= to; j++) points[(size_t) j * HARD_REG_WORDS] |= bit;
+    for (b = from / LOCS_BLOCK; b <= to / LOCS_BLOCK; b++) blocks[(size_t) b * HARD_REG_WORDS] |= bit;
+    return;
+  }
+  for (j = from; j <= to; j++) points[(size_t) j * HARD_REG_WORDS] &= ~bit;
+  for (b = from / LOCS_BLOCK; b <= to / LOCS_BLOCK; b++) {
+    bitmap_el_t left = 0;
+    for (j = b * LOCS_BLOCK; j < (b + 1) * LOCS_BLOCK && j <= curr_point; j++)
+      left |= points[(size_t) j * HARD_REG_WORDS] & bit;
+    if (left == 0) blocks[(size_t) b * HARD_REG_WORDS] &= ~bit;
+  }
+}
+
+static int range_reg_free_p (gen_ctx_t gen_ctx, int w, int from, int to, MIR_reg_t hr) {
+  bitmap_el_t bit = (bitmap_el_t) 1 << hr % BITMAP_WORD_BITS;
+  bitmap_el_t *points = VARR_ADDR (bitmap_el_t, point_regs[w]) + hr / BITMAP_WORD_BITS;
+  bitmap_el_t *blocks = VARR_ADDR (bitmap_el_t, block_regs[w]) + hr / BITMAP_WORD_BITS;
+
+  for (int b = from / LOCS_BLOCK; b <= to / LOCS_BLOCK; b++) {
+    int start = b * LOCS_BLOCK, finish = start + LOCS_BLOCK - 1;
+    if ((blocks[(size_t) b * HARD_REG_WORDS] & bit) == 0) continue;
+    if (from <= start && finish <= to) return FALSE;
+    if (start < from) start = from;
+    if (finish > to) finish = to;
+    for (int j = start; j <= finish; j++)
+      if ((points[(size_t) j * HARD_REG_WORDS] & bit) != 0) return FALSE;
+  }
+  return TRUE;
+}
+
 static int hreg_in_bitmap_p (int hreg, MIR_type_t type, int nregs, bitmap_t bm) {
   for (int i = 0; i < nregs; i++)
     if (bitmap_bit_p (bm, target_nth_loc (hreg, type, i))) return TRUE;
@@ -7656,17 +7901,14 @@ static MIR_reg_t get_hard_reg (gen_ctx_t gen_ctx, MIR_reg_t type, bitmap_t confl
   return best_hreg;
 }
 
-static int available_hreg_p (int hreg, MIR_reg_t type, int nregs, bitmap_t *conflict_locs,
+static int available_hreg_p (gen_ctx_t gen_ctx, int hreg, MIR_reg_t type, int nregs, int w,
                              live_range_t lr) {
-  for (int j = lr->start; j <= lr->finish; j++) {
-    if (bitmap_bit_p (conflict_locs[j], hreg)) return FALSE;
-    if (nregs > 1) {
-      if (target_nth_loc (hreg, type, nregs - 1) > MAX_HARD_REG) return FALSE;
-      for (int k = nregs - 1; k > 0; k--) {
-        MIR_reg_t curr_hreg = target_nth_loc (hreg, type, k);
-        if (bitmap_bit_p (conflict_locs[j], curr_hreg)) return FALSE;
-      }
-    }
+  if (!range_reg_free_p (gen_ctx, w, lr->start, lr->finish, hreg)) return FALSE;
+  if (nregs > 1) {
+    if (target_nth_loc (hreg, type, nregs - 1) > MAX_HARD_REG) return FALSE;
+    for (int k = nregs - 1; k > 0; k--)
+      if (!range_reg_free_p (gen_ctx, w, lr->start, lr->finish, target_nth_loc (hreg, type, k)))
+        return FALSE;
   }
   return TRUE;
 }
@@ -7742,8 +7984,6 @@ static MIR_reg_t get_hard_reg_with_split (gen_ctx_t gen_ctx, MIR_reg_t reg, MIR_
   long profit, cost, best_profit = 0;
   int clobbered_p, best_saved_p = FALSE;
   live_range_t lr;
-  bitmap_t *all_locs = VARR_ADDR (bitmap_t, used_locs);
-  bitmap_t *busy_locs = VARR_ADDR (bitmap_t, busy_used_locs);
   VARR (lr_gap_t) * temp_gaps;
   for (n = 0; n <= MAX_HARD_REG; n++) {
 #ifdef TARGET_HARD_REG_ALLOC_ORDER
@@ -7764,8 +8004,8 @@ static MIR_reg_t get_hard_reg_with_split (gen_ctx_t gen_ctx, MIR_reg_t reg, MIR_
     profit = curr_reg_infos[reg].freq;
     gap_size = 0;
     for (lr = start_lr; lr != NULL; lr = lr->next) {
-      if (available_hreg_p (hreg, type, nregs, all_locs, lr)) {
-      } else if (available_hreg_p (hreg, type, nregs, busy_locs, lr)) {
+      if (available_hreg_p (gen_ctx, hreg, type, nregs, 0, lr)) {
+      } else if (available_hreg_p (gen_ctx, hreg, type, nregs, 1, lr)) {
         /* spill other pseudo regs in their gap */
         find_lr_gaps (gen_ctx, lr, hreg, type, nregs, &cost, curr_gaps);
         profit -= cost;
@@ -7824,11 +8064,103 @@ static MIR_reg_t get_stack_loc (gen_ctx_t gen_ctx, MIR_reg_t start_loc, MIR_type
     if (k < slots_num) continue;
     if ((loc - MAX_HARD_REG - 1) % slots_num != 0)
       continue; /* we align stack slots according to the type size */
-    if (best_loc == MIR_NON_VAR) best_loc = loc;
+    best_loc = loc;
+    break;
   }
   if (best_loc == MIR_NON_VAR) best_loc = get_new_stack_slot (gen_ctx, type, &slots_num);
   *slots_num_ref = slots_num;
   return best_loc;
+}
+
+/* C²: What is used where a pseudo lives.  A long live range over many points, each with a set as wide as the function's
+   stack slots, was most of the time of a big function with structs passed by value: their addresses live long.
+   So, apart: the hard regs, a word or two of each point's set, and only until none is left for the type; and
+   for a pseudo that goes to the stack, the slots, by blocks of points.  */
+static void add_range_hard_regs (gen_ctx_t gen_ctx, live_range_t lr, MIR_type_t type, bitmap_t locs) {
+  bitmap_el_t used[HARD_REG_WORDS] = {0}, *all = alloc_hard_regs[type];
+  int i, j, left_p = TRUE;
+
+  if (!alloc_hard_regs_p[type]) {
+    alloc_hard_regs_p[type] = TRUE;
+    for (i = 0; i <= MAX_HARD_REG; i++)
+      if (target_hard_reg_type_ok_p (i, type) && !target_fixed_hard_reg_p (i))
+        all[i / BITMAP_WORD_BITS] |= (bitmap_el_t) 1 << i % BITMAP_WORD_BITS;
+  }
+  for (; lr != NULL && left_p; lr = lr->next)
+    for (j = lr->start; j <= lr->finish && left_p;) {
+      bitmap_el_t *regs;
+      if (j % LOCS_BLOCK == 0 && lr->finish - j >= LOCS_BLOCK - 1) {
+        regs = VARR_ADDR (bitmap_el_t, block_regs[0]) + (size_t) (j / LOCS_BLOCK) * HARD_REG_WORDS;
+        j += LOCS_BLOCK;
+      } else {
+        regs = VARR_ADDR (bitmap_el_t, point_regs[0]) + (size_t) j * HARD_REG_WORDS;
+        j++;
+      }
+      for (left_p = FALSE, i = 0; i < HARD_REG_WORDS; i++) {
+        used[i] |= regs[i];
+        if ((all[i] & ~used[i]) != 0) left_p = TRUE;
+      }
+    }
+  bitmap_expand (locs, HARD_REG_WORDS * BITMAP_WORD_BITS);
+  for (i = 0; i < HARD_REG_WORDS; i++) locs->varr[i] |= used[i];
+}
+
+static void add_range_slots (gen_ctx_t gen_ctx, live_range_t lr, bitmap_t locs) {
+  bitmap_t *used_locs_addr = VARR_ADDR (bitmap_t, used_locs);
+
+  for (; lr != NULL; lr = lr->next)
+    for (int j = lr->start, block = -1; j <= lr->finish; j++) {
+      if (j % LOCS_BLOCK == 0 && lr->finish - j >= LOCS_BLOCK - 1) {
+        bitmap_add (locs, VARR_GET (bitmap_t, slots_somewhere, j / LOCS_BLOCK));
+        j += LOCS_BLOCK - 1;
+        continue;
+      }
+      if (block != j / LOCS_BLOCK)
+        bitmap_add (locs, VARR_GET (bitmap_t, slots_throughout, block = j / LOCS_BLOCK));
+      bitmap_add (locs, used_locs_addr[j]);
+    }
+}
+
+static void take_range_slot (gen_ctx_t gen_ctx, live_range_t lr, MIR_reg_t slot) {
+  bitmap_t *used_locs_addr = VARR_ADDR (bitmap_t, used_locs);
+
+  for (; lr != NULL; lr = lr->next)
+    for (int j = lr->start, block = -1; j <= lr->finish; j++) {
+      if (block != j / LOCS_BLOCK)
+        bitmap_set_bit_p (VARR_GET (bitmap_t, slots_somewhere, block = j / LOCS_BLOCK), slot);
+      if (j % LOCS_BLOCK == 0 && lr->finish - j >= LOCS_BLOCK - 1) {
+        bitmap_set_bit_p (VARR_GET (bitmap_t, slots_throughout, j / LOCS_BLOCK), slot);
+        j += LOCS_BLOCK - 1;
+      } else {
+        bitmap_set_bit_p (used_locs_addr[j], slot);
+      }
+    }
+}
+
+static void start_locs (gen_ctx_t gen_ctx, int points, bitmap_t global_hard_regs) {
+  size_t n = (size_t) points / LOCS_BLOCK + 1;
+
+  for (size_t i = 0; i < n && i < VARR_LENGTH (bitmap_t, slots_somewhere); i++) {
+    bitmap_clear (VARR_GET (bitmap_t, slots_somewhere, i));
+    bitmap_clear (VARR_GET (bitmap_t, slots_throughout, i));
+  }
+  while (VARR_LENGTH (bitmap_t, slots_somewhere) < n) {
+    bitmap_t bm = bitmap_create2 (gen_alloc (gen_ctx), MAX_HARD_REG + 1);
+    VARR_PUSH (bitmap_t, slots_somewhere, bm);
+    bm = bitmap_create2 (gen_alloc (gen_ctx), MAX_HARD_REG + 1);
+    VARR_PUSH (bitmap_t, slots_throughout, bm);
+  }
+  for (int w = 0; w < 2; w++)
+    for (int block_p = 0; block_p < 2; block_p++) {
+      VARR (bitmap_el_t) *regs = block_p ? block_regs[w] : point_regs[w];
+      size_t len = (block_p ? n : (size_t) points + 1) * HARD_REG_WORDS;
+      VARR_EXPAND (bitmap_el_t, regs, len);
+      regs->els_num = len;
+      memset (regs->varr, 0, len * sizeof (bitmap_el_t));
+    }
+  for (MIR_reg_t hr = 0; global_hard_regs != NULL && hr <= MAX_HARD_REG; hr++)
+    if (bitmap_bit_p (global_hard_regs, hr))
+      for (int w = 0; w < 2; w++) mark_range_reg (gen_ctx, w, 0, points, hr, TRUE);
 }
 
 #define ONLY_SIMPLIFIED_RA FALSE
@@ -7843,7 +8175,6 @@ static void assign (gen_ctx_t gen_ctx) {
   live_range_t start_lr, lr;
   bitmap_t bm;
   size_t length;
-  bitmap_t *used_locs_addr, *busy_used_locs_addr;
   allocno_info_t allocno_info;
   MIR_func_t func = curr_func_item->u.func;
   bitmap_t global_hard_regs = _MIR_get_module_global_var_hard_regs (ctx, curr_func_item->module);
@@ -7852,6 +8183,7 @@ static void assign (gen_ctx_t gen_ctx) {
   bitmap_t conflict_locs = conflict_locs1, spill_lr_starts = temp_bitmap2;
 
   func_stack_slots_num = 0;
+  start_locs (gen_ctx, curr_point, global_hard_regs);
   curr_reg_infos = VARR_ADDR (reg_info_t, curr_cfg->reg_info);
   VARR_TRUNC (MIR_reg_t, reg_renumber, 0);
   for (i = 0; i <= max_var; i++) {
@@ -7882,37 +8214,19 @@ static void assign (gen_ctx_t gen_ctx) {
     curr_reg_infos[reg].live_length = length;
   }
   for (int n = 0; n <= curr_point && n < (int) VARR_LENGTH (bitmap_t, used_locs); n++)
-    if (global_hard_regs == NULL) {
-      bitmap_clear (VARR_GET (bitmap_t, used_locs, n));
-      if (!simplified_p) bitmap_clear (VARR_GET (bitmap_t, busy_used_locs, n));
-    } else {
-      bitmap_copy (VARR_GET (bitmap_t, used_locs, n), global_hard_regs);
-      if (!simplified_p) bitmap_copy (VARR_GET (bitmap_t, busy_used_locs, n), global_hard_regs);
-    }
+    bitmap_clear (VARR_GET (bitmap_t, used_locs, n));
   while ((int) VARR_LENGTH (bitmap_t, used_locs) <= curr_point) {
     bm = bitmap_create2 (alloc, MAX_HARD_REG + 1);
-    if (global_hard_regs != NULL) bitmap_copy (bm, global_hard_regs);
     VARR_PUSH (bitmap_t, used_locs, bm);
-    /* Keep busy_used_locs in sync with used_locs even for the simplified
-       RA: simplified_p can vary per function (e.g. functions with
-       indirect jumps), and a later function using the full RA clears
-       busy_used_locs entries up to the shared used_locs length. */
-    bm = bitmap_create2 (alloc, MAX_HARD_REG + 1);
-    if (global_hard_regs != NULL) bitmap_copy (bm, global_hard_regs);
-    VARR_PUSH (bitmap_t, busy_used_locs, bm);
   }
   nregs = (int) VARR_LENGTH (allocno_info_t, sorted_regs);
   qsort (VARR_ADDR (allocno_info_t, sorted_regs), nregs, sizeof (allocno_info_t),
          allocno_info_compare_func);
-  used_locs_addr = VARR_ADDR (bitmap_t, used_locs);
-  busy_used_locs_addr = VARR_ADDR (bitmap_t, busy_used_locs);
   /* Mark ranges used by hard regs for pseudo reg splitting: */
   for (i = 0; i <= MAX_HARD_REG; i++) {
     for (lr = VARR_GET (live_range_t, var_live_ranges, i); lr != NULL; lr = lr->next)
-      for (j = lr->start; j <= lr->finish; j++) {
-        bitmap_set_bit_p (used_locs_addr[j], i);
-        if (!simplified_p) bitmap_set_bit_p (busy_used_locs_addr[j], i);
-      }
+      for (j = 0; j < (simplified_p ? 1 : 2); j++)
+        mark_range_reg (gen_ctx, j, lr->start, lr->finish, i, TRUE);
   }
   bitmap_clear (func_used_hard_regs);
   if (!simplified_p) HTAB_CLEAR (lr_gap_t, lr_gap_tab);
@@ -7928,8 +8242,7 @@ static void assign (gen_ctx_t gen_ctx) {
       VARR_SET (MIR_reg_t, reg_renumber, reg, hard_reg);
 #ifndef NDEBUG
       for (lr = VARR_GET (live_range_t, var_live_ranges, reg); lr != NULL; lr = lr->next)
-        for (j = lr->start; j <= lr->finish; j++)
-          gen_assert (bitmap_bit_p (used_locs_addr[j], hard_reg));
+        gen_assert (!range_reg_free_p (gen_ctx, 0, lr->start, lr->finish, hard_reg));
 #endif
       if (hard_reg_name == NULL) setup_used_hard_regs (gen_ctx, type, hard_reg);
       DEBUG (2, {
@@ -7942,10 +8255,7 @@ static void assign (gen_ctx_t gen_ctx) {
     var = reg;
     if ((start_lr = VARR_GET (live_range_t, var_live_ranges, var)) == NULL) continue;
     bitmap_clear (conflict_locs);
-    for (lr = start_lr; lr != NULL; lr = lr->next) {
-      for (j = lr->start; j <= lr->finish; j++)
-        bitmap_ior (conflict_locs, conflict_locs, used_locs_addr[j]);
-    }
+    add_range_hard_regs (gen_ctx, start_lr, type, conflict_locs);
     msg = "";
     VARR_TRUNC (lr_gap_t, spill_gaps, 0);
     if ((best_loc = get_hard_reg (gen_ctx, type, conflict_locs)) != MIR_NON_VAR) {
@@ -7957,6 +8267,7 @@ static void assign (gen_ctx_t gen_ctx) {
       setup_used_hard_regs (gen_ctx, type, best_loc);
       msg = "(with splitting live ranges)";
     } else {
+      add_range_slots (gen_ctx, start_lr, conflict_locs);
       best_loc = get_stack_loc (gen_ctx, start_mem_loc, type, conflict_locs, &slots_num);
     }
     DEBUG (2, {
@@ -7983,24 +8294,26 @@ static void assign (gen_ctx_t gen_ctx) {
       for (k = 0; k < slots_num; k++) {
         MIR_reg_t curr_hr = target_nth_loc (lr_gap.hreg, lr_gap.type, k);
         delete_lr_gap (gen_ctx, curr_hr, lr_gap.lr);
-        for (j = lr_gap.lr->start; j <= lr_gap.lr->finish; j++)
-          bitmap_clear_bit_p (used_locs_addr[j], curr_hr);
+        mark_range_reg (gen_ctx, 0, lr_gap.lr->start, lr_gap.lr->finish, curr_hr, FALSE);
       }
     }
     VARR_SET (MIR_reg_t, reg_renumber, reg, best_loc);
     slots_num = target_locs_num (best_loc, type);
-    simple_loc_update_p = simplified_p || best_loc > MAX_HARD_REG;
+    if (best_loc > MAX_HARD_REG) {
+      for (k = 0; k < slots_num; k++)
+        take_range_slot (gen_ctx, start_lr, target_nth_loc (best_loc, type, k));
+      continue;
+    }
+    simple_loc_update_p = simplified_p;
     for (lr = VARR_GET (live_range_t, var_live_ranges, var); lr != NULL; lr = lr->next) {
       if ((reserve_p = simple_loc_update_p || !bitmap_bit_p (spill_lr_starts, lr->start))) {
-        for (j = lr->start; j <= lr->finish; j++)
-          for (k = 0; k < slots_num; k++)
-            bitmap_set_bit_p (used_locs_addr[j], target_nth_loc (best_loc, type, k));
+        for (k = 0; k < slots_num; k++)
+          mark_range_reg (gen_ctx, 0, lr->start, lr->finish, target_nth_loc (best_loc, type, k), TRUE);
       }
       if (simple_loc_update_p) continue;
       if (lr->lr_bb == NULL) {
-        for (j = lr->start; j <= lr->finish; j++)
-          for (k = 0; k < slots_num; k++)
-            bitmap_set_bit_p (busy_used_locs_addr[j], target_nth_loc (best_loc, type, k));
+        for (k = 0; k < slots_num; k++)
+          mark_range_reg (gen_ctx, 1, lr->start, lr->finish, target_nth_loc (best_loc, type, k), TRUE);
       } else if (reserve_p) {
         for (k = 0; k < slots_num; k++) {
           MIR_reg_t hr = target_nth_loc (best_loc, type, k);
@@ -8154,23 +8467,18 @@ static int get_spill_mem_loc (gen_ctx_t gen_ctx, MIR_reg_t reg) {
   MIR_reg_t var, slot;
   live_range_t lr;
   bitmap_t conflict_locs = conflict_locs1;
-  bitmap_t *used_locs_addr = VARR_ADDR (bitmap_t, used_locs);
   spill_cache_el_t *spill_cache_addr = VARR_ADDR (spill_cache_el_t, spill_cache);
   gen_assert (reg != MIR_NON_VAR && reg < VARR_LENGTH (spill_cache_el_t, spill_cache));
   if (spill_cache_addr[reg].age == spill_cache_age) return spill_cache_addr[reg].slot;
   bitmap_clear (conflict_locs);
   var = reg;
-  for (lr = VARR_GET (live_range_t, var_live_ranges, var); lr != NULL; lr = lr->next)
-    for (int j = lr->start; j <= lr->finish; j++)
-      bitmap_ior (conflict_locs, conflict_locs, used_locs_addr[j]);
+  lr = VARR_GET (live_range_t, var_live_ranges, var);
+  add_range_slots (gen_ctx, lr, conflict_locs);
   type = MIR_reg_type (ctx, reg - MAX_HARD_REG, curr_func_item->u.func);
   spill_cache_addr[reg].slot = slot
     = get_stack_loc (gen_ctx, start_mem_loc, type, conflict_locs, &slots_num);
   spill_cache_addr[reg].age = spill_cache_age;
-  for (lr = VARR_GET (live_range_t, var_live_ranges, var); lr != NULL; lr = lr->next)
-    for (int j = lr->start; j <= lr->finish; j++)
-      for (int k = 0; k < slots_num; k++)
-        bitmap_set_bit_p (used_locs_addr[j], target_nth_loc (slot, type, k));
+  for (int k = 0; k < slots_num; k++) take_range_slot (gen_ctx, lr, target_nth_loc (slot, type, k));
   return slot;
 }
 
@@ -8247,7 +8555,10 @@ static int try_spilled_reg_mem (gen_ctx_t gen_ctx, MIR_insn_t insn, int nop, MIR
   MIR_op_t *op = &insn->ops[nop];
   MIR_type_t type = MIR_reg_type (ctx, op->u.var - MAX_HARD_REG, curr_func_item->u.func);
   MIR_disp_t offset = target_get_stack_slot_offset (gen_ctx, type, loc - MAX_HARD_REG - 1);
-  if (!target_valid_mem_offset_p (gen_ctx, type, offset)) return FALSE;
+#ifdef TARGET_SEL_FROM_FRAME /* C²: at any offset */
+  if (!(insn->code >= MIR_SELLT && insn->code <= MIR_SELEQS))
+#endif
+    if (!target_valid_mem_offset_p (gen_ctx, type, offset)) return FALSE;
   MIR_reg_t reg = op->u.var;
   MIR_op_t saved_op = *op;
   MIR_op_t mem_op = _MIR_new_var_mem_op (ctx, type, offset, base_reg, MIR_NON_VAR, 0);
@@ -8429,9 +8740,13 @@ static int rewrite_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, MIR_reg_t base_reg,
     }
   }
   if (insn->code >= MIR_SELLT && insn->code <= MIR_SELEQS) { /* C²: four values, and two registers
-       to load them into: op2 and one of op3, op4 are used from memory where the target can */
+       to load them into: op2 and one of op3, op4 are used from memory (ARM64: op1 and op2) */
     rld_in_num = 0;
+#ifdef TARGET_SEL_FROM_FRAME
+    for (i = 1; i < nops; i++) {
+#else
     for (i = 2; i < nops; i++) {
+#endif
       op = &insn->ops[i];
       if (op->mode != MIR_OP_VAR || op->u.var <= MAX_HARD_REG) continue;
       MIR_reg_t loc = VARR_GET (MIR_reg_t, reg_renumber, op->u.var);
@@ -8855,7 +9170,14 @@ static void init_ra (gen_ctx_t gen_ctx) {
   VARR_CREATE (MIR_reg_t, reg_renumber, alloc, 0);
   VARR_CREATE (allocno_info_t, sorted_regs, alloc, 0);
   VARR_CREATE (bitmap_t, used_locs, alloc, 0);
-  VARR_CREATE (bitmap_t, busy_used_locs, alloc, 0);
+  VARR_CREATE (bitmap_t, slots_somewhere, alloc, 0);
+  VARR_CREATE (bitmap_t, slots_throughout, alloc, 0);
+  memset (alloc_hard_regs, 0, sizeof (alloc_hard_regs));
+  memset (alloc_hard_regs_p, 0, sizeof (alloc_hard_regs_p));
+  for (int w = 0; w < 2; w++) {
+    VARR_CREATE (bitmap_el_t, point_regs[w], alloc, 0);
+    VARR_CREATE (bitmap_el_t, block_regs[w], alloc, 0);
+  }
   VARR_CREATE (bitmap_t, var_bbs, alloc, 0);
   VARR_CREATE (lr_gap_t, spill_gaps, alloc, 0);
   VARR_CREATE (lr_gap_t, curr_gaps, alloc, 0);
@@ -8871,9 +9193,16 @@ static void finish_ra (gen_ctx_t gen_ctx) {
   VARR_DESTROY (allocno_info_t, sorted_regs);
   while (VARR_LENGTH (bitmap_t, used_locs) != 0) bitmap_destroy (VARR_POP (bitmap_t, used_locs));
   VARR_DESTROY (bitmap_t, used_locs);
-  while (VARR_LENGTH (bitmap_t, busy_used_locs) != 0)
-    bitmap_destroy (VARR_POP (bitmap_t, busy_used_locs));
-  VARR_DESTROY (bitmap_t, busy_used_locs);
+  while (VARR_LENGTH (bitmap_t, slots_somewhere) != 0) {
+    bitmap_destroy (VARR_POP (bitmap_t, slots_somewhere));
+    bitmap_destroy (VARR_POP (bitmap_t, slots_throughout));
+  }
+  VARR_DESTROY (bitmap_t, slots_somewhere);
+  VARR_DESTROY (bitmap_t, slots_throughout);
+  for (int w = 0; w < 2; w++) {
+    VARR_DESTROY (bitmap_el_t, point_regs[w]);
+    VARR_DESTROY (bitmap_el_t, block_regs[w]);
+  }
   while (VARR_LENGTH (bitmap_t, var_bbs) != 0) bitmap_destroy (VARR_POP (bitmap_t, var_bbs));
   VARR_DESTROY (bitmap_t, var_bbs);
   VARR_DESTROY (lr_gap_t, spill_gaps);
@@ -10245,12 +10574,38 @@ static void generate_func_and_redirect (MIR_context_t ctx, MIR_item_t func_item,
   _MIR_redirect_thunk (ctx, func_item->addr, addr);
 }
 
-static void *generate_func_and_redirect_to_func_code (MIR_context_t ctx, MIR_item_t func_item) {
-  int batch_p = MIR_set_code_batch (ctx, TRUE);
+/* c2: a function's first call can come from any thread (an audio library's callback), and from two at once: one thread
+   generates at a time, and the other finds the code made */
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+static SRWLOCK lazy_mutex = SRWLOCK_INIT;
+#define LAZY_LOCK() AcquireSRWLockExclusive (&lazy_mutex)
+#define LAZY_UNLOCK() ReleaseSRWLockExclusive (&lazy_mutex)
+#elif defined(__EMSCRIPTEN__)
+#define LAZY_LOCK() ((void) 0)
+#define LAZY_UNLOCK() ((void) 0)
+#else
+#include <pthread.h>
+static pthread_mutex_t lazy_mutex = PTHREAD_MUTEX_INITIALIZER;
+#define LAZY_LOCK() pthread_mutex_lock (&lazy_mutex)
+#define LAZY_UNLOCK() pthread_mutex_unlock (&lazy_mutex)
+#endif
 
-  generate_func_and_redirect (ctx, func_item, TRUE);
-  if (!batch_p) MIR_set_code_batch (ctx, FALSE);
-  return func_item->u.func->machine_code;
+static void *generate_func_and_redirect_to_func_code (MIR_context_t ctx, MIR_item_t func_item) {
+  void *code;
+
+  LAZY_LOCK ();
+  if (func_item->u.func->machine_code == NULL) {
+    int batch_p = MIR_set_code_batch (ctx, TRUE);
+    generate_func_and_redirect (ctx, func_item, TRUE);
+    if (!batch_p) MIR_set_code_batch (ctx, FALSE);
+  }
+  code = func_item->u.func->machine_code;
+  LAZY_UNLOCK ();
+  return code;
 }
 
 void MIR_set_lazy_gen_interface (MIR_context_t ctx, MIR_item_t func_item) {

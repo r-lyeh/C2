@@ -63,6 +63,55 @@ static void sum(long r) { unsigned long h = r; for (int i = 0; i < 80; i++) h = 
     # prototypes first
     return '\n'.join(o)+'\n'+main+'\n'
 
+def kept(seed):
+    """sums in memory and limits in memory (ir_keep, ir_apart), that the loop may overwrite itself: with
+    values so small that no limit gets past the memory (of the limit's own size, or the limit is a byte)"""
+    R=random.Random(seed); calls=[]
+    o=['#include <stdio.h>','typedef unsigned char u8; typedef unsigned short u16; typedef unsigned u32; typedef signed char i8;','static union { long l[1024]; char c[8192]; } B;']
+    I=['int','int','int','long','short','u32','u8','i8','u16']
+    for f in range(7):
+        fp=R.random()<.15; T=[R.choice(['double','float'] if fp else I) for _ in range(5)]
+        lt='int' if fp else R.choice(['int','int','long','short','u32','u8','u8'])
+        if not fp and lt!='u8': T=[R.choice({'int':['int','int','u32'],'u32':['int','u32'],'long':['long'],'short':['short','u16']}[lt]) for _ in range(5)]
+        if R.random()<.5: T[1]=T[0]
+        if R.random()<.4: T[2]=T[0]
+        small='%s' if fp or lt=='u8' and R.random()<.6 else '(%s) & 15'
+        o.append('typedef struct { %s s; %s n; %s t; %s u[3]; } V%d;'%(T[2],lt,T[3],T[4],f))
+        lim='n' if fp else R.choice(['v->n','v->n','*m','n','v->n - 1','v->n + k'] )
+        it=R.choice(['int','int','long','u32'])
+        if 'u32' in (it,lt): lim=lim.replace(' - 1','')
+        st=R.choice([0,0,1,2]); step=R.choice([1,1,1,1,2,3])
+        ix=lambda: R.choice(['i','i','i','i+1','k','0'])
+        arr=lambda: R.choice(['a','a','b','d'])
+        rd=lambda: R.choice(['%s[%s]'%(arr(),ix()),'%s[%s]'%(arr(),ix()),'v->s','v->t','*s','v->u[1]','k','3','v->u[k & 1]'] + ([] if fp else ['(int)i']))
+        ex=lambda: R.choice(['%s','%s + %s','%s - %s','%s * %s'] if fp else ['%s','%s + %s','%s ^ %s','%s - %s','%s * %s']).replace('%s','{}').format(rd(),rd())
+        def store():
+            if R.random()<.55:
+                t=R.choice(['*s','*s','v->s','v->s','v->t','v->u[1]','v->u[k & 1]']); return '%s = %s;'%(t,small%('%s %s %s'%(t,R.choice('++-*' if fp else '+++-^|*'),ex()) if R.random()<.85 else ex()))
+            return '%s[%s] = %s;'%(arr(),ix(),small%ex())
+        body=[]
+        for _ in range(R.randint(1,4)):
+            t=store(); q=R.random(); c='%s %s %s'%(rd(),R.choice(['<','>','==','!=']),rd())
+            if q<.18: t='if (%s) %s'%(c,t)
+            elif q<.24: t='if (%s) { %s %s } else %s'%(c,t,store(),store())
+            elif q<.28: t='if (%s) break; %s'%(c,t)
+            elif q<.31: t='if (%s) continue; %s'%(c,t)
+            body.append(t)
+        guard='if (i >= 40) break; ' if R.random()<.1 else ''
+        d='' if R.random()<.5 else '%s *d = *e; '%T[0]
+        text=' '.join(body)
+        if not d: text=text.replace('d[','(*e)[')
+        o.append('__attribute__((noinline)) static long f%d(V%d *v, %s **e, %s *a, %s *b, %s *s, %s *m, int n, int k) { long r = 0; %sfor (%s i = %d; i %s %s; i += %d) { %s%s r++; } return r; }'
+                 %(f,f,T[0],T[0],T[1],T[2],lt,d,it,st,R.choice(['<','<','<','<=']),lim,step,guard,text))
+        for _ in range(6):
+            g=lambda t,al=1: '(%s *)&B.c[%d]'%(t,8*R.randint(0,20)+(R.choice([0,0,1,2,4,5]) if R.random()<.4 and lt=='u8' else 4 if R.random()<.3 and lt in ('int','u32') else 0))
+            v=8*R.randint(0,30)
+            m=g(lt)
+            calls.append('fill(%d, %d); { V%d *v = (V%d *)&B.c[%d]; %s *d = %s; %s *m = %s; *m = %d; v->n = %d; r = f%d(v, &d, %s, %s, %s, %s, %d, %d); } sum(r);'%(R.randint(0,999),fp,f,f,v,T[0],'(%s *)&B.c[%d]'%(T[0],8*R.randint(0,20)),lt,m,R.choice([0,1,3,9,16,31]),R.choice([0,1,3,7,12,20,31]),f,g(T[0]),g(T[1]),g(T[2]),'m',R.choice([0,1,3,9,24]),R.randint(0,3)))
+    o.append('static void fill(unsigned s, int fp) { for (int i = 0; i < 8192; i++) s = s * 1103515245u + 12345u, B.c[i] = fp ? 0 : s / 65536 % 11; if (fp) for (int i = 0; i < 1024; i++) B.l[i] = 0; }')
+    o.append('static void sum(long r) { unsigned long h = r; for (int i = 0; i < 1024; i++) h = h * 31 + B.l[i]; printf("%lx\\n", h); }')
+    return '\n'.join(o)+'\nint main(void) { long r;\n  '+'\n  '.join(calls)+' return 0; }\n'
+
 def selections(seed):
     """?: and small ifs on every integer type"""
     R=random.Random(seed); o=['#include <stdio.h>','#include <stdlib.h>']; calls=[]
@@ -120,7 +169,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         src, exe = os.path.join(d, 'a.c'), os.path.join(d, 'a')
         for seed in range(first, first + count):
-            for make in (overlaps, selections, crowded):
+            for make in (overlaps, kept, selections, crowded):
                 text = make(seed)
                 open(src, 'w').write(text)
                 if subprocess.run([CC, '-w', '-O1', '-fwrapv', '-fno-strict-aliasing', '-ffp-contract=off', '-o', exe, src]).returncode: continue

@@ -1,0 +1,4 @@
+int f(int n) [[yield]] {
+    yield;
+}
+int main() { for (int x : f(1)) ; }

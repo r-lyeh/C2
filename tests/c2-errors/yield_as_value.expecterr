@@ -1,0 +1,1 @@
+:3: error: cannot convert 'closure(_Bool(int *))' to 'int': a coroutine gives its values one by one: for (int x : ...), or while (c(&x))

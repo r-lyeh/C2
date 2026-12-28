@@ -15,6 +15,7 @@ int main() {                // () is (void); libc: no #includes
     if (int n = countof(grid); n > 2)
         printf("%d %u %g %d %d %d\n", a, b, c, z, d, n);
     printf("%d %d\n", int(3.9), u8(300));   // casts as calls
+    printf("%d %g %g\n", max(3, 7), clamp(c, 0, 0.25), lerp(0, 10, c));   // min, max, clamp, lerp: any numbers
     int sq = ({ int t = 7; t * t; });       // a block's value
     int twice(int x) { return 2 * x; }      // nested function
     auto add = [sq](int x) { return x + sq; };   // closure
@@ -27,6 +28,7 @@ Output:
 ```text
 -1 65535 0.5 0 2000 3
 3 44
+7 0.25 5
 49 8 50 4332
 ```
 
@@ -170,15 +172,16 @@ Output:
 ```c
 void check(int hp) { if (hp <= 0) throw(7); }
 void turn(int hp) { defer puts("end"); check(hp); }
+int squares(int n) [[yield]] { for (int i : 0..n) yield i * i; }   // a call makes a coroutine; yield gives a value and pauses
+void steps(int n) [[yield]] { for (int i : 0..n) { printf("step %d ", i); yield; } }
 int main() {
     int hp = 0, n = 2;
     try { turn(hp); puts("fine"); }
     catch (int code) { printf("caught %d\n", code); }
-    co *c = co_create([n]() {
-        for (int i : 0..n) { printf("step %d ", i); co_yield(); }
-    });
-    while (c.resume()) printf("| ");
-    c.free(); puts("");
+    for (int x : squares(5)) printf("%d ", x);
+    auto p = steps(n);                      // by hand: true while it pauses; with values, c(&x)
+    while (p()) printf("| ");
+    puts("");
 }
 ```
 
@@ -187,7 +190,7 @@ Output:
 ```text
 end
 caught 7
-step 0 | step 1 | 
+0 1 4 9 16 step 0 | step 1 | 
 ```
 
 ## Generics, tuples
@@ -298,6 +301,6 @@ sq . 1/1
 ## The c2 command
 
 `c2 f.c2 args` JIT and run · `c2` a REPL · `-i` interpret · `-g` call stacks · `-det` same results
-everywhere · `-sandbox` no files, programs, libraries · `-C -b` to C, one file · `-O0..-O3` ·
-`-eager` · `--stats` (`-code`, `-data`) · `-load h.h,lib` · `-S` MIR · `-E` preprocess · `-I` `-D` · Embedding:
+everywhere · `-sandbox` no files, programs, libraries · `-rpmalloc` a faster malloc · `-C -b` to C, one file · `-O0..-O3` ·
+`-eager` · `-jN` threads for the code · `--stats` (`-code`, `-data`) · `-load h.h,lib` · `-S` MIR · `-E` preprocess · `-I` `-D` · Embedding:
 `C2_new`, `C2_compile`, `C2_call` (docs/EMBEDDING.md) · Packages: `c2 pkg add user/repo`, `#import "https://github.com/user/repo"`

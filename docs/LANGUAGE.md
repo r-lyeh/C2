@@ -120,6 +120,23 @@ drops what you were typing. A `~/.config/c2/prelude.c2` (`$XDG_CONFIG_HOME/c2/`;
 session, after the runtime: your debugging helpers, always there (`[[export]]` its functions,
 `#export` its macros; `c2 --no-prelude` leaves it out).
 
+### What a mistake looks like
+
+A compile reports the errors of every function that has one (the first of each, up to 20), so a change in a function
+shows all the callers to fix at once. A name that doesn't exist gets the nearest one that does:
+
+```text
+game.c2:12: error: missing argument for parameter 2 ('b') of 'image'
+game.c2:31: error: there is no function 'visble' (did you mean 'visible'?)
+```
+
+A `.c2` file also has warnings for what is most likely a slip:
+
+| warning | the code |
+|---|---|
+| `'=' assigns in this condition` | `if (a = 2)`; write `((a = 2))` when it's meant |
+| `'f' can end here without returning a value` | `int f(int k) { if (k) return 1; }`; a function that never returns is `[[noreturn]]` |
+
 ### Literate programs
 
 A Markdown (`.md`) or text (`.txt`) file runs too: `c2 tutorial.md` compiles its ```` ```c ```` and
@@ -494,6 +511,14 @@ its to use); a `.c2` file of the program has C²'s rules. The main file decides 
 a C program can't have `.c2` ones. Types defined in a `.c` file are its own; what files share goes in
 a header both include, as in C.
 
+sqlite's command line is such a program: `c2 shell.c sqlite3.c`. On Windows its shell takes parts of itself only from MSVC, so say that it is:
+
+```
+c2 -D_MSC_VER=1900 -DSQLITE_OMIT_SEH -Dmain=main -DSQLITE_SHELL_IS_UTF8 shell.c sqlite3.c
+```
+
+`SQLITE_OMIT_SEH`: C² has no `__try`. The last two: start at `main`, not `wmain`; its arguments are UTF-8.
+
 ## 4. Types and data
 
 ### Short names for sized types
@@ -689,6 +714,28 @@ Output:
 0 3, 4 5
 6 0
 ```
+
+### `min`, `max`, `clamp`, `lerp`
+
+They take any numbers, and give the type that `a + b` would have:
+
+```c
+#import "runtime"
+int main() {
+    float speed = 7.5;
+    printf("%g %g\n", clamp(speed, 0, 5), max(speed, 10));
+    printf("%d %g\n", min(3, 8), lerp(0, 10, 0.25));      // lerp: 0 to 10, a quarter of the way
+}
+```
+
+Output:
+
+```text
+5 10
+3 2.5
+```
+
+They aren't reserved: a function or a macro of the program with one of these names is the one that's called.
 
 ### Pointers aren't numbers
 
@@ -1369,6 +1416,17 @@ Output:
 `c.add(5)` is exactly `Counter_add(&c, 5)`. The other way round, when `T_f` takes a `T` and `x` is a
 pointer to one, `*x` is passed: `p.len()` is `Vec_len(*p)`.
 
+`(c ? a : b).push(x)` calls the method on the one picked, as in C++, when both are variables (or members, or `*p`) of one type; so do a store in
+its field and its address:
+
+```c
+array(int) even = {}, odd = {};
+for (int i = 0; i < 5; i++) (i % 2 ? odd : even).push(i);
+struct { int x; } p = {1}, q = {2};
+(even.count() > 2 ? p : q).x = 7;
+printf("%zu %zu %d\n", even.count(), odd.count(), p.x);     // 3 2 7
+```
+
 ### Methods that belong to a type
 
 Many types want a `len()` or a `print()`: because the method's name carries its type, every type can
@@ -1675,6 +1733,9 @@ The precise rules:
   is copied when it starts, so `s += "!"` stays inside it; one it only reads isn't copied.
 - A global, a `static` local and a member are never destroyed for you (a struct's members are freed by
   its own destructor, below).
+
+`free(x)` of a value that owns memory is `x.free()`: a struct with a destructor, a `string`, an `array(T)`, a map or a set. It is empty after, so
+freeing it twice does nothing. One call takes several, with plain pointers among them: `free(names, scores, buffer ...)`.
 
 ### Copies
 
@@ -2524,7 +2585,8 @@ is 0 to 10 and `10..=0` is 10 down to 0, even where one further wouldn't fit the
 stops at it. When both ends are variables and there's no step, the compiler asks for one: the
 direction is never guessed while the program runs. Text walks as bytes with a `char`, or as UTF-8
 characters with a `u32`. An array, an `array(T)`, a map or a set walks its items: `T x` copies each
-one (a copy that owns nothing), `T *x` points at it, so the loop can change it:
+one (a copy that owns nothing), `T *x` points at it, so the loop can change it. A `[[yield]]` function gives its values as the
+loop asks for them (chapter 13):
 
 ```c
 #import "runtime"
@@ -2751,11 +2813,108 @@ And `#import "runtime/tlsf"` adds `tlsf_allocator(pool, size, name)`, a general-
 fixed pool (zloc's Two-Level Segregated Fit: malloc and free in constant time, any alignment), with
 `tlsf_add_pool(a, memory, size)` for more; it isn't part of the runtime every program reads.
 
+**A faster `malloc` for the whole program**: `c2 -rpmalloc game.c2`, in C and C², with no change to it.  Its `malloc`, `calloc`,
+`realloc`, `free` and `strdup` (and so its strings, arrays, maps and `heap`) are [rpmalloc](https://github.com/mjansson/rpmalloc)'s.
+- Worth trying when a program makes many small blocks, or its threads allocate.  Others stay the same.
+- Freeing a block that the C library or a DLL made (`getcwd(NULL, 0)`) works as before.
+- **Don't use it** if a DLL frees, or grows, a block your program made: that DLL's `free` doesn't know it, and crashes.
+- Only for programs c2 runs: C from `c2 -C` has its C library's `malloc`.
+
 ## 13. Coroutines
 
-A coroutine is a function with a stack of its own that can pause in the middle and continue later.
-`co_yield()` pauses; the next `co_resume()` continues right after it. Game logic that spans frames (a
-cutscene, an enemy's patrol, a dialog) then reads as straight code instead of a state machine:
+A coroutine is a function that can pause in the middle and continue later. Write `[[yield]]` after a function's
+parameters, and calling it makes one:
+
+```c
+#import "runtime"
+int squares(int n) [[yield]] {
+    for (int i : 0..n) yield i * i;          // gives a value, and pauses here until the next one is asked for
+}
+int main() {
+    for (int x : squares(5)) printf("%d ", x);
+    puts("");
+}
+```
+
+Output:
+
+```text
+0 1 4 9 16 
+```
+
+| write | what it does |
+|---|---|
+| `int f(...) [[yield]]` | a call makes a coroutine that gives `int`s (its prototype says `[[yield]]` too) |
+| `yield v;` | gives `v` and pauses |
+| `yield;` | pauses, in a `void` one |
+| `return;` | ends it, as its last `}` does |
+| `for (int x : f(...))` | each value; `break` is fine: the coroutine is freed |
+| `auto c = f(...);` then `c(&x)` | the next value, into `x`: true, or false once it ended |
+| `auto p = f(...);` then `p()` | the same for a `void` one: true if it paused, false once it ended |
+
+Nothing of it runs until the first value is asked for, so it can go on forever and the loop decides when to stop. It keeps
+its own copy of the arguments (a pointer stays a pointer), and is freed with its variable.
+
+Game logic that spans frames (a cutscene, an enemy's patrol, a dialog) reads as straight code instead of a state machine:
+
+```c
+#import "runtime"
+struct hero { int x; };
+void patrol(hero *h) [[yield]] {
+    for (int step : 0..3) { h->x += 2; yield; }      // one step a frame
+}
+int main() {
+    hero h = {10};
+    auto p = patrol(&h);
+    while (p()) printf("frame: hero at %d\n", h.x);
+}
+```
+
+Output:
+
+```text
+frame: hero at 12
+frame: hero at 14
+frame: hero at 16
+```
+
+Keep it in a variable first: `while (patrol(&h))` would make a new one each time, and is an error.
+
+The functions it calls can `yield` for it, however deep. They are plain functions, with no `[[yield]]`:
+
+```c
+#import "runtime"
+struct node { int value; node *left, *right; };
+void walk(node *n) {
+    if (!n) return;
+    walk(n->left);
+    yield n->value;
+    walk(n->right);
+}
+int in_order(node *root) [[yield]] { walk(root); }
+int main() {
+    node a = {1}, c = {3}, b = {2, &a, &c};
+    for (let (i, v) : enumerate(in_order(&b))) printf("%d:%d ", i, v);
+    puts("");
+}
+```
+
+Output:
+
+```text
+0:1 1:2 2:3 
+```
+
+There the value's type is checked as it runs, and `walk()` called outside a coroutine stops with a message that says so.
+
+A coroutine is a `closure(bool(int *))` (chapter 5), or `closure(bool())` with no values: that's its type in a struct, a
+parameter or an array, `array(closure(bool())) guards;`. Copies share the one coroutine. When one is left in the middle,
+its memory is freed but its `defer`s don't run, and what its variables owned then (a `string`, an array) is lost.
+`yield` is a word of `.c2` files only, and there it's still free for a name of your own.
+
+### By hand: `co_create`
+
+`[[yield]]` is built on these. `co_yield()` pauses; the next `co_resume()` continues right after it:
 
 ```c
 #import "runtime"
@@ -3514,6 +3673,60 @@ Then open `game.c2` in Visual Studio, put a breakpoint on a line, and press F5: 
 source, and F10 / F11 step through it with the locals in view. Code that C² generated itself (no `.c2`
 line behind it) shows as `(c2 -C output)`. `-I 3rd` is only needed for coroutines (minicoro).
 
+### Every call, as it happens: `--trace`
+
+`c2 --trace game.c2` prints a line on stderr for each call: when, the function and its arguments' values, indented by who called
+whom. The program is the same, with nothing to add to it:
+
+```text
+    0.003 ms main()  game.c2:10
+    0.032 ms   hero_hit(h=0x7ffc15d63aa0, by=3)  game.c2:4
+    1.084 ms   say(text="ouch", loud=true)  game.c2:5
+    1.511 ms     add(x=1)  game.c2:7
+    1.513 ms     add(x=1)  game.c2:7
+    1.514 ms     add(x=1)  game.c2:7
+    1.590 ms     add() 997 more
+```
+
+| write | whose calls |
+|---|---|
+| `--trace`, `--trace='*'` | the program's own functions, its modules' too |
+| `--trace='hero_*,main'` | those with these names (`*`: any text) |
+| `--trace='**'` | the runtime's as well: what a `string` or a `map` does inside |
+| `--trace='hero_*,{}'` | with structs' fields, and those of the struct a pointer points at: `hero_hit(h={hp=10, at.x=1.5, at.y=0}, by=3)` |
+
+The quotes keep the shell from reading the `*`. The same call, with the same arguments, again and again is three lines, then how
+many more. A
+second thread's lines say `T2`. A tail call (`return gcd(b, a % b);`) is a jump, so it stays at the same depth. A function
+of the C library has no line. A host has `C2_set_trace(c2, "hero_*")`. Without `--trace` a program pays nothing.
+
+### Where the time goes: `--profile`
+
+`c2 --profile game.c2` (or `-p`) prints a table on stderr every 10 seconds, of those 10 seconds, and one of the whole run at the end:
+
+```text
+profile: the last 10.00 s
+        self              total         calls  function
+  4163.0 ms  41.6%    4163.0 ms  41.6%      240112  collide  game.c2:88
+  2571.4 ms  25.7%    9930.2 ms  99.3%         600  update  game.c2:120
+```
+
+| column | what it is |
+|---|---|
+| self | the time in the function itself, and in what it calls that isn't in the table: the C library, the runtime |
+| total | with the functions it calls |
+| calls | how many times it was called |
+
+| write | what you get |
+|---|---|
+| `--profile` | the program's own functions, every 10 seconds and at the end |
+| `--profile=2` | every 2 seconds; `--profile=0`: at the end only |
+| `--profile=2,'hero_*,main'` | those functions; the names are as `--trace`'s, `'**'` too |
+
+It's clock time: a function that waits (`thrd_sleep`, a frame's vsync) shows it. With several threads their times add up. A call
+costs a few nanoseconds more, so a tiny function called millions of times looks slower than it is: leave it out by name to
+see its caller as it was. A host has `C2_set_profile(c2, "*", 10)`.
+
 ### Hooks
 
 When a program defines `__on_enter(func, file, line)` or `__on_leave(...)`, every other function
@@ -3644,7 +3857,7 @@ A C² program can call any C library. There are two ways to reach one from a scr
 
 **By hand,** with `dlopen` and `dlsym` (`<dlfcn.h>`, which C² provides on Windows too, on top of
 `LoadLibrary`). You declare function pointers and fill them yourself. This needs no headers and lets
-you decide when, and whether, to load the library: see `tour/62_dlsym_sdl3.c2`.
+you decide when, and whether, to load the library: see `tour/63_dlsym_sdl3.c2`.
 
 **Through a header,** as LuaJIT's `ffi.cdef` and `ffi.load` do: `#include` the declarations, then
 name the library with `#pragma comment(lib, "name")` (MSVC's spelling). Calls are plain C calls,
@@ -3672,11 +3885,11 @@ A name without a dot gets the platform's prefix and extension; a name with one (
 that exact file. Either is looked for by the system first, then in the current folder. A program that
 embeds C² can do the same for every script with `C2_load(c2, "sdl3.h", "SDL3")`, and the `c2` command
 with `-load sdl3.h,SDL3`. A plain `.c` file can do it too, with `#pragma comment(lib, "SDL3")`:
-`tour/61_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
-`tour/60_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
+`tour/62_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
+`tour/61_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
 
 The header can be the library's own: `#include <SDL3/SDL.h>` reads SDL's headers from where they are
-installed (or from `-I`, chapter 3), and `tour/60_ffi_sdl3.c2` opens the same window with them.
+installed (or from `-I`, chapter 3), and `tour/61_ffi_sdl3.c2` opens the same window with them.
 
 ## 18. Attributes
 
@@ -3698,6 +3911,7 @@ know, since that is usually a typo that would otherwise silently do nothing.
 | `[[deprecated("why")]]` | a function | warns at each call, with the reason | [4](#4-types-and-data) |
 | `[[pure]]`, `[[reproducible]]`, `[[unsequenced]]`, `[[const]]` | a function | says a call only computes its result; a call whose result is thrown away is warned about | below |
 | `[[unroll]]`, `[[unroll(N)]]` | a `for`, `while` or `do` | compiles the body several times in a row | [4](#4-types-and-data) |
+| `[[yield]]` | a function | calling it makes a coroutine: `yield v;` gives a value and pauses | [13](#13-coroutines) |
 | `[[tail]]`, `[[musttail]]` | a `return f(...)` in `f` | an error, instead of a warning, when the tail call can't become a loop | [5](#5-blocks-and-functions) |
 | `[[complete]]` | a function | every call gives every argument: leaving one to its default is an error | [5](#5-blocks-and-functions) |
 | `[[suffix]]` | a function of one number | a unit: `10km` calls `km(10)`; pure, strictly | [10](#units) |
@@ -3849,7 +4063,7 @@ Common tasks, for someone who knows C, Python or C++. Every row is run by a test
 | map keys to values | `map(string, int) age = { {"ana", 31} }; age["bo"] = 7; age.has("ana")` | [Maps and sets](#maps-and-sets) |
 | walk a map | `for (let (name, years) : age)`; to change it, `for (auto *e : age) ... e.key, e.value` | [Maps and sets](#maps-and-sets) |
 | write one function for every type | `T largest(array(T) xs) { ... }`, no `template` | [Generic functions](#generic-functions) |
-| have my own `max`, `count` of a list | the same, called `xs.largest()`: tour/73_lists.c2 | [Generic functions](#generic-functions) |
+| have my own `max`, `count` of a list | the same, called `xs.largest()`: tour/74_lists.c2 | [Generic functions](#generic-functions) |
 | return several values | `(int, string) parse(...)`, `let (v, msg) = parse("42");` | [Tuples](#tuples) |
 | name the arguments of a call | `spawn("bat", count: 2)` | [Named arguments](#named-arguments) |
 | add a method to a type | `int Hero_level(Hero *h)`, called `h.level()` | [7](#7-methods) |

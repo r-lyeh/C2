@@ -1,0 +1,22 @@
+// flags: -O2
+// a function that can end without its value, '=' in a condition: only where it's sure
+enum E { A, B };
+[[noreturn]] void die() { exit(3); }
+int next() { return 0; }
+int w1(int k) { if (k) return 1; }
+int w2(int k) { switch (k) { case 0: return 1; case 1: return 2; } }
+int w3(int k) { for (;;) if (k) break; }
+int g1(int k) { while (true) { if (k) return 1; k++; } }
+int g2(E e) { switch (e) { case A: return 1; case B: return 2; } }
+int g3(int k) { if (k) return 1; die(); }
+int g4(int k) { if (k) return 1; throw(3); }
+int g5(int k) { if (k) return 1; assert(0); }
+int g6(int k) { if (k) goto out; return 1; out: return 2; }
+int g7(int k) { try { return k; } catch (int e) { return 2; } }
+int main() {
+    int a = 1, p = 0;
+    if (a = 2) puts("w4");
+    while (p = next()) ;
+    if ((a = 3) && (p = next()) == 0 && a >= 1 && a != 7) puts("ok");
+    if (int k = next()) ;
+}

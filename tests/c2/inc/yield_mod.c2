@@ -1,0 +1,5 @@
+static int hidden(int n) [[yield]] { for (int i : 0..n) yield i; }
+[[export]] int gen(int n) [[yield]] { for (int x : hidden(n)) yield x * 10; }
+[[export]] closure(int()) mk(string s) { return [s]() { return (int)s.len(); }; }
+static closure(int()) mk_(closure(int()) f) { return [f]() { return f() + 1; }; }
+[[export]] closure(int()) mk2(string s) { return mk_(mk(s)); }

@@ -1,0 +1,22 @@
+// min, max, clamp, lerp: of any numbers, in the type of a + b; the program's own come first
+#define twice(x) ((x) * 2)
+struct vec { float x; };
+vec vec_min(vec a, vec b) { return a.x < b.x ? a : b; }
+int calls;
+int once() { return ++calls; }
+int main() {
+    float v = 5;
+    int i = 7;
+    double d = 2.5;
+    size_t n = 9;
+    printf("%g %g %g\n", min(v, 3), max(v, 3), clamp(v, 0, 3));
+    printf("%d %d %d %d\n", min(i, 9), max(i, 9), clamp(i, 0, 5), clamp(-3, 0, 5));
+    printf("%g %g %zu\n", min(d, i), max(1.5f, v), max(n, 2));
+    printf("%g %g %g\n", lerp(0, 10, 0.25), lerp(v, 10, 0.5f), lerp(d, d, 0.3));
+    printf("%d %d\n", min(max(i, 3), 5), twice(min(i, 4)));
+    printf("%d %d\n", clamp(once(), 0, 10), calls);
+    vec a = {1}, b = {2};
+    printf("%g\n", min(b, a).x);
+    int max(int a, int b) { return 100; }
+    printf("%d\n", max(1, 2));
+}

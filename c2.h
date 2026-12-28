@@ -86,7 +86,8 @@
 extern "C" {
 #endif
 
-#define C2_BUILD "106"                  /* this C²: 1.0.6 (c2 --version, and a program's __C2C__) */
+#define C2_BUILD "107"                  /* this C²: 1.0.7 (c2 --version, and a program's __C2C__) */
+#define C2_STATE ""                     /* before a release, which build it is: "-dev23" (c2 --version: 1.0.7-dev23) */
 typedef struct C2 C2;
 
 C2 *C2_new(void);
@@ -220,9 +221,12 @@ void C2_use_interpreter(C2 *c2, int on);
 
 /* code generation options for the next compiles: MIR's optimization level 0..3 (default 2; 0-1
    compile faster), and lazy generation (each function is compiled on its first call: a large
-   script loads faster, the first call of each function pays for it) */
+   script loads faster, the first call of each function pays for it, whichever thread makes it) */
 void C2_set_opt_level(C2 *c2, int level);
 void C2_set_lazy(C2 *c2, int on);
+/* how many threads make a program's machine code, while C2_compile waits: 0 (the default): one per core for a
+   big program, whose code is then all made at once, lazy or not; 1: only yours; n: n of them, always */
+void C2_set_jobs(C2 *c2, int n);
 
 /* sandbox the next compiles (off by default; c2 -sandbox): the C library functions that delete, rename or
    write files, start programs or load libraries (remove, unlink, rename, fopen for writing, system,
@@ -266,8 +270,23 @@ void C2_safe_reload(C2 *c2, int on);
    "" outside scripts), e.g. from a host function a script called.  C2_crash_handler(1) prints it to
    stderr when the program crashes (bad memory access, division by zero, abort...), then crashes as
    before.  For stepping and breakpoints, `c2 -C` output carries #line directives: a C debugger shows
-   the .c2 source. */
+   the .c2 source.
+   -1 and -2: as 1 and 2, for programs no debugger will run (C2_set_hook, below, doesn't see them): half the machine code to
+   make, so a big one starts in half the time.  `c2 -g` and `-gg` are these. */
 void C2_set_debug(C2 *c2, int on);
+
+/* every call, as it happens: the next compiles' functions print a line on stderr as they start, with their arguments'
+   values, indented by who called whom: "     0.127 ms    hero_hit(h=0x7ffe10, by=3)  game.c2:8".  names: which ones, with
+   commas: "hero_*,main".  "*": the program's own; "**": the runtime's and its system headers' too; NULL: none (the
+   default), and then a program has nothing of this in it.  The same call again and again, with the same arguments, is
+   three lines, then how many more.  "{}" among the names: a struct's fields too, and those a pointer to one points at.  `c2 --trace`, `c2 --trace=names`. */
+void C2_set_trace(C2 *c2, const char *names);
+/* where the time goes: the next compiles' functions say when they start and end, a thread looks every half a
+   millisecond at which are running, and a table goes to stderr every so many seconds (of those seconds; 0: no) and
+   when C2_run_main or the process ends (of all of it): self (in the function, and in what isn't profiled that it calls,
+   as the C library), total (with the functions it calls), and calls.  Clock time: one that waits is there too.
+   names: as C2_set_trace's.  A call costs some nanoseconds more.  `c2 --profile`, `c2 --profile=5,hero_*`. */
+void C2_set_profile(C2 *c2, const char *names, double seconds);
 
 /* deterministic (off by default): the next compiles give the same results on every machine and OS, for
    lockstep simulations, replays and peer-to-peer games.  C² code always has the integer rules: an integer
@@ -286,7 +305,7 @@ void C2_set_verbose(C2 *c2, int on);
 const char *C2_backtrace(void);
 void C2_crash_handler(int on);
 
-/* a debugger for running scripts (compiled with C2_set_debug), as Lua's debug hooks: line hooks,
+/* a debugger for running scripts (compiled with C2_set_debug 1 or 2), as Lua's debug hooks: line hooks,
    breakpoints, the call stack and its variables, read and changed while paused.
    C2_set_hook(hook, mask, ud): the scripts call hook(event, ud) on the events in mask: C2_HOOK_LINE
    (every statement), C2_HOOK_CALL / C2_HOOK_RETURN (a function's entry / exit), C2_HOOK_BREAK (a statement
@@ -345,6 +364,11 @@ int C2_set_arena(C2 *c2, int on, size_t max_bytes);
    in front, so the programs' free() finds it again: a block they hand the host goes back through their
    free (C2_get(c2, "free")), not through a directly.  NULL: the C library's again. */
 void C2_set_allocator(C2 *c2, void *(*a)(void *p, size_t size, size_t opts));
+/* rpmalloc for its programs, from the next compile (c2 -rpmalloc): their malloc, calloc, realloc, free,
+   strdup... are rpmalloc's, faster than the C library's; yours stay as they are.  Blocks may come from either
+   side (the programs' free gives the C library's back to it), but a block of theirs that you or a library
+   free must go through their free.  1: done; 0: not built in (-DC2_RPMALLOC, with 3rd/c2-rpmalloc.c). */
+int C2_rpmalloc(C2 *c2, int on);
 size_t C2_arena_used(C2 *c2);
 void C2_arena_stats(C2 *c2, size_t *used, size_t *peak, size_t *mapped, size_t *frozen);
 
@@ -509,7 +533,9 @@ __declspec(dllimport) void __stdcall WakeAllConditionVariable(void *);
 __declspec(dllimport) unsigned long __stdcall GetActiveProcessorCount(unsigned short);
 __declspec(dllimport) int __stdcall SleepConditionVariableSRW(void *, void *, unsigned long, unsigned long);
 #endif
+#ifndef __MINGW32__
 int __cdecl _resetstkoflw(void);
+#endif
 #include <direct.h>                   /* __c2_os.h's functions: _mkdir, _getcwd... */
 #include <io.h>
 #include <wchar.h>                    /* UTF-8 paths: _wfopen, _wstat64... */
@@ -749,6 +775,12 @@ static int P##co_suspended(void) { \
 static C2_TLS void *host_dbg_top;   /* C2_set_debug: the innermost script frame (C2Frame), NULL outside scripts */
 static C2_TLS int host_dbg_hook;    /* C2_set_hook: scripts call host_dbg_event when this isn't 0 */
 static void host_dbg_event(long long event);
+static long long host_trace_in(const char *what, void *values);   /* C2_set_trace */
+static long long host_prof_in(void *function);         /* C2_set_profile */
+static void host_prof_out(long long depth);
+static void host_trace_out(long long depth);
+static int trace_co_resume(void *h);
+static void trace_co_yield(void);
 static int host_stacktrace(char *out, int size, int num, int skip);
 static void host_abort(void);
 static void host_div_zero(void);
@@ -1111,18 +1143,21 @@ static int P##mtx_init(void **m, int type) { \
     return 0; \
 } \
 static P##thrd *P##me(void) { return (P##thrd *)(uintptr_t)P##thrd_current(); } \
+/* (a plain one writes nothing of its own: x would go from core to core with each lock) */ \
 static int P##mtx_lock(void **m) { \
     P##mtx *x = (P##mtx *)*m; \
+    if (!(x->type & 1)) { P##os_mtx_lock(x->os); return 0; } \
     P##thrd *me = P##me(); \
-    if ((x->type & 1) && x->owner == me) { x->count++; return 0; } \
+    if (x->owner == me) { x->count++; return 0; } \
     P##os_mtx_lock(x->os); \
     x->owner = me, x->count = 1; \
     return 0; \
 } \
 static int P##mtx_trylock(void **m) { \
     P##mtx *x = (P##mtx *)*m; \
+    if (!(x->type & 1)) return P##os_mtx_trylock(x->os) ? 0 : 3; \
     P##thrd *me = P##me(); \
-    if ((x->type & 1) && x->owner == me) { x->count++; return 0; } \
+    if (x->owner == me) { x->count++; return 0; } \
     if (!P##os_mtx_trylock(x->os)) return 3; \
     x->owner = me, x->count = 1; \
     return 0; \
@@ -1136,6 +1171,7 @@ static int P##mtx_timedlock(void **m, const P##ts *at) { \
 } \
 static int P##mtx_unlock(void **m) { \
     P##mtx *x = (P##mtx *)*m; \
+    if (!(x->type & 1)) { P##os_mtx_unlock(x->os); return 0; } \
     if (--x->count > 0) return 0; \
     x->owner = NULL, x->count = 0; \
     P##os_mtx_unlock(x->os); \
@@ -1368,6 +1404,21 @@ static int P##os_cnd_wait(void *c, void *m, long long ms) { \
     return GetLastError() == 1460 ? 2 : 4;             /* (ERROR_TIMEOUT) */ \
 } \
 static void P##os_cnd_free(void *c) { (free)(c); }
+#if defined(__MINGW32__) && !defined(TIME_UTC)         /* mingw with msvcrt.dll, not the UCRT: no C11 time, no quick_exit */
+#define TIME_UTC 1
+struct _FILETIME;
+__declspec(dllimport) void __stdcall GetSystemTimeAsFileTime(struct _FILETIME *);
+static int c2_mingw_timespec_get(struct timespec *t, int base) {
+    unsigned v[2];
+    GetSystemTimeAsFileTime((struct _FILETIME *)v);    /* (100 ns since 1601) */
+    unsigned long long n = ((unsigned long long)v[1] << 32 | v[0]) - 116444736000000000ull;
+    t->tv_sec = (time_t)(n / 10000000), t->tv_nsec = (long)(n % 10000000 * 100);
+    return base;
+}
+#define timespec_get c2_mingw_timespec_get
+#define quick_exit _exit
+#define at_quick_exit atexit
+#endif
 #ifdef _WIN32
 C2_THREADS_SRC(host_, C2_TLS, C2_OS_THREADS_WIN)
 #else
@@ -1689,6 +1740,8 @@ typedef struct {
     unsigned char a_tagged;                         /* [[tagged]] union: it knows which member it holds */
     unsigned char a_skip;                           /* [[skip]]: reflection leaves it out */
     unsigned char a_const;                          /* [[const]]: constexpr */
+    unsigned char a_noreturn;                       /* [[noreturn]] */
+    unsigned char a_yield;                          /* [[yield]]: calling the function makes a coroutine */
     unsigned char a_complete;                       /* [[complete]]: every call gives every argument */
     unsigned char a_suffix;                         /* [[suffix]]: a unit, 10km calls km(10) */
     unsigned char a_inline;                         /* [[inline]] for (f : T.fields()) */
@@ -1734,6 +1787,7 @@ static C2_TLS struct CompileState {
     const char *attr_warned;   /* the end of the last attribute warned about */
     char attr_rename[NAMESZ];   /* [[name("hp")]]: a field's saved name */
     int attr_const;   /* [[const]] int SIZE = 8;: constexpr */
+    int attr_yield, attr_noreturn;
     int attr_complete;   /* [[complete]] on a function: no call may leave a parameter to its default */
     int attr_suffix;   /* [[suffix]] on a function: a unit, 10km is km(10) */
     int attr_inline;   /* [[inline]] on a for over T.fields(): written out once per field */
@@ -1885,6 +1939,10 @@ static void set_cur_file(const char *s, int n) {
 #else
 #define APART __attribute__((noinline))
 #endif
+/* more than one error per compile: a function whose body had one is left out, and the compile starts again, from nothing:
+   no error is another's consequence.  again: the bodies left out; body: the function being compiled */
+typedef struct { char name[128]; const char *file; int line; } BodyAt;
+static C2_TLS struct { int n, tok_n; BodyAt at[20], body; double t0; char *log; size_t len; char (*tok)[64]; } again;
 static NORETURN void fatal(void) {
     if (err_jmp) longjmp(*err_jmp, 1);
     exit(1);
@@ -1892,12 +1950,14 @@ static NORETURN void fatal(void) {
 
 static void verbose_where(const char *file, int line, int pp_file);
 static C2_TLS char gen_context[512];                          /* a generic's version being compiled (see generics) */
+static int module_unended(char *msg, size_t size);
 static NORETURN void error(const char *fmt, ...) {
     char msg[1024];
     va_list a;
     va_start(a, fmt);
     vsnprintf(msg, sizeof msg, fmt, a);
     va_end(a);
+    module_unended(msg, sizeof msg);
     if (cs.cur_line > 0) diag("%s:%d: error: %s\n", cs.cur_file, cs.cur_line, msg);
     else diag("error: %s\n", msg);
     if (gen_context[0]) diag("  (%s)\n", gen_context);   /* a generic's version: which, and whose call */
@@ -2106,6 +2166,14 @@ static const char *private_name(int module, const char *name) {   /* NULL if not
         }
     return NULL;
 }
+/* .c2: a call of a function that nothing declares.  Known at the end: an error where it's called, or, if the host or a
+   library has one of that name, a warning.  (.c: C89's rule, a warning at once) */
+static C2_TLS struct { char name[128]; const char *file; int line; } implicit[64];
+static C2_TLS int nimplicit;
+static void implicit_call(const char *name) {
+    if (nimplicit < 64) str_copy(implicit[nimplicit].name, 128, name), implicit[nimplicit].file = cs.cur_file_id, implicit[nimplicit++].line = cs.cur_line;
+}
+static int implicit_calls(const char *(*found)(const char *), int link);
 static void private_check(const char *name) {     /* a clearer error for another module's private name */
     for (int i = 0; i < mods.nprivates; i++)
         if (!strcmp(proc.privates[i].name, name) && proc.privates[i].module != cur_module() && !proc.privates[i].exported)
@@ -2124,7 +2192,7 @@ static const char *demangle(const char *name) {    /* __m3_x -> x */
 static const char *known_attrs[] = {"nodiscard", "deprecated", "maybe_unused", "fallthrough", "noreturn", "_Noreturn",
     "unsequenced", "reproducible", "pure", "indeterminate", "unclear", "export", "unroll", "musttail", "tail", "skip", "tagged", "name", "const", "weak", "math", "complete", "suffix", "inline",
     "clamp", "comment", "persist", "destructor", "free", "copy", "operator", "noncommutative", "nocommutative",
-    "allocator", "__c2_array", "__c2_map", "__c2_set", NULL};
+    "allocator", "yield", "__c2_array", "__c2_map", "__c2_set", NULL};
 /* a field's metadata for reflection: [[clamp(0, 100)]] [[clamp(16)]] (text) [[comment("...")]] */
 static char *str_dup(const char *s);
 /* snprintf where cutting is expected and fine (no -Wformat-truncation: names are checked elsewhere) */
@@ -2175,11 +2243,17 @@ static void lex_string(int wide) {
         if (*cs.src != '"') error("unterminated string literal");
         cs.src++;
         const char *q = cs.src;
-        while (isspace((unsigned char)*q)) q++;
+        int line = cs.cur_line;
+        for (;; q++) {                                 /* (to the next piece: past a # N "file" the preprocessor left for a long gap) */
+            if (*q == '\n') {
+                line++;
+                if (q[1] == '#' && q[2] == ' ' && isdigit((unsigned char)q[3])) { line = atoi(q + 3) - 1; while (q[1] && q[1] != '\n') q++; }
+            } else if (!isspace((unsigned char)*q)) break;
+        }
         int next_wide = (q[0] == 'L' || q[0] == 'u' || q[0] == 'U') && q[1] == '"' ? q[0] : 0;
         if (!wide && q[0] == 'u' && q[1] == '8' && q[2] == '"') q += 2;   /* "ab" u8"c": one string */
         if (*q != '"' && !next_wide) break;
-        while (cs.src < q) { if (*cs.src == '\n') cs.cur_line++; cs.src++; }
+        cs.src = q, cs.cur_line = line;
         if (next_wide) {                               /* "a" L"b": wide; u"a" U"b": an error, as in C */
             if (wide && wide != next_wide) error("concatenating %c\"...\" and %c\"...\"", wide, next_wide);
             wide = next_wide; cs.src++;
@@ -2414,7 +2488,7 @@ static void restore_lex(LexState s);
 static void next_token(void) {                 /* the attributes seen before a token travel with it */
     if (cs.lex_depth == 0) { cs.prev_tok_line = cs.cur_line; if (cs.prev_tok_fid != cs.cur_file_id) { str_copy(cs.prev_tok_file, sizeof cs.prev_tok_file, cs.cur_file); cs.prev_tok_fid = cs.cur_file_id; } }
     if (cs.lex_depth == 0) cs.prev_tok_type = cs.current_token.type, cs.tok_seq++;
-    if (cs.lex_depth++ == 0 && cs.attr_dirty) { cs.attr_dirty = 0; cs.attr_indeterminate = cs.attr_nodiscard = cs.attr_export = cs.attr_musttail = cs.attr_persist = cs.attr_operator = cs.attr_destructor = cs.attr_copy = cs.attr_noncomm = cs.attr_unroll = cs.attr_container = cs.attr_skip = cs.attr_tagged = cs.attr_meta_used = cs.attr_const = cs.attr_weak = cs.attr_math = cs.attr_complete = cs.attr_suffix = cs.attr_inline = 0; cs.attr_rename[0] = '\0'; memset(&cs.attr_meta, 0, sizeof cs.attr_meta); cs.attr_deprecated[0] = '\0'; }
+    if (cs.lex_depth++ == 0 && cs.attr_dirty) { cs.attr_dirty = 0; cs.attr_yield = cs.attr_noreturn = cs.attr_indeterminate = cs.attr_nodiscard = cs.attr_export = cs.attr_musttail = cs.attr_persist = cs.attr_operator = cs.attr_destructor = cs.attr_copy = cs.attr_noncomm = cs.attr_unroll = cs.attr_container = cs.attr_skip = cs.attr_tagged = cs.attr_meta_used = cs.attr_const = cs.attr_weak = cs.attr_math = cs.attr_complete = cs.attr_suffix = cs.attr_inline = 0; cs.attr_rename[0] = '\0'; memset(&cs.attr_meta, 0, sizeof cs.attr_meta); cs.attr_deprecated[0] = '\0'; }
     next_token_raw();
     if (--cs.lex_depth == 0 && !cs.attr_dirty)               /* no [[attribute]] before it (most tokens) */
         memset(&cs.current_token.a_indeterminate, 0, sizeof cs.current_token - offsetof(Token, a_indeterminate));
@@ -2427,6 +2501,8 @@ static void next_token(void) {                 /* the attributes seen before a t
         cs.current_token.a_tagged = (unsigned char)cs.attr_tagged;
         cs.current_token.a_const = (unsigned char)cs.attr_const;
         cs.current_token.a_complete = (unsigned char)cs.attr_complete;
+        cs.current_token.a_yield = (unsigned char)cs.attr_yield;
+        cs.current_token.a_noreturn = (unsigned char)cs.attr_noreturn;
         cs.current_token.a_suffix = (unsigned char)cs.attr_suffix;
         cs.current_token.a_inline = (unsigned char)cs.attr_inline;
         cs.current_token.a_weak = (unsigned char)cs.attr_weak;
@@ -2453,6 +2529,52 @@ static void next_token(void) {                 /* the attributes seen before a t
    such bodies).  0, nothing moved: anything else (an unended string, the end): read them one by one,
    whose errors are the same as before */
 static C2_TLS const char *unit_text_lo, *unit_text_hi;      /* (the code being compiled: below) */
+/* the declaration being read, when it's a module's: one that goes on past its file's end is that file's mistake, not that
+   of the file imported after it, where the parser stumbles */
+static C2_TLS struct { const char *src; int line; char file[1024]; } decl_at;
+static int module_unended(char *msg, size_t size) {
+    const char *p = decl_at.src, *last;
+    decl_at.src = NULL;                                /* (an error ends the compile) */
+    if (!p || cs.src <= p || cs.src < unit_text_lo || cs.src > unit_text_hi || p < unit_text_lo) return 0;
+    struct { char c; int line; } open[64];
+    int n = 0, line = decl_at.line, in = 0, paren = 0, last_line = line;
+    if (p > unit_text_lo && strchr("([{", p[-1])) p--;
+    else while (p > unit_text_lo && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) p--;
+    for (last = p; *p && p < cs.src; p++) {
+        if (*p == '\n') {
+            line++;
+            const char *q = p + 1;
+            while (*q == ' ') q++;
+            if (*q == '#' && q[1] == ' ' && isdigit((unsigned char)q[2])) { line = atoi(q + 2) - 1; p = q + strcspn(q, "\n") - 1; }
+        } else if (*p == '"' || *p == '\'') {
+            char c = *p;
+            for (p++; *p && *p != c; p++) { if (*p == '\\' && p[1]) p++; if (*p == '\n') line++; }
+            if (!*p) return 0;
+            last = p, last_line = line;
+        } else if (isalpha((unsigned char)*p) || *p == '_') {
+            const char *w = p;
+            while (isalnum((unsigned char)p[1]) || p[1] == '_') p++;
+            if (!strncmp(w, "__c2_module_begin_", 18)) in++;
+            else if (p + 1 - w == 15 && !strncmp(w, "__c2_module_end", 15)) { if (!in--) break; }
+            else last = p, last_line = line;
+        } else if (*p != ' ' && *p != '\t' && *p != '\r') {
+            last = p, last_line = line;
+            if (*p == '(' && !n) paren = 1;
+            if (strchr("([{", *p)) { if (n == 64) return 0; open[n].c = *p, open[n++].line = line; }
+            else if (strchr(")]}", *p)) { if (!n) return 0; n--; }
+        }
+    }
+    if (in >= 0) return 0;                             /* (the error is in the file itself) */
+    if (n) {
+        char c = open[n - 1].c;
+        snprintf(msg, size, "'%c' without its '%c': the file ends first", c, c == '(' ? ')' : c == '[' ? ']' : '}');
+        line = open[n - 1].line;
+    } else if (*last == ';' || (*last == '}' && paren)) return 0;   /* (it ended: only the next token was read) */
+    else snprintf(msg, size, "';' expected: the file ends first"), line = last_line;
+    set_cur_file(decl_at.file, -1);
+    cs.cur_line = line;
+    return 1;
+}
 static int skip_body_text(void) {
     const char *p = cs.src, *mfile = NULL;
     int depth = 1, line = cs.cur_line, mfilen = 0;
@@ -2572,6 +2694,8 @@ static void next_token_raw(void) {
                     if (!cs.attr_nodiscard) cs.attr_nodiscard = 2;
                 }
                 if (LIT_AT(w, "weak", 4) && !isalnum((unsigned char)w[4]) && w[4] != '_') cs.attr_weak = 1;
+                if (LIT_AT(w, "noreturn", 8) || LIT_AT(w, "_Noreturn", 9)) cs.attr_noreturn = 1;
+                if (LIT_AT(w, "yield", 5) && !isalnum((unsigned char)w[5]) && w[5] != '_') cs.attr_yield = 1;
                 if (LIT_AT(w, "complete", 8) && !isalnum((unsigned char)w[8]) && w[8] != '_') cs.attr_complete = 1;
                 if (LIT_AT(w, "inline", 6) && !isalnum((unsigned char)w[6]) && w[6] != '_') cs.attr_inline = 1;
                 if (LIT_AT(w, "suffix", 6) && !isalnum((unsigned char)w[6]) && w[6] != '_') { cs.attr_suffix = 1; if (!cs.attr_nodiscard) cs.attr_nodiscard = 2; }
@@ -2782,7 +2906,7 @@ static void next_token_raw(void) {
            compare; a keyword, one compare */
         enum { W_KW = 1, W_IGN, W_U8, W_MODEND, W_MS, W_PACK, W_BOOL, W_COUNTOF, W_DEFER, W_CTOR };
         static const struct { const char *w; short code, arg; } words[] = {
-            {"inline", W_IGN, 1}, {"restrict", W_IGN, 0}, {"_Noreturn", W_IGN, 0},
+            {"inline", W_IGN, 1}, {"restrict", W_IGN, 0}, {"_Noreturn", W_IGN, 3},
             {"_Thread_local", W_IGN, 2}, {"thread_local", W_IGN, 2}, {"__thread", W_IGN, 2}, {"__inline", W_IGN, 1}, {"__restrict", W_IGN, 0},
             {"u8", W_U8, 0}, {"__c2_module_end", W_MODEND, 0},
             {"__c2_ms_struct_on", W_MS, 1}, {"__c2_ms_struct_off", W_MS, 0}, {"__c2_pack_0", W_PACK, 0},
@@ -2817,6 +2941,7 @@ static void next_token_raw(void) {
             break;
         }
         if (wc == W_IGN) {
+            if (warg == 3) cs.attr_noreturn = cs.attr_dirty = 1;   /* _Noreturn: as [[noreturn]] */
             if (warg == 1) cs.kw_inline_seq = cs.tok_seq;   /* inline, __inline: the declaration's (below) */
             if (warg == 2) cs.kw_tls_seq = cs.tok_seq;      /* _Thread_local: the same */
             next_token();
@@ -3030,6 +3155,33 @@ static const struct { const char *name, *text; } prelude_headers[] = {
     {"omp.h", "/* OpenMP: C² does #pragma omp parallel for by itself; _OPENMP isn't defined */\n"},
     {"emmintrin.h", "#error \"C² has no SSE intrinsics (<emmintrin.h>...): build the code without them (stb_image.h: #define STBI_NO_SIMD)\"\n"},
     {"xmmintrin.h", "#error \"C² has no SSE intrinsics (<xmmintrin.h>...): build the code without them\"\n"},
+    {"intrin.h",          /* MSVC's: the ones c2 has (builtin_symbol: wi_...; long is 32-bit there: int).  Its own asks for the SSE and AVX ones */
+     "#ifdef _WIN32\n"
+     "char _InterlockedExchangeAdd8(volatile char *p, char v); char _InterlockedExchange8(volatile char *p, char v); char _InterlockedCompareExchange8(volatile char *p, char v, char was);\n"
+     "char _InterlockedAnd8(volatile char *p, char v); char _InterlockedOr8(volatile char *p, char v); char _InterlockedXor8(volatile char *p, char v);\n"
+     "char _InterlockedIncrement8(volatile char *p); char _InterlockedDecrement8(volatile char *p);\n"
+     "short _InterlockedExchangeAdd16(volatile short *p, short v); short _InterlockedExchange16(volatile short *p, short v); short _InterlockedCompareExchange16(volatile short *p, short v, short was);\n"
+     "short _InterlockedAnd16(volatile short *p, short v); short _InterlockedOr16(volatile short *p, short v); short _InterlockedXor16(volatile short *p, short v);\n"
+     "short _InterlockedIncrement16(volatile short *p); short _InterlockedDecrement16(volatile short *p);\n"
+     "int _InterlockedExchangeAdd(volatile int *p, int v); int _InterlockedExchange(volatile int *p, int v); int _InterlockedCompareExchange(volatile int *p, int v, int was);\n"
+     "int _InterlockedAnd(volatile int *p, int v); int _InterlockedOr(volatile int *p, int v); int _InterlockedXor(volatile int *p, int v);\n"
+     "int _InterlockedIncrement(volatile int *p); int _InterlockedDecrement(volatile int *p);\n"
+     "long long _InterlockedExchangeAdd64(volatile long long *p, long long v); long long _InterlockedExchange64(volatile long long *p, long long v); long long _InterlockedCompareExchange64(volatile long long *p, long long v, long long was);\n"
+     "long long _InterlockedAnd64(volatile long long *p, long long v); long long _InterlockedOr64(volatile long long *p, long long v); long long _InterlockedXor64(volatile long long *p, long long v);\n"
+     "long long _InterlockedIncrement64(volatile long long *p); long long _InterlockedDecrement64(volatile long long *p);\n"
+     "void *_InterlockedExchangePointer(void *volatile *p, void *v); void *_InterlockedCompareExchangePointer(void *volatile *p, void *v, void *was);\n"
+     "unsigned char _BitScanForward(unsigned *i, unsigned v); unsigned char _BitScanReverse(unsigned *i, unsigned v);\n"
+     "unsigned char _BitScanForward64(unsigned *i, unsigned long long v); unsigned char _BitScanReverse64(unsigned *i, unsigned long long v);\n"
+     "void __faststorefence(void); void _mm_mfence(void); void _mm_lfence(void); void _mm_sfence(void); void _mm_pause(void);\n"
+     "void _ReadWriteBarrier(void); void _ReadBarrier(void); void _WriteBarrier(void);\n"
+     "unsigned long long _umul128(unsigned long long a, unsigned long long b, unsigned long long *hi); long long _mul128(long long a, long long b, long long *hi);\n"
+     "unsigned long long __umulh(unsigned long long a, unsigned long long b); long long __mulh(long long a, long long b);\n"
+     "unsigned __popcnt(unsigned v); unsigned short __popcnt16(unsigned short v); unsigned long long __popcnt64(unsigned long long v);\n"
+     "unsigned long long __rdtsc(void);\n"
+     "unsigned short _byteswap_ushort(unsigned short v); unsigned _byteswap_ulong(unsigned v); unsigned long long _byteswap_uint64(unsigned long long v);\n"
+     "unsigned _rotl(unsigned v, int n); unsigned _rotr(unsigned v, int n);\n"
+     "unsigned long long _rotl64(unsigned long long v, int n); unsigned long long _rotr64(unsigned long long v, int n);\n"
+     "#else\n#error \"<intrin.h> is MSVC's: Windows only\"\n#endif\n"},
     {"immintrin.h", "#error \"C² has no SSE/AVX intrinsics (<immintrin.h>...): build the code without them\"\n"},
     {"bits/types/FILE.h", "typedef struct __c2_FILE FILE;\n#define __FILE_defined 1\n"},   /* glibc's, for <mntent.h>...: */
     {"bits/types/__FILE.h", "typedef struct __c2_FILE __FILE;\n#define ____FILE_defined 1\n"},   /* C²'s FILE */
@@ -3062,6 +3214,11 @@ static const struct { const char *name, *text; } prelude_headers[] = {
      "int vscanf(const char *fmt, __c2_va_list ap); int vsscanf(const char *s, const char *fmt, __c2_va_list ap);\n"
      "int ungetc(int c, FILE *f); int fgetpos(FILE *f, fpos_t *pos); int fsetpos(FILE *f, const fpos_t *pos);\n"
      "void rewind(FILE *f); void clearerr(FILE *f); int ferror(FILE *f);\n"
+     /* (POSIX's; Windows' off_t is <sys/types.h>'s, 32-bit, and its functions are _fseeki64, _ftelli64) */
+     "#ifndef _WIN32\ntypedef long long off_t;\nint fseeko(FILE *f, off_t off, int whence); off_t ftello(FILE *f);\n"
+     "FILE *popen(const char *cmd, const char *mode); int pclose(FILE *f);\n"
+     "#else\nint _fseeki64(FILE *f, long long off, int whence); long long _ftelli64(FILE *f); int _fileno(FILE *f);\n"
+     "FILE *_popen(const char *cmd, const char *mode); int _pclose(FILE *f);\n#endif\n"
      "#include <__c2_host_stdio.h>\n"},
     {"stdlib.h",
      WCHAR_T_DEF "#define MB_CUR_MAX __c2_mb_cur_max()\nint __c2_mb_cur_max(void);\n"
@@ -3070,6 +3227,7 @@ static const struct { const char *name, *text; } prelude_headers[] = {
      "#define EXIT_SUCCESS 0\n#define EXIT_FAILURE 1\n"
      "void *malloc(size_t n); void *calloc(size_t n, size_t size); void *realloc(void *p, size_t n);\n"
      "void free(void *p);\n"
+     "#ifndef _WIN32\nchar *realpath(const char *path, char *resolved);\n#endif\n"
      "void exit(int code); void abort(void); int atoi(const char *s); long atol(const char *s); double atof(const char *s);\n"
      "long strtol(const char *s, char **end, int base); double strtod(const char *s, char **end);\n"
      "int abs(int x); long labs(long x); int rand(void); void srand(unsigned seed); char *getenv(const char *name);\n"
@@ -3229,6 +3387,10 @@ static const struct { const char *name, *text; } prelude_headers[] = {
      "int _wremove(const wchar_t *path); int _wrename(const wchar_t *from, const wchar_t *to); int _wunlink(const wchar_t *path);\n"
      "int _wmkdir(const wchar_t *path); int _wrmdir(const wchar_t *path); int _wchdir(const wchar_t *path);\n"
      "int _waccess(const wchar_t *path, int mode); wchar_t *_wgetcwd(wchar_t *buf, int n); int _wstat64(const wchar_t *path, struct stat *st);\n"
+     "int _wopen(const wchar_t *path, int flags, ...); int _wchmod(const wchar_t *path, int mode); FILE *_wpopen(const wchar_t *cmd, const wchar_t *mode);\n"
+     "wchar_t *fgetws(wchar_t *s, int n, FILE *f); int fputws(const wchar_t *s, FILE *f); wint_t fgetwc(FILE *f); wint_t fputwc(wchar_t c, FILE *f);\n"
+     "int _wcsicmp(const wchar_t *a, const wchar_t *b); int _wcsnicmp(const wchar_t *a, const wchar_t *b, size_t n); wchar_t *_wcsdup(const wchar_t *s);\n"
+     "wchar_t *_wgetenv(const wchar_t *name); wchar_t *_wfullpath(wchar_t *abs, const wchar_t *rel, size_t size);\n"
      "#else\ntypedef unsigned wint_t;\n#define WCHAR_MIN (-2147483647 - 1)\n#define WCHAR_MAX 2147483647\n#endif\n"
      "size_t wcslen(const wchar_t *s); int wcscmp(const wchar_t *a, const wchar_t *b);\n"
      "int wcsncmp(const wchar_t *a, const wchar_t *b, size_t n); wchar_t *wcscpy(wchar_t *d, const wchar_t *s);\n"
@@ -3238,6 +3400,36 @@ static const struct { const char *name, *text; } prelude_headers[] = {
      "wchar_t *wmemcpy(wchar_t *d, const wchar_t *s, size_t n); wchar_t *wmemmove(wchar_t *d, const wchar_t *s, size_t n);\n"
      "wchar_t *wmemset(wchar_t *d, wchar_t c, size_t n); int wmemcmp(const wchar_t *a, const wchar_t *b, size_t n);\n"
      "wchar_t *wmemchr(const wchar_t *s, wchar_t c, size_t n);\n"
+     "#ifndef __c2_mbstate_t\n#define __c2_mbstate_t\ntypedef union { char __c2_st[128]; long long __c2_align; } mbstate_t;\n#endif\n"
+     "size_t mbrtoc16(unsigned short *pc16, const char *s, size_t n, mbstate_t *ps); size_t c16rtomb(char *s, unsigned short c16, mbstate_t *ps);\n"
+     "size_t mbrtoc32(unsigned *pc32, const char *s, size_t n, mbstate_t *ps); size_t c32rtomb(char *s, unsigned c32, mbstate_t *ps);\n"
+     /* (UTF-8, as <uchar.h>'s, which do the work; compiled if they are used; macros: -C's output has the C library's of these names) */
+     "#define mbrtowc __c2_mbrtowc\n#define wcrtomb __c2_wcrtomb\n#define mbrlen __c2_mbrlen\n#define mbsinit __c2_mbsinit\n#define mbsrtowcs __c2_mbsrtowcs\n#define wcsrtombs __c2_wcsrtombs\n"
+     "static inline size_t __c2_mbrtowc(wchar_t *w, const char *s, size_t n, mbstate_t *ps) {\n"
+     "    static _Thread_local mbstate_t own;\n"
+     "#ifdef _WIN32\n    return mbrtoc16(w, s, n, ps ? ps : &own);\n#else\n    return mbrtoc32((unsigned *)w, s, n, ps ? ps : &own);\n#endif\n}\n"
+     "static inline size_t __c2_wcrtomb(char *s, wchar_t c, mbstate_t *ps) {\n"
+     "    static _Thread_local mbstate_t own;\n"
+     "#ifdef _WIN32\n    return c16rtomb(s, c, ps ? ps : &own);\n#else\n    return c32rtomb(s, (unsigned)c, ps ? ps : &own);\n#endif\n}\n"
+     "static inline size_t __c2_mbrlen(const char *s, size_t n, mbstate_t *ps) {\n"
+     "    static _Thread_local mbstate_t own;\n    return __c2_mbrtowc((wchar_t *)0, s, n, ps ? ps : &own);\n}\n"
+     "static inline int __c2_mbsinit(const mbstate_t *ps) {\n"
+     "    const char *s = ps ? ps->__c2_st : (const char *)0;\n    return !s || !(s[0] | s[1] | s[2] | s[3] | s[16] | s[18]);\n}\n"
+     "static inline size_t __c2_mbsrtowcs(wchar_t *d, const char **src, size_t n, mbstate_t *ps) {\n"
+     "    static _Thread_local mbstate_t own;\n    mbstate_t look;\n    const char *s = *src;\n    size_t k = 0;\n"
+     "    if (!ps) ps = &own;\n    if (!d) look = *ps, ps = &look;\n"
+     "    while (!d || k < n) {\n        wchar_t c = 0;\n        size_t r = __c2_mbrtowc(&c, s, 1, ps);\n"
+     "        if (r == (size_t)-1) { if (d) *src = s; return r; }\n        if (r == (size_t)-2) { s++; continue; }\n"
+     "        if (d) d[k] = c;\n        if (!r) { if (d) *src = (const char *)0; return k; }\n"
+     "        if (r != (size_t)-3) s++;\n        k++;\n    }\n    *src = s;\n    return k;\n}\n"
+     "static inline size_t __c2_wcsrtombs(char *d, const wchar_t **src, size_t n, mbstate_t *ps) {\n"
+     "    static _Thread_local mbstate_t own;\n    mbstate_t look;\n    const wchar_t *s = *src, *from = s;\n    size_t k = 0;\n"
+     "    if (!ps) ps = &own;\n    if (!d) look = *ps, ps = &look;\n"
+     "    for (;; s++) {\n        char b[8];\n        mbstate_t was = *ps;\n        size_t r = __c2_wcrtomb(b, *s, ps);\n"
+     "        if (r == (size_t)-1) { if (d) *src = s; return r; }\n        if (!r) continue;\n"
+     "        if (d && k + r > n) { *ps = was; if (from != s) *ps = (mbstate_t){0}; *src = from; return k; }\n"
+     "        for (size_t i = 0; d && i < r; i++) d[k + i] = b[i];\n"
+     "        if (!*s) { if (d) *src = (const wchar_t *)0; return k; }\n        k += r, from = s + 1;\n    }\n}\n"
      "double wcstod(const wchar_t *s, wchar_t **end); long long wcstoll(const wchar_t *s, wchar_t **end, int base);\n"
      "unsigned long long wcstoull(const wchar_t *s, wchar_t **end, int base);\n"},
     {"assert.h",
@@ -3347,7 +3539,22 @@ static const struct { const char *name, *text; } prelude_headers[] = {
      "char *ctime(const time_t *t); struct tm *gmtime(const time_t *t); struct tm *localtime(const time_t *t);\n"
      "size_t strftime(char *s, size_t n, const char *fmt, const struct tm *t);\n"
      "int timespec_get(struct timespec *ts, int base);\n"
-     "#ifdef __linux__\ntypedef int clockid_t;\n#endif\n"},      /* (the C library's <pthread.h> with _GNU_SOURCE asks <time.h> for it) */
+     "#ifndef _WIN32\n"                                  /* POSIX's clocks (the numbers are each system's; wasm: Linux's) */
+     "#ifdef __APPLE__\n"
+     "typedef unsigned int clockid_t;\n"
+     "#define CLOCK_REALTIME 0\n#define CLOCK_MONOTONIC 6\n#define CLOCK_MONOTONIC_RAW 4\n#define CLOCK_MONOTONIC_RAW_APPROX 5\n"
+     "#define CLOCK_UPTIME_RAW 8\n#define CLOCK_UPTIME_RAW_APPROX 9\n#define CLOCK_PROCESS_CPUTIME_ID 12\n#define CLOCK_THREAD_CPUTIME_ID 16\n"
+     "#else\n"
+     "typedef int clockid_t;\n"
+     "#define CLOCK_REALTIME 0\n#define CLOCK_MONOTONIC 1\n#define CLOCK_PROCESS_CPUTIME_ID 2\n#define CLOCK_THREAD_CPUTIME_ID 3\n"
+     "#define CLOCK_MONOTONIC_RAW 4\n#define CLOCK_REALTIME_COARSE 5\n#define CLOCK_MONOTONIC_COARSE 6\n#define CLOCK_BOOTTIME 7\n"
+     "#define TIMER_ABSTIME 1\n"
+     "int clock_nanosleep(clockid_t clock, int flags, const struct timespec *t, struct timespec *left);\n"
+     "#endif\n"
+     "int clock_gettime(clockid_t clock, struct timespec *t); int clock_getres(clockid_t clock, struct timespec *t);\n"
+     "int clock_settime(clockid_t clock, const struct timespec *t);\n"
+     "int nanosleep(const struct timespec *t, struct timespec *left);\n"
+     "#endif\n"},
     {"inttypes.h",
      "#include <stdint.h>\n"
      "intmax_t imaxabs(intmax_t x); intmax_t strtoimax(const char *s, char **end, int base);\n"
@@ -3387,10 +3594,18 @@ static const struct { const char *name, *text; } prelude_headers[] = {
      "int access(const char *path, int mode); int _access(const char *path, int mode);\n"
      "int isatty(int fd); int _isatty(int fd);\n"
      "int fileno(FILE *f); int _fileno(FILE *f);\n"
-     "#ifdef _WIN32\nint _dup(int fd); int _dup2(int fd, int to); int _close(int fd);\n"
+     "#ifdef _WIN32\n#include <wchar.h>\nint _dup(int fd); int _dup2(int fd, int to); int _close(int fd);\n"
+     "long long _get_osfhandle(int fd); int _open_osfhandle(long long handle, int flags); int _setmode(int fd, int mode);\n"
+     "int _open(const char *path, int flags, ...); int _read(int fd, void *buf, unsigned n); int _write(int fd, const void *buf, unsigned n);\n"
+     "long _lseek(int fd, long off, int whence); long long _lseeki64(int fd, long long off, int whence);\n"
+     "int _commit(int fd); int _chsize(int fd, long size); int _chsize_s(int fd, long long size); int _chmod(const char *path, int mode);\n"
+     "int _snprintf(char *s, size_t n, const char *fmt, ...); size_t _msize(void *p);\n"
      "struct _finddata_t { unsigned attrib; long long time_create, time_access, time_write; unsigned size; char name[260]; };\n"
      "long long _findfirst64i32(const char *pattern, struct _finddata_t *fd); int _findnext64i32(long long h, struct _finddata_t *fd);\n"
      "int _findclose(long long h);\n#define _findfirst _findfirst64i32\n#define _findnext _findnext64i32\n"
+     "struct _wfinddata_t { unsigned attrib; long long time_create, time_access, time_write; unsigned size; wchar_t name[260]; };\n"
+     "long long _wfindfirst64i32(const wchar_t *pattern, struct _wfinddata_t *fd); int _wfindnext64i32(long long h, struct _wfinddata_t *fd);\n"
+     "#define _wfindfirst _wfindfirst64i32\n#define _wfindnext _wfindnext64i32\n"
      "#define _A_NORMAL 0x00\n#define _A_RDONLY 0x01\n#define _A_HIDDEN 0x02\n#define _A_SYSTEM 0x04\n#define _A_SUBDIR 0x10\n#define _A_ARCH 0x20\n"
      "#endif\n"
      "int getpid(void); int _getpid(void);\n"
@@ -3440,9 +3655,11 @@ static const char *fallback_header(const char *name) {
                "              long long st_size, st_atime, st_mtime, st_ctime; };\n"
                "int stat(const char *path, struct stat *st); int fstat(int fd, struct stat *st);\n"
                "int _stat64(const char *path, struct stat *st); int _fstat64(int fd, struct stat *st);\n"
-               "#define _stat64 stat\n"                /* (struct _stat64: MSVC's layout is this one) */
+               "#define _stat64 stat\n#define __stat64 stat\n"   /* (struct _stat64, once __stat64: MSVC's layout is this one) */
+               "#define _stat stat\n#define _fstat fstat\n#define _wstat _wstat64\n"   /* (MSVC's others differ in how wide size and time are: here one) */
+               "#define _stati64 stat\n#define _fstati64 fstat\n#define _wstati64 _wstat64\n"
                "#define S_IFMT 0xF000\n#define S_IFDIR 0x4000\n#define S_IFCHR 0x2000\n#define S_IFIFO 0x1000\n#define S_IFREG 0x8000\n"
-               "#define _S_IFMT S_IFMT\n#define _S_IFDIR S_IFDIR\n#define _S_IFREG S_IFREG\n"
+               "#define _S_IFMT S_IFMT\n#define _S_IFDIR S_IFDIR\n#define _S_IFREG S_IFREG\n#define _S_IFCHR S_IFCHR\n#define _S_IFIFO S_IFIFO\n#define _S_IEXEC S_IXUSR\n#define S_IREAD S_IRUSR\n#define S_IWRITE S_IWUSR\n#define S_IEXEC S_IXUSR\n"
                "#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)\n#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)\n"
                "#define S_ISCHR(m) (((m) & S_IFMT) == S_IFCHR)\n#define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)\n"
                "#define S_IRUSR 0x100\n#define S_IWUSR 0x80\n#define S_IXUSR 0x40\n#define S_IRWXU 0x1C0\n"
@@ -3471,11 +3688,23 @@ static const char *cross_header(const char *name) {   /* host_header's, for the 
          "#define EDOM 33\n#define ERANGE 34\n#define EILSEQ 42\n#define EPERM 1\n#define ENOENT 2\n#define EINTR 4\n#define EIO 5\n"
          "#define EBADF 9\n#define EAGAIN 11\n#define ENOMEM 12\n#define EACCES 13\n#define EEXIST 17\n#define ENOTDIR 20\n"
          "#define EISDIR 21\n#define EINVAL 22\n#define ENFILE 23\n#define EMFILE 24\n#define ENOSPC 28\n#define EPIPE 32\n"
-         "#define ENAMETOOLONG 38\n#define ENOSYS 40\n#define ENOTEMPTY 41\n#define EBUSY 16\n#define EXDEV 18\n#define ESPIPE 29\n",
+         "#define ENAMETOOLONG 38\n#define ENOSYS 40\n#define ENOTEMPTY 41\n#define EBUSY 16\n#define EXDEV 18\n#define ESPIPE 29\n"
+         "#define ESRCH 3\n#define ENXIO 6\n#define E2BIG 7\n#define ENOEXEC 8\n#define ECHILD 10\n#define EFAULT 14\n#define ENODEV 19\n"
+         "#define ENOTTY 25\n#define EFBIG 27\n#define EROFS 30\n#define EMLINK 31\n#define EDEADLK 36\n#define ENOLCK 39\n#define ELOOP 114\n"
+         "#define ENOTSUP 129\n#define EOPNOTSUPP 130\n#define EOVERFLOW 132\n#define ECANCELED 105\n#define ETIMEDOUT 138\n#define EWOULDBLOCK 140\n#define EINPROGRESS 112\n"
+         "#define EALREADY 103\n#define ENOTSOCK 128\n#define EMSGSIZE 115\n#define EPROTO 134\n#define EPROTONOSUPPORT 135\n#define EAFNOSUPPORT 102\n#define EADDRINUSE 100\n"
+         "#define EADDRNOTAVAIL 101\n#define ENETUNREACH 118\n#define ECONNABORTED 106\n#define ECONNRESET 108\n#define ENOBUFS 119\n#define EISCONN 113\n#define ENOTCONN 126\n"
+         "#define ECONNREFUSED 107\n#define EHOSTUNREACH 110\n",
          "#define EDOM 33\n#define ERANGE 34\n#define EILSEQ 84\n#define EPERM 1\n#define ENOENT 2\n#define EINTR 4\n#define EIO 5\n"
          "#define EBADF 9\n#define EAGAIN 11\n#define ENOMEM 12\n#define EACCES 13\n#define EEXIST 17\n#define ENOTDIR 20\n"
          "#define EISDIR 21\n#define EINVAL 22\n#define ENFILE 23\n#define EMFILE 24\n#define ENOSPC 28\n#define EPIPE 32\n"
-         "#define ENAMETOOLONG 36\n#define ENOSYS 38\n#define ENOTEMPTY 39\n#define EBUSY 16\n#define EXDEV 18\n#define ESPIPE 29\n"},
+         "#define ENAMETOOLONG 36\n#define ENOSYS 38\n#define ENOTEMPTY 39\n#define EBUSY 16\n#define EXDEV 18\n#define ESPIPE 29\n"
+         "#define ESRCH 3\n#define ENXIO 6\n#define E2BIG 7\n#define ENOEXEC 8\n#define ECHILD 10\n#define EFAULT 14\n#define ENODEV 19\n"
+         "#define ENOTTY 25\n#define EFBIG 27\n#define EROFS 30\n#define EMLINK 31\n#define EDEADLK 35\n#define ENOLCK 37\n#define ELOOP 40\n"
+         "#define ENOTSUP 95\n#define EOPNOTSUPP 95\n#define EOVERFLOW 75\n#define ECANCELED 125\n#define ETIMEDOUT 110\n#define EWOULDBLOCK 11\n#define EINPROGRESS 115\n"
+         "#define EALREADY 114\n#define ENOTSOCK 88\n#define EMSGSIZE 90\n#define EPROTO 71\n#define EPROTONOSUPPORT 93\n#define EAFNOSUPPORT 97\n#define EADDRINUSE 98\n"
+         "#define EADDRNOTAVAIL 99\n#define ENETUNREACH 101\n#define ECONNABORTED 103\n#define ECONNRESET 104\n#define ENOBUFS 105\n#define EISCONN 106\n#define ENOTCONN 107\n"
+         "#define ECONNREFUSED 111\n#define EHOSTUNREACH 113\n"},
         {"__c2_host_signal.h", "#define SIGABRT 22\n#define SIGFPE 8\n#define SIGILL 4\n#define SIGINT 2\n#define SIGSEGV 11\n#define SIGTERM 15\n",
                                "#define SIGABRT 6\n#define SIGFPE 8\n#define SIGILL 4\n#define SIGINT 2\n#define SIGSEGV 11\n#define SIGTERM 15\n"
                                "#define SIGHUP 1\n#define SIGQUIT 3\n#define SIGTRAP 5\n#define SIGKILL 9\n#define SIGPIPE 13\n#define SIGALRM 14\n"
@@ -3490,7 +3719,13 @@ static const char *cross_header(const char *name) {   /* host_header's, for the 
          "#define EDOM 33\n#define ERANGE 34\n#define EILSEQ 92\n#define EPERM 1\n#define ENOENT 2\n#define EINTR 4\n#define EIO 5\n"
          "#define EBADF 9\n#define EAGAIN 35\n#define ENOMEM 12\n#define EACCES 13\n#define EEXIST 17\n#define ENOTDIR 20\n"
          "#define EISDIR 21\n#define EINVAL 22\n#define ENFILE 23\n#define EMFILE 24\n#define ENOSPC 28\n#define EPIPE 32\n"
-         "#define ENAMETOOLONG 63\n#define ENOSYS 78\n#define ENOTEMPTY 66\n#define EBUSY 16\n#define EXDEV 18\n#define ESPIPE 29\n"},
+         "#define ENAMETOOLONG 63\n#define ENOSYS 78\n#define ENOTEMPTY 66\n#define EBUSY 16\n#define EXDEV 18\n#define ESPIPE 29\n"
+         "#define ESRCH 3\n#define ENXIO 6\n#define E2BIG 7\n#define ENOEXEC 8\n#define ECHILD 10\n#define EFAULT 14\n#define ENODEV 19\n"
+         "#define ENOTTY 25\n#define EFBIG 27\n#define EROFS 30\n#define EMLINK 31\n#define EDEADLK 11\n#define ENOLCK 77\n#define ELOOP 62\n"
+         "#define ENOTSUP 45\n#define EOPNOTSUPP 102\n#define EOVERFLOW 84\n#define ECANCELED 89\n#define ETIMEDOUT 60\n#define EWOULDBLOCK 35\n#define EINPROGRESS 36\n"
+         "#define EALREADY 37\n#define ENOTSOCK 38\n#define EMSGSIZE 40\n#define EPROTO 100\n#define EPROTONOSUPPORT 43\n#define EAFNOSUPPORT 47\n#define EADDRINUSE 48\n"
+         "#define EADDRNOTAVAIL 49\n#define ENETUNREACH 51\n#define ECONNABORTED 53\n#define ECONNRESET 54\n#define ENOBUFS 55\n#define EISCONN 56\n#define ENOTCONN 57\n"
+         "#define ECONNREFUSED 61\n#define EHOSTUNREACH 65\n"},
         {"__c2_host_signal.h", "#define SIGABRT 6\n#define SIGFPE 8\n#define SIGILL 4\n#define SIGINT 2\n#define SIGSEGV 11\n#define SIGTERM 15\n"
                                "#define SIGHUP 1\n#define SIGQUIT 3\n#define SIGTRAP 5\n#define SIGKILL 9\n#define SIGPIPE 13\n#define SIGALRM 14\n"
                                "#define SIGBUS 10\n#define SIGUSR1 30\n#define SIGUSR2 31\n#define SIGCHLD 20\n"},
@@ -3500,7 +3735,13 @@ static const char *cross_header(const char *name) {   /* host_header's, for the 
         return "#define EDOM 18\n#define ERANGE 68\n#define EILSEQ 25\n#define EPERM 63\n#define ENOENT 44\n#define EINTR 27\n#define EIO 29\n"
                "#define EBADF 8\n#define EAGAIN 6\n#define ENOMEM 48\n#define EACCES 2\n#define EEXIST 20\n#define ENOTDIR 54\n"
                "#define EISDIR 31\n#define EINVAL 28\n#define ENFILE 41\n#define EMFILE 33\n#define ENOSPC 51\n#define EPIPE 64\n"
-               "#define ENAMETOOLONG 37\n#define ENOSYS 52\n#define ENOTEMPTY 55\n#define EBUSY 10\n#define EXDEV 75\n#define ESPIPE 70\n";
+               "#define ENAMETOOLONG 37\n#define ENOSYS 52\n#define ENOTEMPTY 55\n#define EBUSY 10\n#define EXDEV 75\n#define ESPIPE 70\n"
+         "#define ESRCH 71\n#define ENXIO 60\n#define E2BIG 1\n#define ENOEXEC 45\n#define ECHILD 12\n#define EFAULT 21\n#define ENODEV 43\n"
+         "#define ENOTTY 59\n#define EFBIG 22\n#define EROFS 69\n#define EMLINK 34\n#define EDEADLK 16\n#define ENOLCK 46\n#define ELOOP 32\n"
+         "#define ENOTSUP 138\n#define EOPNOTSUPP 138\n#define EOVERFLOW 61\n#define ECANCELED 11\n#define ETIMEDOUT 73\n#define EWOULDBLOCK 6\n#define EINPROGRESS 26\n"
+         "#define EALREADY 7\n#define ENOTSOCK 57\n#define EMSGSIZE 35\n#define EPROTO 65\n#define EPROTONOSUPPORT 66\n#define EAFNOSUPPORT 5\n#define EADDRINUSE 3\n"
+         "#define EADDRNOTAVAIL 4\n#define ENETUNREACH 40\n#define ECONNABORTED 13\n#define ECONNRESET 15\n#define ENOBUFS 42\n#define EISCONN 30\n#define ENOTCONN 53\n"
+         "#define ECONNREFUSED 14\n#define EHOSTUNREACH 23\n";
     if (tgt_mac) {
         for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) if (!strcmp(name, m[i].h)) return m[i].mac;
         return NULL;
@@ -3509,7 +3750,7 @@ static const char *cross_header(const char *name) {   /* host_header's, for the 
     return NULL;
 }
 static const char *host_header(const char *name) {
-    static C2_TLS char b[2048];
+    static C2_TLS char b[4096];
     int n = 0;
     if (TGT_CROSS || tgt_wasm) return cross_header(name);
 #define HD(macro) n += snprintf(b + n, sizeof b - n, "#define " #macro " %d\n", (int)(macro))
@@ -3522,6 +3763,11 @@ static const char *host_header(const char *name) {
         HD(EDOM); HD(ERANGE); HD(EILSEQ); HD(EPERM); HD(ENOENT); HD(EINTR); HD(EIO); HD(EBADF); HD(EAGAIN);
         HD(ENOMEM); HD(EACCES); HD(EEXIST); HD(ENOTDIR); HD(EISDIR); HD(EINVAL); HD(ENFILE); HD(EMFILE);
         HD(ENOSPC); HD(EPIPE); HD(ENAMETOOLONG); HD(ENOSYS); HD(ENOTEMPTY); HD(EBUSY); HD(EXDEV); HD(ESPIPE);
+        HD(ESRCH); HD(ENXIO); HD(E2BIG); HD(ENOEXEC); HD(ECHILD); HD(EFAULT); HD(ENODEV); HD(ENOTTY);
+        HD(EFBIG); HD(EROFS); HD(EMLINK); HD(EDEADLK); HD(ENOLCK); HD(ELOOP); HD(ENOTSUP); HD(EOPNOTSUPP);
+        HD(EOVERFLOW); HD(ECANCELED); HD(ETIMEDOUT); HD(EWOULDBLOCK); HD(EINPROGRESS); HD(EALREADY); HD(ENOTSOCK); HD(EMSGSIZE);
+        HD(EPROTO); HD(EPROTONOSUPPORT); HD(EAFNOSUPPORT); HD(EADDRINUSE); HD(EADDRNOTAVAIL); HD(ENETUNREACH); HD(ECONNABORTED); HD(ECONNRESET);
+        HD(ENOBUFS); HD(EISCONN); HD(ENOTCONN); HD(ECONNREFUSED); HD(EHOSTUNREACH);
     } else if (strcmp(name, "__c2_host_signal.h") == 0) {
         HD(SIGABRT); HD(SIGFPE); HD(SIGILL); HD(SIGINT); HD(SIGSEGV); HD(SIGTERM);
 #ifndef _WIN32
@@ -3962,7 +4208,9 @@ static int macro_elsewhere(const Macro *m) {           /* 1: another file's of t
 static void macro_drop(Macro *m) {                     /* #undef: gone, or for another file of the program only not seen here */
     int u = prep.pp_ctx ? pp_unit(prep.pp_ctx->file) : 0;
     int here = prep.pp_ctx ? prep.pp_ctx->file : 0;     /* (its own header's, dropped in the .c: the header's next includer has it) */
-    if (u == m->unit && !(u && prep.pp_file_mod[prep.pp_file_phys[here] >= 0 ? prep.pp_file_phys[here] : here] && m->file != prep.pp_file_key[here])) { m->deleted = 1; return; }
+    int others = 0;                                    /* (a header's, dropped in another file, a header too: <no_sal2.h> undefines <sal.h>'s) */
+    if (u == m->unit && prep.pp_ctx && m->file != prep.pp_file_key[here]) for (int i = 0; i < mods.nmodules && !others; i++) others = mods.module_unit[i];
+    if (u == m->unit && !others) { m->deleted = 1; return; }
     ROOM(prep.hid, prep.nhid);
     prep.hid[prep.nhid].unit = u, prep.hid[prep.nhid++].next = m->hid, m->hid = prep.nhid;
 }
@@ -4933,6 +5181,7 @@ static void rt_trig_build(void) {
         rt_names_of(text, 1 << m);
         free(text);
     }
+    rt_trig_add("yield", 5, RT_CLOSURE);                /* (a coroutine is a closure) */
     static const char *const refl[] = {"reflect", "reflect_globals", "persist", "foreach_field", "member", "c2type", "c2global", "c2func"};
     for (int i = 0; i < (int)(sizeof refl / sizeof *refl); i++) rt_trig_add(refl[i], (int)strlen(refl[i]), RT_REFLECT);
     rt_trig_add("eval", 4, 1 << 5);                    /* (serial's eval(), by its builtin name) */
@@ -5947,6 +6196,8 @@ static C2_TLS int interp_on;          /* C2_use_interpreter: MIR's interpreter r
 static C2_TLS int det_on;             /* C2_set_deterministic, c2 -det: runtime/libm.c2, and C²'s integer rules in .c files too */
 static int ends_with(const char *s, const char *suffix);
 static C2_TLS int safe_on;   /* -gg (C2_set_debug 2): indexes checked */
+static C2_TLS const char *prof_names;                  /* C2_set_profile */
+static C2_TLS const char *trace_names;                 /* C2_set_trace; NULL: no */
 static C2_TLS int dbg_on, sandbox_on, hostfn_on, running_on, c_lines_on;   /* (set per compile: below) */
 static int snap_restore_key(const char *key, size_t n);
 static char *proc_snap_text(void);
@@ -6017,7 +6268,8 @@ static char *preprocess_source(const char *text, const char *path, const char *b
 #ifdef _WIN32
         if (rt && (!_fullpath(full, rp, sizeof full) || !_fullpath(mainfull, path, sizeof mainfull))) full[0] = mainfull[0] = 0;
 #else
-        if (rt && (!realpath(rp, full) || !realpath(path, mainfull))) full[0] = mainfull[0] = 0;
+        if (rt && !realpath(rp, full)) full[0] = 0;
+        if (rt && !realpath(path, mainfull)) mainfull[0] = 0;   /* (a text from the host: no such file) */
 #endif
         char *slash = rt ? strrchr(full, '/') : NULL;
 #ifdef _WIN32
@@ -6054,6 +6306,7 @@ static char *preprocess_source(const char *text, const char *path, const char *b
 #ifdef _WIN32
         if (strrchr(path, '\\') > slash) slash = strrchr(path, '\\');
 #endif
+        buf_emit(&k, "T%s\001P%s\001", trace_names ? trace_names : "", prof_names ? prof_names : "");
         buf_emit(&k, "%s\001%.*s\001%d %d %d %d %d %d %d %d %d %d %d %d %d\001", prep.pp_rt_dir, slash ? (int)(slash - path) : 0, path,
                  lit_c2, det_on, dbg_on, safe_on, interp_on, sandbox_on, hostfn_on, running_on, verbose_on, c_lines_on, tgt_win, tgt_mac + 2 * tgt_wasm, lm_inc != NULL);
         for (int i = 0; i < prep.npending_defines; i++) buf_emit(&k, "D%s=%s\001", prep.pending_defines[i][0], prep.pending_defines[i][1] ? prep.pending_defines[i][1] : "");
@@ -6195,6 +6448,7 @@ typedef struct Reg {
     char name[NAMESZ + 16];
     RegKind rk;
     int hnext;                                      /* the older register with the same name hash + 1 */
+    int again;                                      /* name_2 ... name_again are taken too (0: unknown) */
 #ifndef NO_MIR
     MIR_reg_t mreg;
 #endif
@@ -6971,25 +7225,27 @@ static int ir_cmp32(int c) { return c >= I_BEQS && c <= I_BGES; }
 /* r, a temporary set once in the loop [h, e]: read there only, and only to make addresses?  (sum: r is a 32-bit sum
    with the counter in it, that `ext32` makes 64 bits, or that another constant is added to: x + w * y, x - 1).
    Such a sum can be 64 bits from the start: they differ only when it passes 2^31, 2^32 elements away */
-static int ir_for_address(const IrIns *b, int n, int h, int e, int r, int sum, int depth) {
+typedef struct { int r0, r1, w0, w1; } IrSpan;         /* a register's first and last read, first and last write (r0, w0: past the end if none) */
+static int ir_for_address(const IrIns *b, const IrSpan *at, int nat, int h, int e, int r, int sum, int depth) {
     int rd[400], wr[200], nrd, defs = 0;
     if (depth > 5 || !ir_is_temp(r)) return 0;
-    for (int k = 0; k < n; k++) {
+    if (r >= nat || at[r].r0 < h || at[r].r1 > e || at[r].w0 < h || at[r].w1 > e) return 0;   /* (used outside of the loop) */
+    for (int k = h; k <= e; k++) {
         if (b[k].kind != IR_INSN) continue;
         int nw = ir_regs(&b[k], rd, &nrd, wr), reads = 0, c = b[k].code;
-        for (int j = 0; j < nw; j++) if (wr[j] == r) { if (k < h || k > e || defs++) return 0; }
+        for (int j = 0; j < nw; j++) if (wr[j] == r && defs++) return 0;
         for (int j = 0; j < nrd; j++) reads += rd[j] == r;
         if (!reads) continue;
-        if (k < h || k > e || !defs) return 0;
+        if (!defs) return 0;
         const IrOp *q = &proc.ir_ops[b[k].op];
         if (sum) {
-            if (c == I_EXT32) { if (!ir_for_address(b, n, h, e, q[0].r, 0, depth + 1)) return 0; }
-            else if ((c == I_ADDS || c == I_SUBS) && q[1].k == OK_REG && q[1].r == r && q[2].k == OK_INT) { if (!ir_for_address(b, n, h, e, q[0].r, 1, depth + 1)) return 0; }
+            if (c == I_EXT32) { if (!ir_for_address(b, at, nat, h, e, q[0].r, 0, depth + 1)) return 0; }
+            else if ((c == I_ADDS || c == I_SUBS) && q[1].k == OK_REG && q[1].r == r && q[2].k == OK_INT) { if (!ir_for_address(b, at, nat, h, e, q[0].r, 1, depth + 1)) return 0; }
             else return 0;
             continue;
         }
         if (c == I_ADD || c == I_MUL || (c == I_MOV && q[1].k == OK_REG)) {
-            if (q[0].k != OK_REG || !ir_for_address(b, n, h, e, q[0].r, 0, depth + 1)) return 0;
+            if (q[0].k != OK_REG || !ir_for_address(b, at, nat, h, e, q[0].r, 0, depth + 1)) return 0;
             continue;
         }
         if (!ir_computes(c)) return 0;
@@ -7014,25 +7270,56 @@ static void ir_widen(void) {
     if (proc.nbody < 3 || proc.nbody > 200000 || nregs <= 0) return;
     for (int i = 0; i < proc.nbody; i++) if (proc.ir_body[i].kind == IR_INSN && proc.ir_body[i].code == I_JMPI) return;
     int *lpos = (int *)cc_malloc((size_t)(nl + 1) * sizeof(int));
+    int loops = 0;
+    for (int i = 0; i <= nl; i++) lpos[i] = -1;
+    for (int i = 0; i < proc.nbody; i++) {
+        const IrIns *x = &proc.ir_body[i];
+        if (x->kind == IR_LABEL) { if (x->op <= nl) lpos[x->op] = i; }
+        else if (x->kind == IR_INSN && ir_is_branch(x->code) && proc.ir_ops[x->op].k == OK_LABEL && proc.ir_ops[x->op].r <= nl && lpos[proc.ir_ops[x->op].r] >= 0) loops = 1;
+    }
+    if (!loops) return;
+    /* Where everything is, once for all the loops: what a loop gets is put in at the end (ins), so that no place
+       moves, and its writes are in back[] meanwhile.  (A function with 10,000 loops: each reading all of it.) */
+    int n = proc.nbody, nat = nregs, nins = 0, cap_ins = 0;
     int *rmin = (int *)cc_malloc((size_t)(nl + 1) * sizeof(int)), *rmax = (int *)cc_malloc((size_t)(nl + 1) * sizeof(int));
+    int *back = (int *)cc_malloc((size_t)(n + 2) * sizeof(int));     /* [k]: the counter set again just before k, + 1 */
+    int *leads = (int *)cc_malloc((size_t)(n + 1) * sizeof(int));    /* [k]: the first place that a branch from k on goes to */
+    IrSpan *at = (IrSpan *)cc_malloc((size_t)nregs * sizeof *at);
+    unsigned char *pro = (unsigned char *)cc_malloc((size_t)nregs);  /* read in the prologue */
+    struct { int at; IrIns in; } *ins = NULL;
     int rd[400], wr[200], nrd;
-    for (int e = 0; e < proc.nbody; e++) {
-        IrIns *b = proc.ir_body;
-        int n = proc.nbody;
+    IrIns *b = proc.ir_body;
+    memset(back, 0, (size_t)(n + 2) * sizeof(int)), memset(pro, 0, (size_t)nregs);
+    for (int i = 0; i < nregs; i++) at[i].r0 = at[i].w0 = n, at[i].r1 = at[i].w1 = -1;
+    for (int i = 0; i <= nl; i++) lpos[i] = -1, rmin[i] = n, rmax[i] = -1;
+    for (int k = 0; k < proc.npro; k++) {
+        ir_regs(&proc.ir_pro[k], rd, &nrd, wr);
+        for (int j = 0; j < nrd; j++) if (rd[j] < nregs) pro[rd[j]] = 1;
+    }
+    for (int i = 0; i < n; i++) {
+        int nw = ir_regs(&b[i], rd, &nrd, wr);
+        for (int j = 0; j < nrd; j++) if (rd[j] < nregs) { IrSpan *x = &at[rd[j]]; if (i < x->r0) x->r0 = i; x->r1 = i; }
+        for (int j = 0; j < nw; j++) if (wr[j] < nregs) { IrSpan *x = &at[wr[j]]; if (i < x->w0) x->w0 = i; x->w1 = i; }
+        if (b[i].kind == IR_LABEL) { if (b[i].op <= nl) lpos[b[i].op] = i; continue; }
+        if (b[i].kind != IR_INSN || (!ir_is_branch(b[i].code) && b[i].code != I_SWITCH)) continue;
+        const IrOp *q = &proc.ir_ops[b[i].op];
+        for (int j = b[i].code == I_SWITCH ? 1 : 0; j < (b[i].code == I_SWITCH ? b[i].n : 1); j++)
+            if (q[j].k == OK_LABEL && q[j].r <= nl) { if (i < rmin[q[j].r]) rmin[q[j].r] = i; if (i > rmax[q[j].r]) rmax[q[j].r] = i; }
+    }
+    leads[n] = n;
+    for (int i = n - 1; i >= 0; i--) {
+        leads[i] = leads[i + 1];
+        if (b[i].kind != IR_INSN || (!ir_is_branch(b[i].code) && b[i].code != I_SWITCH)) continue;
+        const IrOp *q = &proc.ir_ops[b[i].op];
+        for (int j = b[i].code == I_SWITCH ? 1 : 0; j < (b[i].code == I_SWITCH ? b[i].n : 1); j++)
+            if (q[j].k == OK_LABEL) { int to = q[j].r > nl ? -1 : lpos[q[j].r]; if (to < leads[i]) leads[i] = to; }
+    }
+    for (int e = 1; e < n; e++) {
         if (b[e].kind != IR_INSN || !ir_is_branch(b[e].code)) continue;
-        if (e == 0 || (e > 0 && 0)) continue;
-        for (int i = 0; i <= nl; i++) lpos[i] = -1, rmin[i] = n, rmax[i] = -1;   /* (where things are: again, the loop before may have grown) */
-        for (int i = 0; i < n; i++) {
-            if (b[i].kind == IR_LABEL) { if (b[i].op <= nl) lpos[b[i].op] = i; continue; }
-            if (b[i].kind != IR_INSN || (!ir_is_branch(b[i].code) && b[i].code != I_SWITCH)) continue;
-            const IrOp *q = &proc.ir_ops[b[i].op];
-            for (int j = b[i].code == I_SWITCH ? 1 : 0; j < (b[i].code == I_SWITCH ? b[i].n : 1); j++)
-                if (q[j].k == OK_LABEL && q[j].r <= nl) { if (i < rmin[q[j].r]) rmin[q[j].r] = i; if (i > rmax[q[j].r]) rmax[q[j].r] = i; }
-        }
         const IrOp *o = &proc.ir_ops[b[e].op];
         if (o[0].k != OK_LABEL || o[0].r > nl || rmax[o[0].r] != e) continue;
         int h = lpos[o[0].r];
-        if (h < 1 || h >= e || (b[h - 1].kind == IR_INSN && ir_jumps_away(b[h - 1].code))) continue;
+        if (h < 1 || h >= e || (!back[h] && b[h - 1].kind == IR_INSN && ir_jumps_away(b[h - 1].code))) continue;
         int ok = 1;
         for (int k = h; k <= e && ok; k++)
             if (b[k].kind == IR_LABEL && b[k].op <= nl && (rmin[b[k].op] < h || rmax[b[k].op] > e)) ok = 0;
@@ -7069,7 +7356,7 @@ static void ir_widen(void) {
                                 for (int w = 0; w < mw; w++) if (wr[w] == q[j].r) bad = 1;
                             }
                         }
-                } else if ((c == I_ADDS || c == I_SUBS) && !writes && reads == 1 && sums < 8 && q[0].k == OK_REG && ir_for_address(b, n, h, e, q[0].r, 1, 0)) {
+                } else if ((c == I_ADDS || c == I_SUBS) && !writes && reads == 1 && sums < 8 && q[0].k == OK_REG && ir_for_address(b, at, nat, h, e, q[0].r, 1, 0)) {
                     const IrOp *y = &q[q[1].k == OK_REG && q[1].r == kr ? 2 : 1];   /* x + w * y: the other one, set before the loop */
                     if (y->k != OK_REG && !(y->k == OK_INT && y->u.i > -(1 << 30) && y->u.i < 1 << 30)) bad = 1;
                     for (int m = h; m <= e && !bad && y->k == OK_REG; m++) {
@@ -7082,6 +7369,7 @@ static void ir_widen(void) {
             if (bad || defs != 1 || !widens) continue;
             int last = -1;                             /* read nowhere else: but by the straight run from its last */
             for (int k = h - 1; k >= 0 && last < 0; k--) {   /* setting before the loop (the entry test) */
+                if (back[k + 1] == kr + 1) { last = k + 1; break; }
                 if (b[k].kind == IR_LABEL) break;
                 int nw = ir_regs(&b[k], rd, &nrd, wr);
                 for (int j = 0; j < nw; j++) if (wr[j] == kr) last = k;
@@ -7089,27 +7377,15 @@ static void ir_widen(void) {
             int later = 0;                             /* read after it: set again on the way out, when there's one */
             if (last < 0) {                            /* set in an earlier block: any read outside is one after it, */
                 last = h;                              /* and this loop's next run, in an outer loop, is one too */
-                for (int k = e + 1; k < n && !later; k++) {
-                    if (b[k].kind != IR_INSN || (!ir_is_branch(b[k].code) && b[k].code != I_SWITCH)) continue;
-                    const IrOp *q = &proc.ir_ops[b[k].op];
-                    for (int j = b[k].code == I_SWITCH ? 1 : 0; j < (b[k].code == I_SWITCH ? b[k].n : 1); j++)
-                        if (q[j].k == OK_LABEL && (q[j].r > nl || lpos[q[j].r] < h)) later = 1;
-                }
+                if (leads[e + 1] < h) later = 1;
             }
-            for (int k = 0; k < n && !later; k++) {
-                if (k >= last && k <= e) continue;
-                ir_regs(&b[k], rd, &nrd, wr);
-                for (int j = 0; j < nrd; j++) if (rd[j] == kr) later = 1;
-            }
+            if (at[kr].r0 < last || at[kr].r1 > e) later = 1;
             for (int k = h; k < e && later && !bad; k++) {
                 if (b[k].kind != IR_INSN) continue;
                 if (b[k].code == I_SWITCH || b[k].code == I_JMPI || b[k].code == I_RET) bad = 1;
                 else if (ir_is_branch(b[k].code)) { int to = proc.ir_ops[b[k].op].r; if (to > nl || lpos[to] < h || lpos[to] > e) bad = 1; }
             }
-            for (int k = 0; k < proc.npro && !bad; k++) {
-                ir_regs(&proc.ir_pro[k], rd, &nrd, wr);
-                for (int j = 0; j < nrd; j++) if (rd[j] == kr) bad = 1;
-            }
+            if (pro[kr]) bad = 1;
             if (bad) continue;
             int K = new_temp(RK_I), wide[24], narrow[24], nw64 = 0;   /* (8 sums, 16 comparisons) */
             for (int k = h; k <= e; k++) {             /* rewritten */
@@ -7143,17 +7419,32 @@ static void ir_widen(void) {
                     }
                 }
             }
-            IrIns pre[25];
+            if (nins + 27 > cap_ins) {
+                cap_ins = cap_ins ? 2 * cap_ins : 256;
+                void *q = cc_malloc((size_t)cap_ins * sizeof *ins);
+                if (nins) memcpy(q, ins, (size_t)nins * sizeof *ins);
+                ins = q;
+            }
             IrOp ops[2];
-            if (later) { ops[0] = ir_reg(kr), ops[1] = ir_reg(K); IrIns back = ir_make(I_MOV, 2, ops); ir_insert(e + 1, &back, 1); }
             ops[0] = ir_reg(K), ops[1] = ir_reg(kr);
-            pre[0] = ir_make(I_EXT32, 2, ops);
-            for (int w = 0; w < nw64; w++) ops[0] = ir_reg(wide[w]), ops[1] = ir_reg(narrow[w]), pre[1 + w] = ir_make(I_EXT32, 2, ops);
-            ir_insert(h, pre, 1 + nw64);
-            e += 1 + nw64;
+            ins[nins].at = h, ins[nins++].in = ir_make(I_EXT32, 2, ops);
+            if (h < at[kr].r0) at[kr].r0 = h;
+            if (h > at[kr].r1) at[kr].r1 = h;
+            for (int w = 0; w < nw64; w++) {
+                ops[0] = ir_reg(wide[w]), ops[1] = ir_reg(narrow[w]);
+                ins[nins].at = h, ins[nins++].in = ir_make(I_EXT32, 2, ops);
+            }
+            if (later) { ops[0] = ir_reg(kr), ops[1] = ir_reg(K); ins[nins].at = e + 1, ins[nins++].in = ir_make(I_MOV, 2, ops); back[e + 1] = kr + 1; }
             break;                                     /* (one counter a loop) */
         }
     }
+    if (!nins) return;
+    proc.ir_body = (IrIns *)ir_grow(proc.ir_body, &proc.cap_body, n + nins, sizeof *proc.ir_body);
+    for (int k = n, j = nins, to = n + nins; j > 0; ) {              /* (from the end: in the same array) */
+        while (k > ins[j - 1].at) proc.ir_body[--to] = proc.ir_body[--k];
+        proc.ir_body[--to] = ins[--j].in;
+    }
+    proc.nbody = n + nins;
 }
 
 enum { SSA_HELD = 9 };                                 /* integer registers a loop may hold through (x86-64 has 14, and it needs some to work in) */
@@ -7287,25 +7578,26 @@ static void ir_fp_consts(void) {
     if (!some) return;
     int *lpos = (int *)cc_malloc((size_t)(nl + 1) * sizeof(int)), *rmin = (int *)cc_malloc((size_t)(nl + 1) * sizeof(int));
     int *rmax = (int *)cc_malloc((size_t)(nl + 1) * sizeof(int));
+    IrIns *b = proc.ir_body;
+    for (int i = 0; i <= nl; i++) lpos[i] = -1, rmin[i] = n, rmax[i] = -1;
+    for (int i = 0; i < n; i++) {
+        if (b[i].kind == IR_LABEL) { if (b[i].op <= nl) lpos[b[i].op] = i; continue; }
+        if (b[i].kind != IR_INSN || (!ir_is_branch(b[i].code) && b[i].code != I_SWITCH)) continue;
+        const IrOp *q = &proc.ir_ops[b[i].op];
+        for (int j = b[i].code == I_SWITCH ? 1 : 0; j < (b[i].code == I_SWITCH ? b[i].n : 1); j++)
+            if (q[j].k == OK_LABEL && q[j].r <= nl) {
+                if (i < rmin[q[j].r]) rmin[q[j].r] = i;
+                if (i > rmax[q[j].r]) rmax[q[j].r] = i;
+            }
+    }
+    int nins = 0, cap_ins = 0;                         /* what goes before the loops, put in at the end: no place moves */
+    struct { int at; IrIns in; } *ins = NULL;
     for (int from = 0; ; ) {                           /* loops by their tops: an outer one before its inner ones */
-        IrIns *b = proc.ir_body;
-        n = proc.nbody;
-        for (int i = 0; i <= nl; i++) lpos[i] = -1, rmin[i] = n, rmax[i] = -1;
-        for (int i = 0; i < n; i++) {
-            if (b[i].kind == IR_LABEL) { if (b[i].op <= nl) lpos[b[i].op] = i; continue; }
-            if (b[i].kind != IR_INSN || (!ir_is_branch(b[i].code) && b[i].code != I_SWITCH)) continue;
-            const IrOp *q = &proc.ir_ops[b[i].op];
-            for (int j = b[i].code == I_SWITCH ? 1 : 0; j < (b[i].code == I_SWITCH ? b[i].n : 1); j++)
-                if (q[j].k == OK_LABEL && q[j].r <= nl) {
-                    if (i < rmin[q[j].r]) rmin[q[j].r] = i;
-                    if (i > rmax[q[j].r]) rmax[q[j].r] = i;
-                }
-        }
         int h = from, e = 0;
         for (; h < n; h++) if (b[h].kind == IR_LABEL && b[h].op <= nl && (e = rmax[b[h].op]) > h) break;
-        if (h >= n) return;
+        if (h >= n) break;
         from = h + 1;
-        if (h < 1 || (b[h - 1].kind == IR_INSN && ir_jumps_away(b[h - 1].code))) continue;
+        if (h < 1 || (!(nins && ins[nins - 1].at == h) && b[h - 1].kind == IR_INSN && ir_jumps_away(b[h - 1].code))) continue;
         struct { IrOp v; int uses, reg; } c[32];
         int nc = 0, fregs[64], f0[64], f1[64], nf = 0, ok = 1;
         for (int k = h; k <= e && ok; k++) {
@@ -7337,7 +7629,12 @@ static void ir_fp_consts(void) {
         }
         int room = IR_FP_REGS - nf;
         if (!ok || !nc || room <= 0) continue;
-        IrIns pre[IR_FP_REGS];
+        if (nins + IR_FP_REGS > cap_ins) {
+            cap_ins = 2 * cap_ins + 256;
+            void *q = cc_malloc((size_t)cap_ins * sizeof *ins);
+            if (nins) memcpy(q, ins, (size_t)nins * sizeof *ins);
+            ins = q;
+        }
         int m = 0;
         for (int i = 0; i < nc; i++) c[i].reg = 0;
         for (; m < room && m < nc; m++) {              /* the most used first */
@@ -7347,10 +7644,9 @@ static void ir_fp_consts(void) {
             IrOp ops[2];
             int r = new_temp(rk);
             ops[0] = ir_reg(r), ops[1] = c[best].v;
-            pre[m] = ir_make(mov_insn(rk), 2, ops);
+            ins[nins].at = h, ins[nins++].in = ir_make(mov_insn(rk), 2, ops);
             c[best].reg = r + 1;
         }
-        b = proc.ir_body;
         for (int k = h; k <= e; k++) {
             if (b[k].kind != IR_INSN) continue;
             IrOp *q = &proc.ir_ops[b[k].op];
@@ -7360,9 +7656,14 @@ static void ir_fp_consts(void) {
                     if (c[i].reg && c[i].v.k == q[j].k && !memcmp(&c[i].v.u, &q[j].u, sizeof q[j].u)) { q[j] = ir_reg(c[i].reg - 1); break; }
             }
         }
-        ir_insert(h, pre, m);
-        from = h + m + 1;
     }
+    if (!nins) return;
+    proc.ir_body = (IrIns *)ir_grow(proc.ir_body, &proc.cap_body, n + nins, sizeof *proc.ir_body);
+    for (int k = n, j = nins, to = n + nins; j > 0; ) {
+        while (k > ins[j - 1].at) proc.ir_body[--to] = proc.ir_body[--k];
+        proc.ir_body[--to] = ins[--j].in;
+    }
+    proc.nbody = n + nins;
 }
 
 /* small innermost loops unrolled: the body (its step and condition) four times in a row, each copy but
@@ -8849,7 +9150,7 @@ static char *ir_addressing(void) {
    Ways of up to 3 cheap instructions that neither load nor trap.  Stays a branch, which guessed costs nothing and lets the
    next round start early: what makes an address; a running maximum (`if (x > m) m = x;`: 3 times slower without); `x == k`
    with k the same in each round: rarely true.  (The rules are ftlc's: its ifconvert.) */
-#if defined(__x86_64__) || defined(_M_X64) || defined(_M_AMD64)   /* (ARM64's csel takes registers only: four values in memory need more than MIR keeps free) */
+#if defined(__x86_64__) || defined(_M_X64) || defined(_M_AMD64) || defined(__aarch64__) || defined(_M_ARM64)
 enum { SEL_ARM = 3, SEL_REGS = 4 };
 typedef struct { int n, work, reg[SEL_REGS], uses[SEL_REGS]; IrOp val[SEL_REGS]; } SelArm;   /* each register it sets, and to what */
 static IrOp sel_read(const SelArm *a, IrOp o) {
@@ -10992,7 +11293,7 @@ static int apart_value(Apart *a, int r, int use, int first, int depth) {
         }
         for (int k = a->h; k <= a->e; k++) {           /* what a branch asks is read each time: another thread's flag */
             if (a->b[k].kind != IR_INSN || !ir_is_branch(a->b[k].code)) continue;
-            for (int j = 1; j < a->b[k].n; j++) if (proc.ir_ops[a->b[k].op + j].k == OK_REG && proc.ir_ops[a->b[k].op + j].r == r) return -1;
+            for (int j = 1; j < a->b[k].n; j++) if (proc.ir_ops[a->b[k].op + j].k == OK_REG && proc.ir_ops[a->b[k].op + j].r == r && !(k == a->e && j == 2)) return -1;   /* (but the limit) */
         }
         if (a->nload == APART_LOADS) return -1;
     }
@@ -11048,7 +11349,7 @@ static int ir_apart(void) {
         a->b = b, a->h = h, a->e = e, a->iv = q[1].r, a->s32 = ssa_is32(c), a->uns = c == I_UBLT || c == I_UBLTS;
         a->npre = a->nload = a->nfit = a->bad = 0, a->ivat = a->ndef[a->iv] == 1 ? a->dpos[a->iv] : -1;
         long long step = 0;
-        if (a->ivat < 0 || !apart_always(a, a->ivat) || (q[2].k == OK_REG && (q[2].r >= nregs || a->ndef[q[2].r]))) ok = 0;
+        if (a->ivat < 0 || !apart_always(a, a->ivat) || (q[2].k == OK_REG && q[2].r >= nregs)) ok = 0;
         else {
             const IrIns *in = &b[a->ivat];
             const IrOp *o = &proc.ir_ops[in->op];
@@ -11058,7 +11359,11 @@ static int ir_apart(void) {
                 if (b[k].kind == IR_INSN && ir_is_branch(b[k].code) && lpos[proc.ir_ops[b[k].op].r] >= h && lpos[proc.ir_ops[b[k].op].r] <= a->ivat) ok = 0;
         }
         struct { int lo, w, sc; } st[APART_STORES];
-        int nst = 0, x0 = -1, cnt = -1;
+        int nst = 0, x0 = -1, cnt = -1, read = 0;
+        if (ok && q[2].k == OK_REG && a->ndef[q[2].r]) {   /* the limit read each round, `i < v->n`: once too */
+            int v = apart_value(a, q[2].r, e, 0, 0);
+            if (v < 0 || a->bad || !a->nload) ok = 0; else q[2].r = v, read = 1;
+        }
         if (ok) {
             for (int k = h; k < e && !a->bad; k++) {   /* what can be read once */
                 const IrOp *o = &proc.ir_ops[b[k].op];
@@ -11097,6 +11402,7 @@ static int ir_apart(void) {
             #define PUT_(c, n) (nb[m++] = ir_make((Insn)(c), (n), o))
             /* the rounds, times the step: not few, not less than none, not past any array's size */
             IrOp lim = q[2];
+            for (int k = 0; k < a->npre && read; k++) nb[m++] = a->pre[k];   /* (what every round reads: it can be read first) */
             x0 = a->iv, cnt = new_temp(RK_I);
             if (a->s32) {
                 x0 = new_temp(RK_I), o[0] = ir_reg(x0), o[1] = ir_reg(a->iv), PUT_(a->uns ? I_UEXT32 : I_EXT32, 2);
@@ -11109,7 +11415,7 @@ static int ir_apart(void) {
             o[0] = ir_reg(t0), o[1] = ir_reg(cnt), o[2] = ir_imm(least), PUT_(I_SUB, 3);
             o[0] = ir_lab(slow0), o[1] = ir_reg(t0), o[2] = ir_imm(1ll << 40), PUT_(I_UBGT, 3);
             if (le) o[0] = ir_lab(slow0), o[1] = lim, o[2] = ir_imm(a->s32 ? 0x7ffffffe : 1ll << 60), PUT_(I_BGT, 3);
-            for (int k = 0; k < a->npre; k++) nb[m++] = a->pre[k];
+            for (int k = 0; k < a->npre && !read; k++) nb[m++] = a->pre[k];
             for (int k = 0; k < a->nfit; k++) {
                 int t = new_temp(RK_I);
                 o[0] = ir_reg(t), o[1] = ir_reg(a->fit[k]), o[2] = ir_reg(cnt), PUT_(I_ADD, 3);
@@ -11198,36 +11504,57 @@ static int carry_place(const IrIns *src, const int *ndef, const int *dpos, const
     }
     return 0;
 }
+/* a loop as these two passes take it: from the label at h, that only its own last branch goes to, with no calls, all its
+   other jumps down, and those into it from inside; its last instruction, or 0.  some[i - h]: 1: not every round gets
+   to i; 2: there's a way out before it */
+enum { CARRY_SIZE = 60 };
+static int carry_loop(const IrIns *src, int n, const int *refs, int h, unsigned char *some) {
+    int e = h + 1, over = 0, leaves = 0;
+    if (src[h].kind != IR_LABEL || refs[src[h].op] != 1 || !h || (src[h - 1].kind == IR_INSN && ir_jumps_away(src[h - 1].code))) return 0;
+    for (; e < n && e - h < CARRY_SIZE; e++) {
+        if (src[e].kind != IR_INSN) continue;
+        if (ir_is_branch(src[e].code) ? proc.ir_ops[src[e].op].r == src[h].op : !ir_computes(src[e].code)) break;
+    }
+    if (e >= n || e - h >= CARRY_SIZE || src[e].kind != IR_INSN || !ir_is_branch(src[e].code)) return 0;
+    for (int i = h + 1; i < e; i++) {
+        if (src[i].kind == IR_LABEL) {
+            int here = 0;
+            for (int q = h + 1; q < i; q++) here += src[q].kind == IR_INSN && ir_is_branch(src[q].code) && proc.ir_ops[src[q].op].r == src[i].op;
+            if (here != refs[src[i].op]) return 0;
+        }
+        some[i - h] = (unsigned char)((over > i) | leaves);
+        if (src[i].kind != IR_INSN || !ir_is_branch(src[i].code)) continue;
+        int t = i + 1;
+        while (t < e && !(src[t].kind == IR_LABEL && src[t].op == proc.ir_ops[src[i].op].r)) t++;
+        if (t >= e) leaves = 2; else if (t > over) over = t;
+    }
+    return e;
+}
+/* does anybody look at the upper half of r, set by src[at]?  (then an int kept in it is extended, as a load does) */
+static int carry_upper(const IrIns *src, int n, int r, int at) {
+    for (int i = 0; i < n; i++) {
+        const IrOp *u = &proc.ir_ops[src[i].op];
+        if (src[i].kind != IR_INSN) continue;
+        for (int j = 0; j < src[i].n; j++)
+            if ((u[j].k == OK_MEM && (u[j].r == r || u[j].ix == r + 1)) || (u[j].k == OK_REG && u[j].r == r && i != at && !(ssa_is32(src[i].code) && j))) return 1;
+    }
+    return 0;
+}
+/* a constant stored as an mt, as it's read back */
+static long long carry_int(long long v, int mt) {
+    return mt == MT_I8 ? (signed char)v : mt == MT_U8 ? (unsigned char)v : mt == MT_I16 ? (short)v : mt == MT_U16 ? (unsigned short)v : mt == MT_I32 ? (long long)(int32_t)v : mt == MT_U32 ? (long long)(uint32_t)v : v;
+}
 static void ir_carry(void) {
     int n = proc.nbody, nregs = bk.nregs, rd[400], wr[200], nrd, m = 0, nl = bk.nlabels;
     int *refs = (int *)cc_calloc((size_t)nl + 1, sizeof(int)), *ndef = (int *)cc_calloc((size_t)nregs + 1, sizeof(int)), *dpos = (int *)cc_calloc((size_t)nregs + 1, sizeof(int));
-    enum { CARRY_SIZE = 60 };
     unsigned char some[CARRY_SIZE + 1];
     IrIns *src = proc.ir_body, *out = NULL;
     for (int k = 0; k < n; k++) if (src[k].kind == IR_INSN) for (int j = 0; j < src[k].n; j++) if (proc.ir_ops[src[k].op + j].k == OK_LABEL) refs[proc.ir_ops[src[k].op + j].r]++;
     for (int k = 0; k < n; k++) {
         if (out) out[m++] = src[k];
-        if (src[k].kind != IR_LABEL || refs[src[k].op] != 1 || !k || (src[k - 1].kind == IR_INSN && ir_jumps_away(src[k - 1].code))) continue;
-        int h = k, e = k + 1, st = -1, ld = -1, bad = 0, go = -1, g2 = -1, over = 0, leaves = 0;
+        int h = k, st = -1, ld = -1, bad = 0, go = -1, g2 = -1, e = carry_loop(src, n, refs, h, some);
         long long to_ = 0, from = 0;
-        for (; e < n && e - h < CARRY_SIZE; e++) {
-            if (src[e].kind != IR_INSN) continue;
-            if (ir_is_branch(src[e].code) ? proc.ir_ops[src[e].op].r == src[h].op : !ir_computes(src[e].code)) break;
-        }
-        if (e >= n || e - h >= CARRY_SIZE || src[e].kind != IR_INSN || !ir_is_branch(src[e].code)) continue;
-        for (int i = h + 1; i < e; i++) {              /* jumps go down, from inside only; some[i]: 1: not every round gets there, 2: a way out before it */
-            if (src[i].kind == IR_LABEL) {
-                int here = 0;
-                for (int q = h + 1; q < i; q++) here += src[q].kind == IR_INSN && ir_is_branch(src[q].code) && proc.ir_ops[src[q].op].r == src[i].op;
-                if (here != refs[src[i].op]) bad = 1;
-            }
-            some[i - h] = (unsigned char)((over > i) | leaves);
-            if (src[i].kind != IR_INSN || !ir_is_branch(src[i].code)) continue;
-            int t = i + 1;
-            while (t < e && !(src[t].kind == IR_LABEL && src[t].op == proc.ir_ops[src[i].op].r)) t++;
-            if (t >= e) leaves = 2; else if (t > over) over = t;
-        }
-        if (bad) continue;
+        if (!e) continue;
         for (int i = h + 1; i < e; i++) { int nw = ir_regs(&src[i], rd, &nrd, wr); for (int j = 0; j < nw; j++) ndef[wr[j]]++, dpos[wr[j]] = i; }
         for (int i = h + 1; i < e && !bad; i++) if (src[i].kind == IR_INSN && src[i].n && proc.ir_ops[src[i].op].k == OK_MEM) { if (st >= 0 || !ir_is_move(src[i].code)) bad = 1; st = i; }
         if (st >= 0 && !bad && !(some[st - h] & 1) && carry_place(src, ndef, dpos, some, h, st, &proc.ir_ops[src[st].op], &go, &to_)) {
@@ -11250,8 +11577,7 @@ static void ir_carry(void) {
                 int t = new_temp(proc.regs[to.r].rk), lab = src[h].op;
                 if (!out) out = (IrIns *)cc_malloc((size_t)(n * 2 + 8) * sizeof *out), memcpy(out, src, (size_t)(h + 1) * sizeof *out), m = h + 1;
                 if (val.k == OK_INT && x.mt <= MT_U32) {   /* (a constant, as it's read back) */
-                    long long v = val.u.i;
-                    val.u.i = x.mt == MT_I8 ? (signed char)v : x.mt == MT_U8 ? (unsigned char)v : x.mt == MT_I16 ? (short)v : x.mt == MT_U16 ? (unsigned short)v : x.mt == MT_I32 ? (long long)(int32_t)v : (long long)(uint32_t)v;
+                    val.u.i = carry_int(val.u.i, x.mt);
                 }
                 x.disp = (int)from;                    /* before the first round: by the counter itself */
                 if (x.ix) x.ix = go + 1; else x.r = go;
@@ -11260,11 +11586,7 @@ static void ir_carry(void) {
                 out[m++] = ir_label(lab);
                 last = ld > st ? ld : st;
                 int half = x.mt == MT_I32 || x.mt == MT_U32;   /* (nobody looks at its upper half: it needs no extending) */
-                for (int i = 0; i < n && half; i++) {
-                    const IrOp *u = &proc.ir_ops[src[i].op];
-                    if (src[i].kind != IR_INSN) continue;
-                    for (int j = 0; j < src[i].n; j++) if ((u[j].k == OK_MEM && (u[j].r == to.r || u[j].ix == to.r + 1)) || (u[j].k == OK_REG && u[j].r == to.r && i != ld && !(ssa_is32(src[i].code) && j))) half = 0;
-                }
+                if (half && carry_upper(src, n, to.r, ld)) half = 0;
                 for (int i = h + 1; i <= e; i++) {
                     out[m] = src[i];
                     if (i == ld) o[0] = to, o[1] = ir_reg(t), out[m] = ir_make((Insn)code, 2, o), out[m].loc = src[i].loc;
@@ -11283,6 +11605,90 @@ static void ir_carry(void) {
         free(out);
     }
     free(refs), free(ndef), free(dpos);
+}
+
+/* `*sum += a[i]`, `p->n++`: what a loop reads where it stored it, at a place that doesn't change, kept in a register
+   from the round before.  It's still stored each round: whoever else reads there, sees it, so only the other stores
+   matter; they must be to other bytes of the same struct.  (The time was in waiting for memory: each round for the
+   last one's store.)  Not what a way out of the loop asks: that's perhaps another thread's flag */
+static void ir_keep(void) {
+    int n = proc.nbody, nregs = bk.nregs, rd[400], wr[200], nrd, m = 0, nl = bk.nlabels;
+    enum { KEEP = 4 };
+    unsigned char some[CARRY_SIZE + 1];
+    IrIns *src = proc.ir_body, *out = NULL;
+    int *refs = (int *)cc_calloc((size_t)nl + 1, sizeof(int)), *ndef = (int *)cc_calloc((size_t)nregs + 1, sizeof(int));
+    for (int k = 0; k < n; k++) if (src[k].kind == IR_INSN) for (int j = 0; j < src[k].n; j++) if (proc.ir_ops[src[k].op + j].k == OK_LABEL) refs[proc.ir_ops[src[k].op + j].r]++;
+    for (int k = 0; k < n; k++) {
+        if (out) out[m++] = src[k];
+        int h = k, e = carry_loop(src, n, refs, h, some), np = 0;
+        if (!e) continue;
+        for (int i = h + 1; i < e; i++) { int nw = ir_regs(&src[i], rd, &nrd, wr); for (int j = 0; j < nw; j++) ndef[wr[j]]++; }
+        struct { IrOp m; int code, t, half; } keep[KEEP];
+        #define SAME_(a, b) ((a)->r == (b)->r && (a)->ix == (b)->ix && (!(a)->ix || (a)->sc == (b)->sc))
+        #define THERE_(a, b) ((a)->k == OK_MEM && SAME_(a, b) && (a)->disp == (b)->disp && (a)->mt == (b)->mt && !(a)->vol)
+        for (int i = h + 1; i < e && np < KEEP; i++) { /* a load every round does, before any way out */
+            const IrOp *o = &proc.ir_ops[src[i].op], *x = o + 1;
+            if (src[i].kind != IR_INSN || src[i].n != 2 || !ir_is_move(src[i].code) || o->k != OK_REG || x->k != OK_MEM || some[i - h]) continue;
+            if (x->vol || x->mt > MT_D || x->r < 0 || ndef[x->r] || (x->ix && ndef[x->ix - 1])) continue;
+            int ok = 1, stores = 0;
+            for (int j = 0; j < np; j++) if (THERE_(x, &keep[j].m)) ok = 0;
+            for (int j = h + 1; j < e && ok; j++) {
+                const IrOp *w = &proc.ir_ops[src[j].op];
+                if (src[j].kind != IR_INSN || !src[j].n || !ir_computes(src[j].code) || w->k != OK_MEM) continue;
+                if (THERE_(w, x)) { stores += !(some[j - h] & 1); if (src[j].code != src[i].code || (w[1].k != OK_REG && w[1].k != OK_INT && w[1].k != OK_FLT && w[1].k != OK_DBL)) ok = 0; }
+                else if (!SAME_(w, x) || (w->disp < x->disp + ssa_size(x) && x->disp < w->disp + ssa_size(w))) ok = 0;
+            }
+            for (int j = h + 1; j <= e && ok; j++) {   /* (a way out: the last branch, or one to a label not in here) */
+                if (src[j].kind != IR_INSN || !ir_is_branch(src[j].code)) continue;
+                const IrOp *q = &proc.ir_ops[src[j].op];
+                int in = 0;
+                for (int c = j + 1; c < e && j < e; c++) in |= src[c].kind == IR_LABEL && src[c].op == q[0].r;
+                for (int c = 1; c < src[j].n && !in; c++) if (q[c].k == OK_REG && q[c].r == o->r) ok = 0;
+            }
+            if (!ok || !stores) continue;              /* (one that's not each round's: the load waits for nothing) */
+            keep[np].m = *x, keep[np].code = src[i].code, keep[np++].t = o->r;   /* (t: for now, who has it) */
+        }
+        for (int i = h + 1; i < e; i++) { int nw = ir_regs(&src[i], rd, &nrd, wr); for (int j = 0; j < nw; j++) ndef[wr[j]] = 0; }
+        if (!np) continue;
+        static const short ext[] = {I_EXT8, I_UEXT8, I_EXT16, I_UEXT16, I_EXT32, I_UEXT32};
+        IrOp o[2];
+        if (!out) out = (IrIns *)cc_malloc((size_t)(n * 2 + 8) * sizeof *out), memcpy(out, src, (size_t)(h + 1) * sizeof *out), m = h + 1;
+        m--;
+        for (int j = 0; j < np; j++) {
+            keep[j].t = new_temp(proc.regs[keep[j].t].rk);
+            o[0] = ir_reg(keep[j].t), o[1] = keep[j].m, out[m++] = ir_make((Insn)keep[j].code, 2, o);
+            keep[j].half = keep[j].m.mt == MT_I32 || keep[j].m.mt == MT_U32;
+            for (int i = h + 1; i < e && keep[j].half; i++) {
+                const IrOp *a = &proc.ir_ops[src[i].op];
+                if (src[i].kind == IR_INSN && src[i].n == 2 && a->k == OK_REG && src[i].code == keep[j].code && THERE_(a + 1, &keep[j].m) && carry_upper(src, n, a->r, i)) keep[j].half = 0;
+            }
+        }
+        out[m++] = src[h];
+        for (int i = h + 1; i <= e; i++) {
+            out[m++] = src[i];
+            if (src[i].kind != IR_INSN || src[i].n != 2 || !ir_is_move(src[i].code)) continue;
+            for (int j = 0; j < np; j++) {
+                IrOp a = proc.ir_ops[src[i].op], b = proc.ir_ops[src[i].op + 1];
+                int mt = keep[j].m.mt;
+                if (a.k == OK_REG && src[i].code == keep[j].code && THERE_(&b, &keep[j].m)) {
+                    o[0] = a, o[1] = ir_reg(keep[j].t), out[m - 1] = ir_make(src[i].code, 2, o), out[m - 1].loc = src[i].loc;
+                    break;
+                }
+                if (!THERE_(&a, &keep[j].m)) continue;
+                if (b.k == OK_INT) b.u.i = carry_int(b.u.i, mt);
+                o[0] = ir_reg(keep[j].t), o[1] = b;
+                out[m++] = ir_make((Insn)(b.k == OK_REG && mt <= MT_U32 && !keep[j].half ? ext[mt] : keep[j].code), 2, o);
+                break;
+            }
+        }
+        #undef SAME_
+        #undef THERE_
+        k = e;
+    }
+    if (!out) return;
+    proc.ir_body = (IrIns *)ir_grow(proc.ir_body, &proc.cap_body, m, sizeof *proc.ir_body);
+    memcpy(proc.ir_body, out, (size_t)m * sizeof *out);
+    proc.nbody = m;
 }
 
 /* Jump threading: `if (a && b)`, or a small function's `return 1` after it was inlined, stores its answer and
@@ -11817,6 +12223,84 @@ static int ir_ssa_checked(int late) { if (!ir_next_pass("ir_ssa")) return 0; int
 #define IR_DID(pass) pass
 #endif
 
+/* The same for a function with many of them, at any level: a generated one, with a temporary for each struct it
+   passes, has thousands.  Each one's address was a register, set at the start and alive until its last use: over
+   thousands of blocks, the time of MIR's register allocation went there, and so did its memory.  Here none is
+   left: [frame + offset] where it's read or written, `frame + offset` in a temporary where its address is asked. */
+static IrIns ir_near_frame(IrIns in, int frame, const int *of, const long long *off, int nregs, IrIns **nb, int *m, int *cap) {
+    *nb = (IrIns *)ir_grow(*nb, cap, *m + 1 + (in.kind == IR_INSN ? 2 * in.n : 0), sizeof **nb);
+    if (in.kind != IR_INSN) return in;
+    for (int j = 0; j < in.n; j++) {
+        for (int ix = 0; ix < 2; ix++) {               /* (its base, then its index) */
+            IrOp *o = &proc.ir_ops[in.op + j];
+            if ((o->k != OK_REG && o->k != OK_MEM) || (ix && (o->k != OK_MEM || !o->ix))) continue;
+            int r = ix ? o->ix - 1 : o->r;
+            if (r < 0 || r >= nregs || !of[r]) continue;
+            long long d = off[of[r] - 1];
+            if (!ix && o->k == OK_MEM && o->mt < MT_BLK0 && in.code != I_VA_ARG && !(in.code >= I_VA_START && in.code <= I_VA_END) && o->disp > -(1 << 28) && o->disp < 1 << 28) {
+                o->r = frame, o->disp += (int)d;
+                continue;
+            }
+            int t = new_temp(RK_I);
+            IrOp a[3] = {ir_reg(t), ir_reg(frame), ir_imm(d)};
+            o = &proc.ir_ops[in.op + j];
+            if (ix) o->ix = t + 1; else o->r = t;
+            (*nb)[*m] = ir_make(I_ADD, 3, a), (*nb)[(*m)++].loc = in.loc;
+        }
+    }
+    return in;
+}
+static void ir_many_slots(void) {
+    enum { MANY = 200 };
+    int nregs = bk.nregs, ns = 0, first = -1;
+    for (int k = 0; k < proc.npro; k++) if (proc.ir_pro[k].kind == IR_INSN && proc.ir_pro[k].code == I_ALLOCA) ns++;
+    if (ns <= MANY) return;
+    int *of = (int *)cc_calloc((size_t)nregs + 1, sizeof(int)), *at = (int *)cc_calloc((size_t)ns, sizeof(int));
+    long long *off = (long long *)cc_calloc((size_t)ns, sizeof *off), total = 0;
+    unsigned char *ndef = (unsigned char *)cc_calloc((size_t)nregs + 1, 1);
+    for (int k = 0; k < proc.npro + proc.nbody; k++) {
+        const IrIns *in = k < proc.npro ? &proc.ir_pro[k] : &proc.ir_body[k - proc.npro];
+        const IrOp *o = &proc.ir_ops[in->op];
+        for (int j = 0; j < in->n && in->kind == IR_INSN; j++)   /* (not ir_regs: to it an argument of a call may be a result) */
+            if (o[j].k == OK_REG && (j == 0 ? ir_defines_op0(in->code) : in->code == I_CALL && j >= 2 && j < 2 + in->nres) && ndef[o[j].r] < 2) ndef[o[j].r]++;
+    }
+    ns = 0;
+    for (int k = 0; k < proc.npro; k++) {
+        const IrOp *o = &proc.ir_ops[proc.ir_pro[k].op];
+        if (proc.ir_pro[k].kind != IR_INSN || proc.ir_pro[k].code != I_ALLOCA || o[1].k != OK_INT || o[1].u.i <= 0 || o[1].u.i > 1 << 20 || ndef[o[0].r] != 1) continue;
+        if (total > 1 << 28) break;
+        if (first < 0) first = k;
+        at[ns] = k, off[ns] = total, total += (o[1].u.i + 15) & -16, of[o[0].r] = ++ns;
+    }
+    if (ns < 2) return;
+    int frame = proc.ir_ops[proc.ir_pro[first].op].r, m = 0, cap = 0;
+    of[frame] = 0;                                     /* (the first's: the block's, at 0) */
+    for (int i = 1; i < ns; i++) proc.ir_pro[at[i]].kind = IR_GONE;
+    proc.ir_ops[proc.ir_pro[first].op + 1].u.i = total;
+    IrIns *nb = NULL;
+    for (int part = 0; part < 2; part++) {
+        IrIns **b = part ? &proc.ir_body : &proc.ir_pro;
+        int n = part ? proc.nbody : proc.npro, locals = proc.npro;
+        m = 0;
+        for (int k = 0; k < n; k++) {
+            if ((*b)[k].kind == IR_GONE) continue;
+            IrIns in = ir_near_frame((*b)[k], frame, of, off, nregs, &nb, &m, &cap);
+            nb[m++] = in;
+        }
+        if (part) {
+            proc.ir_body = (IrIns *)ir_grow(proc.ir_body, &proc.cap_body, m, sizeof *proc.ir_body);
+            memcpy(proc.ir_body, nb, (size_t)m * sizeof *nb), proc.nbody = m;
+        } else {                                       /* (new_temp's own IR_LOCALs were added at its end: after n) */
+            int more = proc.npro - locals;
+            nb = (IrIns *)ir_grow(nb, &cap, m + more, sizeof *nb);
+            memmove(nb + more, nb, (size_t)m * sizeof *nb), memcpy(nb, proc.ir_pro + locals, (size_t)more * sizeof *nb), m += more;
+            proc.ir_pro = (IrIns *)ir_grow(proc.ir_pro, &proc.cap_pro, m, sizeof *proc.ir_pro);
+            memcpy(proc.ir_pro, nb, (size_t)m * sizeof *nb), proc.npro = m;
+        }
+    }
+    (free)(nb);
+}
+
 static void ir_flush(void) {                           /* the function's end: its code out, prologue first */
     if (ir_opt && dbg_on) IR_DO(ir_dbg_regs());
 #ifndef NO_MIR
@@ -11837,7 +12321,7 @@ static void ir_flush(void) {                           /* the function's end: it
 #ifndef NO_MIR
         if (bk.cur_fn) bk.cur_fn->u.func->max_opt = MIR_VALUES_DONE;   /* MIR needn't do it again */
 #endif
-        IR_DO(ir_widen()); IR_DO(ir_copyprop()); IR_DO(ir_carry()); IR_DO(ir_reduce()); IR_DO(ir_copyprop()); IR_DO(ir_dce());
+        IR_DO(ir_widen()); IR_DO(ir_copyprop()); IR_DO(ir_carry()); IR_DO(ir_keep()); IR_DO(ir_reduce()); IR_DO(ir_copyprop()); IR_DO(ir_dce());
     } else if (ir_opt) {
         IR_DO(ir_copyprop()); IR_DO(ir_cse()); IR_DO(ir_dce()); IR_DO(ir_licm()); IR_DO(ir_widen()); IR_DO(ir_copyprop()); IR_DO(ir_dce());
     }
@@ -11852,6 +12336,7 @@ static void ir_flush(void) {                           /* the function's end: it
     if (ssa) { IR_DO(ir_latches()); IR_DO(ir_shifts()); IR_DO(ir_machine()); }
     if (ir_opt) IR_DO(ir_share_slots());
     if (ssa) IR_DO(ir_frame());
+    if (!c_lines_on && !dbg_on && !interp_on) IR_DO(ir_many_slots());
     for (int i = 0; i < proc.npro; i++) ir_out(1, &proc.ir_pro[i]);
     for (int i = 0; i < proc.nbody; i++) ir_out(0, &proc.ir_body[i]);
     proc.npro = proc.nbody = proc.nops = proc.nstrs = 0;
@@ -11870,11 +12355,12 @@ static void regs_reset(int n) {                     /* back to n registers (a ne
     if (!n && bk.nregs > 4096) { memset(bk.reg_head, 0, sizeof bk.reg_head); bk.nregs = 0; return; }
     while (bk.nregs > n) { Reg *r = &proc.regs[--bk.nregs]; bk.reg_head[name_hash(r->name) & REG_HASH] = r->hnext; }
 }
-static int reg_exists(const char *name) {
+static int reg_named(const char *name) {               /* its number, or -1 */
     for (int i = bk.reg_head[name_hash(name) & REG_HASH] - 1; i >= 0; i = proc.regs[i].hnext - 1)
-        if (strcmp(proc.regs[i].name, name) == 0) return 1;
-    return name_is_item(name);
+        if (strcmp(proc.regs[i].name, name) == 0) return i;
+    return -1;
 }
+static int reg_exists(const char *name) { return reg_named(name) >= 0 || name_is_item(name); }
 
 /* MIR reserves fp, hr<digits> (its hardware registers) and .lc...: a variable named so (int hr;) gets
    hr_ in MIR, its parameters' names too */
@@ -11903,8 +12389,18 @@ static int new_reg(const char *base, RegKind rk, int is_param) {
     if (bk.nregs >= proc.regs_hw) proc.regs_hw = bk.nregs + 1;
     char safe_[NAMESZ + 2];
     base = mir_safe(base, safe_, sizeof safe_);
+    char own_[NAMESZ + 2];
+    if (!is_param && (!strncmp(base, "_str", 4) || !strncmp(base, "__c2_", 5) || !strncmp(base, "proto_", 6)))   /* (names of items, whatever follows: name_is_item) */
+        snprintf(own_, sizeof own_, "v%s", base), base = own_;
     str_copy(r->name, sizeof r->name, base);
-    for (int k = 2; !is_param && reg_exists(r->name); k++) snprintf(r->name, sizeof r->name, "%.30s_%d", base, k);
+    r->again = 0;
+    if (!is_param && reg_exists(r->name)) {            /* base_2, base_3...: from the last one on (a big function has 10,000 `i`) */
+        int first = reg_named(r->name), k = first >= 0 ? proc.regs[first].again : 0;
+        if (k > 2) { snprintf(r->name, sizeof r->name, "%.30s_%d", base, k); if (reg_named(r->name) < 0) k = 0; }
+        k = k > 2 ? k + 1 : 2;
+        do snprintf(r->name, sizeof r->name, "%.30s_%d", base, k++); while (reg_exists(r->name));
+        if (first >= 0) proc.regs[first].again = k - 1;
+    }
     r->rk = rk;
     {
         unsigned h = name_hash(r->name) & REG_HASH;
@@ -12094,7 +12590,7 @@ struct SymState {
     int nstruct_scoped;
     int cap_struct_scoped;
     int anon_struct_counter;
-    int ntypedefs;
+    int ntypedefs, td_clock, td_blocks, td_base, td_as_of;   /* (see find_typedef; td_blocks: the live ones in blocks) */
     int typedef_head[4096];
     int nenum_infos;
     int nenum_vals;
@@ -12127,7 +12623,7 @@ struct SymState {
     struct Func *cur_func;
     int cur_sret_reg;   /* struct-returning function: reg holding the caller's result buffer */
     int func_head[4096];   /* by name hash: the newest function + 1; Func.hnext the next */
-    int naddr_taken;
+    int naddr_taken, cond_lv;   /* cond_lv: the function has a (c ? a : b) used as the one picked (cond_with_addr) */
 };
 static C2_TLS struct SymState *sym_tls;                    /* (this thread's: c2_thread_state) */
 #define sym (*sym_tls)
@@ -12147,6 +12643,7 @@ typedef struct {
 TBL_DECLARE(Sig, sigs);
 
 static NORETURN void error(const char *fmt, ...);
+static int func_hidden(struct Func *f);
 
 static Type mk_type(Base b) { Type t; memset(&t, 0, sizeof t); t.base = b; t.sidx = -1; return t; }
 static Type int_type(void)  { return mk_type(TY_INT); }
@@ -12209,9 +12706,29 @@ static int same_entries(Type a, Type b) {              /* map(K, V) or set(K) tw
     for (int i = 0; i < x->n; i++) if (!same_type(x->m[i].ty, y->m[i].ty)) return 0;
     return 1;
 }
+static int find_struct(const char *name);
+/* struct db of util.c and struct db of its header, or of another file of the program: each file's own, one type to the
+   linker (sqlite3.c declares again what sqlite3.h says) */
+static int same_tag(int a, int b) {
+    const char *x = TBL(structs, a).name, *y = TBL(structs, b).name;
+    int mx = strncmp(x, "__m", 3) ? -1 : atoi(x + 3), my = strncmp(y, "__m", 3) ? -1 : atoi(y + 3);
+    if (mx == my || x[0] == '<') return 0;
+    if ((mx >= 0 && (mx >= mods.nmodules || !mods.module_unit[mx])) || (my >= 0 && (my >= mods.nmodules || !mods.module_unit[my]))) return 0;
+    return TBL(structs, a).is_union == TBL(structs, b).is_union && !strcmp(demangle(x), demangle(y));
+}
+/* what another file of the program declared (a function's result, a global), as this one knows its struct */
+static Type own_view(Type t) {
+    if (t.base != TY_STRUCT || !mods.nmodules) return t;
+    int m = cur_module(), k = -1;
+    const char *n = TBL(structs, t.sidx).name;
+    if (m >= 0 && mods.module_unit[m] && private_name(m, demangle(n))) k = find_struct(private_name(m, demangle(n)));
+    else if (demangle(n) != n) k = find_struct(demangle(n));
+    if (k >= 0 && k != t.sidx && same_tag(k, t.sidx)) t.sidx = k;
+    return t;
+}
 static int same_type(Type a, Type b) {
     if (a.base != b.base || a.uns != b.uns || a.nd != b.nd) return 0;
-    if (a.base == TY_STRUCT && a.sidx != b.sidx && !same_entries(a, b)) return 0;
+    if (a.base == TY_STRUCT && a.sidx != b.sidx && !same_entries(a, b) && !same_tag(a.sidx, b.sidx)) return 0;
     for (int i = 0; i < a.nd; i++) {
         if (a.d[i].kind != b.d[i].kind) return 0;
         if (a.d[i].kind == D_ARR && a.d[i].n != b.d[i].n && a.d[i].n >= 0 && b.d[i].n >= 0) return 0;
@@ -12361,14 +12878,40 @@ static int new_sig(void) {
 }
 
 /* ============================================================ symbols */
-typedef struct { char name[NAMESZ]; Type ty; int hnext, sys; } Typedef;   /* hnext: the older one, same hash, + 1; sys: a <header>'s */
+typedef struct { char name[NAMESZ]; Type ty; int hnext, sys, depth, born, died; } Typedef;   /* hnext: the older one, same hash, + 1; sys: a <header>'s;
+                                                          depth: its block's; born, died: when it was declared, when its block ended (0: it hasn't) */
 TBL_DECLARE(Typedef, typedefs);
 
+/* the innermost block's, the first one there.  A nested function or a closure is compiled after the one it's in: it sees those that were in
+   scope where it's written (sym.td_as_of), after its own.  One whose block ended, when there's no other (text that C² compiles later) */
 static Typedef *find_typedef(const char *name) {
-    Typedef *found = NULL;                            /* (the first one) */
-    for (int i = sym.typedef_head[name_hash(name) & 4095] - 1; i >= 0; i = TBL(typedefs, i).hnext - 1)
-        if (strcmp(TBL(typedefs, i).name, name) == 0) found = &TBL(typedefs, i);
-    return found;
+    Typedef *found = NULL, *over = NULL;
+    for (int i = sym.typedef_head[name_hash(name) & 4095] - 1; i >= 0; i = TBL(typedefs, i).hnext - 1) {
+        Typedef *t = &TBL(typedefs, i);
+        if (strcmp(t->name, name)) continue;
+        if (t->died && !(sym.td_as_of && t->born <= sym.td_as_of && t->died > sym.td_as_of)) { if (!over) over = t; continue; }
+        if (!found || (t->born > sym.td_as_of) == (found->born > sym.td_as_of) ? !found || t->depth >= found->depth : t->born > sym.td_as_of) found = t;
+    }
+    return found ? found : over;
+}
+static int yield_here(Type *t);
+static int yield_ahead(void);
+static void yield_statement(void);
+static Typedef *typedef_new(const char *name, Type t, int sys, int depth) {
+    TBL_NEED(typedefs, sym.ntypedefs, "typedefs");
+    Typedef *td = &TBL(typedefs, sym.ntypedefs);
+    strcpy(td->name, name);
+    td->ty = t, td->sys = sys, td->depth = depth, td->born = ++sym.td_clock, td->died = 0;
+    unsigned h = name_hash(name) & 4095;
+    td->hnext = sym.typedef_head[h];
+    sym.typedef_head[h] = ++sym.ntypedefs;
+    if (depth > 0) sym.td_blocks++;
+    return td;
+}
+static void typedefs_end(int depth) {                  /* the block ends: the function's own ones (since td_base), this deep or deeper */
+    if (!sym.td_blocks) return;
+    for (int i = sym.ntypedefs - 1; i >= 0 && TBL(typedefs, i).born > sym.td_base; i--)
+        if (TBL(typedefs, i).depth >= depth && !TBL(typedefs, i).died) TBL(typedefs, i).died = ++sym.td_clock, sym.td_blocks--;
 }
 
 typedef struct { char name[NAMESZ]; long long val; int depth; Type type; int hnext; const char *rename; } EnumConst;   /* hnext: the older one, same hash, + 1 */
@@ -12393,7 +12936,7 @@ typedef struct { const char *at; unsigned hash; struct Func *in; Type fn; char t
 typedef struct { Type ty; int n; } CloRet;             /* what the returns of a body give, while only that is looked for */
 typedef struct { char name[NAMESZ], target[NAMESZ], file[1024]; const char *body; int line;
                  int mod_stack[16], mod_sp;            /* its module: that one's private names are its too */
-                 struct FuncAlias *seen; int nseen; struct OmpLoop *omp; Around *around; int clo_si; } NestedFunc;   /* the nested functions in scope where it's written */
+                 struct FuncAlias *seen; int nseen; struct OmpLoop *omp; Around *around; int clo_si, td_at; } NestedFunc;   /* the nested functions in scope where it's written */
 static C2_TLS NestedFunc *pending_nested;   static C2_TLS int pending_nested_cap;   /* (grows; the thread's: C2_thread_end) */
 TBL_DECLARE(EnumConst, enum_consts);
 
@@ -12432,6 +12975,39 @@ enum { MAX_VARS = 32768 };                              /* in scope at once (not
 static C2_TLS Var (*vars_tls)[MAX_VARS];   /* (this thread's: c2_thread_state) */
 #define c2_vars (*vars_tls)
 
+/* The variables by name, once there are many: chains by hash, the newest first.  They follow the table when they
+   are asked: what was under vars_low is still the same, the rest is linked again.  So whoever shortens the table
+   says it (VARS_DOWN); whoever adds to it needn't. */
+#define VAR_HASH 4095
+static C2_TLS int *var_next, *var_head;                /* [MAX_VARS], then [VAR_HASH + 1]: number + 1 */
+static C2_TLS int vars_linked, vars_low;
+#define VARS_DOWN(n) do { int n_ = (n); if (n_ < vars_low) vars_low = n_; sym.nvars = n_; } while (0)
+static C2_TLS unsigned short *var_bucket;
+static int var_named(const char *name) {               /* the newest one's number, or -1 */
+    if (sym.nvars <= 16 || !name[0]) {
+        for (int i = sym.nvars - 1; i >= 0; i--) if (strcmp(c2_vars[i].name, name) == 0) return i;
+        return -1;
+    }
+    if (!var_next) {
+        var_next = (int *)(calloc)(MAX_VARS + VAR_HASH + 1, sizeof(int)), var_bucket = (unsigned short *)(calloc)(MAX_VARS, sizeof(short));
+        if (!var_next || !var_bucket) error("out of memory");
+        var_head = var_next + MAX_VARS, vars_linked = 0;
+    }
+    int keep = vars_low < sym.nvars ? vars_low : sym.nvars;
+    while (vars_linked > keep) vars_linked--, var_head[var_bucket[vars_linked]] = var_next[vars_linked];
+    for (; vars_linked < sym.nvars; vars_linked++) {
+        unsigned h = name_hash(c2_vars[vars_linked].name) & VAR_HASH;
+        var_bucket[vars_linked] = (unsigned short)h, var_next[vars_linked] = var_head[h], var_head[h] = vars_linked + 1;
+    }
+    vars_low = sym.nvars;
+    for (int i = var_head[name_hash(name) & VAR_HASH] - 1; i >= 0; i = var_next[i] - 1)
+        if (strcmp(c2_vars[i].name, name) == 0) return i;
+    return -1;
+}
+static void not_twice(const char *name) {              /* in one block */
+    int i = var_named(name);
+    if (i >= 0 && c2_vars[i].depth == sym.scope_depth) error("redeclaration of '%s'", name);
+}
 static Var *find_var(const char *name) {
     if (name[0] == '_' && !strncmp(name, "__c2_lv", 7) && isdigit((unsigned char)name[7])) return &c2_vars[atoi(name + 7)];   /* destroy_local's */
     if (name[0] == '_' && !strncmp(name, "__c2_ts", 7) && isdigit((unsigned char)name[7])) {   /* temps_emit's */
@@ -12445,8 +13021,12 @@ static Var *find_var(const char *name) {
         tv.depth = sym.scope_depth;
         return &tv;
     }
-    for (int i = sym.nvars - 1; i >= 0; i--)          /* innermost first: shadowing */
-        if (strcmp(c2_vars[i].name, name) == 0) return &c2_vars[i];
+    int nr = var_named(name);                          /* the innermost: shadowing */
+#ifdef C2_CHECK_VARS
+    int slow = sym.nvars - 1; while (slow >= 0 && strcmp(c2_vars[slow].name, name)) slow--;
+    if (slow != nr) { fprintf(stderr, "find_var: %s: %d, not %d\n", name, nr, slow); abort(); }
+#endif
+    if (nr >= 0) return &c2_vars[nr];
     for (int i = cur_around && !cs.raw ? cur_around->n - 1 : -1; i >= 0; i--)   /* a nested function: a static around it */
         if (!strcmp(cur_around->v[i].name, name)) return cur_around->v[i].global >= 0 ? &cur_around->v[i] : NULL;
     return NULL;
@@ -12468,9 +13048,10 @@ static void leave_scope(void) {
     while (sym.nvla_scopes > 0 && sym.vla_scopes[sym.nvla_scopes - 1].depth == sym.scope_depth)
         EMIT(BEND, R(sym.vla_scopes[--sym.nvla_scopes].save_reg));
     int live = -1;                                     /* -g: the frame forgets this block's variables */
-    while (sym.nvars > 0 && c2_vars[sym.nvars - 1].depth == sym.scope_depth) { if (c2_vars[sym.nvars - 1].dbg) live = c2_vars[sym.nvars - 1].dbg - 1; sym.nvars--; }
+    while (sym.nvars > 0 && c2_vars[sym.nvars - 1].depth == sym.scope_depth) { if (c2_vars[sym.nvars - 1].dbg) live = c2_vars[sym.nvars - 1].dbg - 1; VARS_DOWN(sym.nvars - 1); }
     if (live >= 0) dbg_vars_end(live);
     hide_structs(sym.scope_depth);                     /* struct tags declared in this block */
+    typedefs_end(sym.scope_depth);
     enum_consts_pop(sym.scope_depth);
     while (sym.nenum_tags > 0 && TBL(enum_tags, sym.nenum_tags - 1).depth >= sym.scope_depth) sym.nenum_tags--;
     while (sym.nfunc_aliases > 0 && sym.func_aliases[sym.nfunc_aliases - 1].depth >= sym.scope_depth) sym.nfunc_aliases--;
@@ -12505,6 +13086,8 @@ typedef struct Func {
     int is_import;       /* declared, never defined in this file: resolved from the C runtime */
     int proto_emitted, item_emitted;   /* items are created lazily, on first call */
     int unprototyped;                  /* declared as f() */
+    int noreturn;                      /* [[noreturn]], _Noreturn */
+    int yields;                        /* [[yield]]: + 1, the number of its values' type (__c2_yv<n>): what it returns is a coroutine (see yield_type) */
     int complete;                      /* [[complete]]: a call gives every argument (its defaults: documentation) */
     int suffix;                        /* [[suffix]]: a unit, 10km is km(10) */
     const char *suffix_src;            /* its body's text (after the '{'): 4KiB evaluated at compile time */
@@ -12658,17 +13241,135 @@ static int is_addr_taken_t(const char *name, Type t) {
     return 0;
 }
 
+/* .c2: (c ? a : b) where a and b are both something with an address: (c ? a : b).push(x), &(c ? p : q), (c ? p : q).x = 1 mean the one picked, as in
+   C++.  The text decides (the types are checked later): a name, *p, (*p), with .x, ->x and [i] after it, or another conditional */
+static const char *text_group_end(const char *s) {     /* s at a bracket: past its other one, or NULL */
+    int d = 0;
+    for (; *s; s++) {
+        if (*s == '"' || *s == '\'') { char q = *s++; while (*s && *s != q) s += *s == '\\' && s[1] ? 2 : 1; if (!*s) return NULL; }
+        else if (*s == '(' || *s == '[' || *s == '{') d++;
+        else if ((*s == ')' || *s == ']' || *s == '}') && !--d) return s + 1;
+        else if (*s == ';') return NULL;
+    }
+    return NULL;
+}
+static int cond_split(const char *s, const char *e, const char **q, const char **c) {   /* the ? and the : of [s, e) */
+    int depth = 0;
+    for (*q = NULL; s && s < e; ) {
+        if (*s == '(' || *s == '[' || *s == '{') { s = text_group_end(s); continue; }
+        if (*s == '"' || *s == '\'') { char k = *s++; while (s < e && *s != k) s += *s == '\\' ? 2 : 1; s++; continue; }
+        if (*s == '=' && !*q && s[1] != '=' && !strchr("=!<>", s[-1])) return 0;   /* (x = c ? a : b) */
+        if (*s == ',' && !depth) return 0;
+        if (*s == '?') { if (s[1] == '?' || s[1] == '.') return 0; if (!*q) *q = s; depth++; }
+        else if (*s == ':' && *q && !--depth) { *c = s; return 1; }
+        s++;
+    }
+    return 0;
+}
+static const char *text_trim(const char *s, const char **e) {
+    while (s < *e && isspace((unsigned char)*s)) s++;
+    while (*e > s && isspace((unsigned char)(*e)[-1])) --*e;
+    return s;
+}
+static int text_has_addr(const char *s, const char *e) {
+    const char *q, *c;
+    for (;;) {                                         /* (x): x */
+        s = text_trim(s, &e);
+        if (*s != '(' || text_group_end(s) != e) break;
+        s++, e--;
+    }
+    if (cond_split(s, e, &q, &c)) return text_has_addr(q + 1, c) && text_has_addr(c + 1, e);
+    int star = 0;
+    while (s < e && (*s == '*' || isspace((unsigned char)*s))) star |= *s++ == '*';
+    if (s < e && *s == '(') { const char *g = text_group_end(s); if (!g || (!star && !text_has_addr(s + 1, g - 1))) return 0; s = g; }
+    else { if (s >= e || !(isalpha((unsigned char)*s) || *s == '_')) return 0; while (s < e && (isalnum((unsigned char)*s) || *s == '_')) s++; }
+    while (s < e) {
+        if (isspace((unsigned char)*s)) s++;
+        else if (*s == '[') { s = text_group_end(s); if (!s) return 0; }
+        else if (*s == '.' || (*s == '-' && s[1] == '>')) {
+            s += *s == '.' ? 1 : 2;
+            while (s < e && isspace((unsigned char)*s)) s++;
+            if (s >= e || !(isalpha((unsigned char)*s) || *s == '_')) return 0;
+            while (s < e && (isalnum((unsigned char)*s) || *s == '_')) s++;
+        } else return 0;
+    }
+    return 1;
+}
+/* s: a '(' that isn't a call's.  Such a conditional, and used as one with an address (amp: after an &)?  Its text's bounds, without the parentheses */
+static int cond_with_addr(const char *s, int amp, const char **from, const char **to) {
+    const char *end = text_group_end(s), *e, *q, *c;
+    if (!end) return 0;
+    for (*from = s + 1, e = end - 1; ; (*from)++, e--) {
+        *from = text_trim(*from, &e);
+        if (**from != '(' || text_group_end(*from) != e) break;
+    }
+    *to = e;
+    if (!cond_split(*from, e, &q, &c) || !text_has_addr(*from, e)) return 0;
+    if (amp) return 1;
+    const char *p = end;
+    int fields = 0;
+    for (;;) {                                         /* .m( : a method, .x.y[i] = : a store in it */
+        while (isspace((unsigned char)*p)) p++;
+        if (*p == '[' && fields) { p = text_group_end(p); if (!p) return 0; continue; }
+        if (*p != '.') break;
+        for (p++; isspace((unsigned char)*p); p++) ;
+        if (!(isalpha((unsigned char)*p) || *p == '_')) return 0;
+        for (; isalnum((unsigned char)*p) || *p == '_'; p++) ;
+        while (isspace((unsigned char)*p)) p++;
+        fields++;
+        if (*p == '(') return 1;
+    }
+    if (!fields) return 0;
+    if ((p[0] == '+' && p[1] == '+') || (p[0] == '-' && p[1] == '-')) return 1;
+    if (*p == '=') return p[1] != '=';
+    if ((p[0] == '<' && p[1] == '<') || (p[0] == '>' && p[1] == '>')) return p[2] == '=';
+    return *p && strchr("+-*/%&|^", *p) && p[1] == '=';
+}
+static void cond_addr_text(Buf *b, const char *s, const char *e) {   /* its address: c ? &(a) : &(b) */
+    const char *q, *c;
+    for (;;) {
+        s = text_trim(s, &e);
+        if (*s != '(' || text_group_end(s) != e) break;
+        s++, e--;
+    }
+    if (!cond_split(s, e, &q, &c)) { buf_emit(b, "&("); buf_append(b, s, (size_t)(e - s)); buf_emit(b, ")"); return; }
+    buf_emit(b, "(");
+    buf_append(b, s, (size_t)(q - s));
+    buf_emit(b, "? ");
+    cond_addr_text(b, q + 1, c);
+    buf_emit(b, " : ");
+    cond_addr_text(b, c + 1, e);
+    buf_emit(b, ")");
+}
 static void prescan_addr_taken_ex(const char *s, int reset);
 static void prescan_addr_taken(const char *s) { prescan_addr_taken_ex(s, 1); }
 static void prescan_addr_taken_ex(const char *s, int reset) {   /* s points just after the function's '{' */
-    int depth = 1;
-    if (reset) sym.naddr_taken = 0;
+    int depth = 1, nopen = 0;
+    const char *open[32];
+    if (reset) sym.naddr_taken = sym.cond_lv = 0;
     for (; *s && depth > 0; s++) {
         if (*s == '"' || *s == '\'') {         /* skip literals */
             char q = *s++;
             while (*s && *s != q) { if (*s == '\\' && s[1]) s++; s++; }
             if (!*s) break;
             continue;
+        }
+        if (c2_ext) {                                  /* (c ? a : b).push(x): a and b (looked for at the '?': there are few) */
+            if (*s == '(' && nopen++ < 32) open[nopen - 1] = s;
+            else if (*s == ')' && nopen) nopen--;
+            else if (*s == '?' && nopen && nopen <= 32) {
+                const char *from, *to, *b4;
+                int o = nopen - 1;
+                while (o > 0 && open[o - 1] + 1 + strspn(open[o - 1] + 1, " \n") == open[o]) o--;   /* ((c ? a : b)) */
+                for (b4 = open[o] - 1; isspace((unsigned char)*b4); b4--) ;
+                if (!isalnum((unsigned char)*b4) && *b4 != '_' && *b4 != ']' && cond_with_addr(open[o], *b4 == '&' && b4[-1] != '&', &from, &to)) {
+                    Buf ab = {0};
+                    cond_addr_text(&ab, from, to);
+                    buf_emit(&ab, " }");
+                    sym.cond_lv = 1;
+                    prescan_addr_taken_ex(ab.p, 0);
+                }
+            }
         }
         if (*s == '{') depth++;
         else if (*s == '}') depth--;
@@ -13219,6 +13920,7 @@ typedef struct Val { VKind k; Opnd op; int base, disp; Type ty; int dirty; int i
 typedef struct {
     char name[NAMESZ], file[256];
     char *ret, *params, *body;                         /* the text, as written (the body with its braces) */
+    const char *attrs;                                 /* after its parameters: [[yield]] */
     char letters[8];                                   /* its type parameters, in order of first use */
     int nletters, line, module, mod_stack[16], mod_sp; /* (a module's: its versions see its private names) */
 } Generic;
@@ -13288,6 +13990,7 @@ struct ParseState {
     int *copy_fi;
     int *fresh_base;   /* this function's (T){...} / T(...) slots */
     int nfresh;
+    const char *last_called_at;      /* (where the text was then) */
     Func *last_called;   /* for [[nodiscard]]: the call evaluated last */
     int fmt_arg;   /* the argument index of the format, or -1 */
     Val **args_chunks;
@@ -13354,6 +14057,8 @@ struct ParseState {
     int moved_var;   /* the owned local `return x` hands out: not destroyed */
     int hook_line;   /* line for the next hook call (0: the current line) */
     int dbg_slot;
+    int prof_reg;    /* C2_set_profile: as trace_reg */
+    int trace_reg;   /* C2_set_trace: how deep this function is (0: it isn't traced) */
     int dbg_live;
     int tail_label;   /* start of the current function's body */
     int tail_param_reg[MAX_PARAMS];   /* its parameters' registers */
@@ -13397,6 +14102,7 @@ struct ParseState {
     CloType *clo_types;                                /* the closure(...) types, and the closures written so far */
     Closure *clos;
     int nclo_types, clo_types_cap, nclos, clos_cap, clo_si;   /* clo_si: the one being compiled: its captures' struct + 1 */
+    int nyields;                                       /* (yields and parameters of [[yield]] functions: their types' names) */
     CloRet *clo_ret;
     int in_finally;
     int nkeyed;                                        /* {key, value} lists read (names) */
@@ -13573,7 +14279,7 @@ static int points_alike(Type a, Type b, int item) {
         if (a.d[i].kind == D_PTR && a.d[i].ck != b.d[i].ck) return 0;
     }
     if (a.base == TY_STRUCT && b.base == TY_STRUCT) {
-        if (a.sidx == b.sidx) return 1;
+        if (a.sidx == b.sidx || same_tag(a.sidx, b.sidx)) return 1;
         Struct *x = &TBL(structs, a.sidx), *y = &TBL(structs, b.sidx);
         if (!x->complete || !y->complete) return !strcmp(x->name, y->name);
         if (a.nd && a.d[0].kind == D_PTR && a.d[0].ck) item = 1;
@@ -13654,6 +14360,9 @@ static const char *container_name(Type t, char *out, size_t n);
 static int closure_of(Type t);                         /* t a closure(...): its number in prs.clo_types, else -1 */
 static Val closure_from(Val f, int ct, Type to);
 static Val closure_code(Val v);
+static int closure_of(Type t);
+static Type closure_gives(Type t);
+static const char *clean_type_name(Type t);
 static int closure_takes(int ct, Type from);
 static int closure_ahead(void);
 static APART Val closure_expr(void);
@@ -13667,7 +14376,7 @@ static Val convert_ex(Val v, Type to, int is_explicit) {
     if (c2_ext && is_any_type(to) && !is_any_type(v.ty)) return make_any(v, to);
     if (is_void(to)) { v.ty = to; return v; }
     if (is_struct_val(to) || is_struct_val(v.ty)) {
-        if (is_struct_val(to) && is_struct_val(v.ty) && to.sidx == v.ty.sidx) { v.ty = to; return v; }
+        if (is_struct_val(to) && is_struct_val(v.ty) && (to.sidx == v.ty.sidx || same_tag(to.sidx, v.ty.sidx))) { v.ty = to; return v; }
         int ct = c2_ext ? closure_of(to) : -1;
         if (ct >= 0 && !is_struct_val(v.ty)) return closure_from(v, ct, to);
         if (c2_ext && is_pointer(to) && is_func(elem_of(to)) && closure_of(v.ty) >= 0)
@@ -13685,6 +14394,8 @@ static Val convert_ex(Val v, Type to, int is_explicit) {
             if (find_func(dn)) error("a %s is a '%s' only as a call's argument (puts(s)); here, x.data() is its text, "
                                      "valid while x is (a temporary's ends with the statement)", sn, type_name(to));
         }
+        if (closure_of(v.ty) >= 0 && closure_gives(v.ty).nd >= 0 && (is_arith(to) || is_pointer(to) || is_struct_val(to)))
+            error("cannot convert '%s' to '%s': a coroutine gives its values one by one: for (%s x : ...), or while (c(&x))", type_name(v.ty), type_name(to), clean_type_name(closure_gives(v.ty)));
         error("cannot convert '%s' to '%s'", type_name(v.ty), type_name(to));
     }
     }
@@ -14697,8 +15408,40 @@ static int ce_addr(Type *ty, long long *addr, int *lv) {
     }
 }
 
+static long long const_int_expr(void);
+/* offsetof(type, member): the current token is its '(' */
+static int offsetof_value(void) {
+    next_token();
+    Type st = parse_type_name();
+    expect(TOKEN_COMMA);
+    int off = 0;
+    for (;;) {                                 /* member designator: a.b[2].c */
+        if (cs.current_token.type != TOKEN_IDENT) error("member name expected");
+        int moff;
+        Member *m = find_member(st, cs.current_token.text, &moff);
+        off += moff;
+        st = m->ty;
+        next_token();
+        while (cs.current_token.type == TOKEN_LBRACKET) {
+            next_token();
+            if (!is_array(st)) error("offsetof: subscript of a non-array");
+            st = elem_of(st);
+            off += (int)const_int_expr() * size_of(st);
+            expect(TOKEN_RBRACKET);
+        }
+        if (cs.current_token.type != TOKEN_DOT) break;
+        next_token();
+    }
+    expect(TOKEN_RPAREN);
+    return off;
+}
+
 static CV ce_unary(void) {
     Token t = cs.current_token;
+    if (t.type == TOKEN_IDENT && !strcmp(t.text, "offsetof") && peek_token().type == TOKEN_LPAREN && !find_func(t.text)) {
+        next_token();
+        return cv_int(offsetof_value(), 1, 1);
+    }
     switch (t.type) {
     case TOKEN_AMPERSAND: {
         LexState ls = save_lex();
@@ -15342,7 +16085,7 @@ static void module_decl_name(char *name, size_t size, int exported) {
     int m = cur_module();
     if (m < 0 || sym.scope_depth != 0 || !name[0]) return;
     if (!strncmp(name, "__c2_df", 7)) return;            /* (a member's default: any file may make a T) */
-    if (cs.raw && (!strncmp(name, "tuple__", 7) || !strncmp(name, "closure__", 9) || !strncmp(name, "__c2_env", 8))) return;   /* (a tuple's struct is every module's: a private one's crashed) */
+    if (cs.raw && (!strncmp(name, "tuple__", 7) || !strncmp(name, "closure__", 9) || !strncmp(name, "__c2_env", 8) || !strncmp(name, "__c2_drop", 9))) return;   /* (a tuple's struct is every module's: a private one's crashed) */
     for (int i = prs.ngen_insts - 1; i >= 0; i--) if (!strcmp(prs.gen_insts[i].name, name)) return;   /* (a generic's version: every module's) */
     if (mods.module_unit[m]) exported = prs.decl_object && !prs.decl_static;   /* a unit (a file of the program): its functions and
                                                        globals are everyone's but the static ones, its types its own */
@@ -15579,6 +16322,9 @@ static Type parse_struct_spec(void) {   /* current token: struct or union */
             Type mt = cs.current_token.type == TOKEN_COLON ? base : parse_declarator(base, mname, 0);
             memmove(mname, demangle(mname), strlen(demangle(mname)) + 1);   /* members are never module names */
             Struct *st = &TBL(structs, si);
+            int before = st->n, dskip = cs.current_token.a_skip;       /* after its name: int hp [[clamp(0, 100)]] = 5; and int n [[skip]] : 3; */
+            const char *drename = cs.current_token.a_rename;
+            const FieldMeta *dmeta = cs.current_token.a_meta;
             if (cs.current_token.type == TOKEN_COLON) {   /* bit-field: type name : width */
                 next_token();
                 long long w = const_int_expr();
@@ -15655,11 +16401,11 @@ static Type parse_struct_spec(void) {   /* current token: struct or union */
             }
         next_member:
             if (cs.current_token.type == TOKEN_ASSIGN) member_default(si, mname);
-            if (TBL(structs, si).n > mfirst && (cs.current_token.a_skip || cs.current_token.a_rename || cs.current_token.a_meta)) {
-                Member *mm = &TBL(structs, si).m[TBL(structs, si).n - 1];   /* int hp [[clamp(0, 100)]];: after it */
-                mm->skip |= cs.current_token.a_skip;
-                if (cs.current_token.a_rename) mm->rename = cs.current_token.a_rename;
-                if (cs.current_token.a_meta) mm->meta = cs.current_token.a_meta;
+            if (TBL(structs, si).n > before) {
+                Member *mm = &TBL(structs, si).m[TBL(structs, si).n - 1];   /* or at its end: int hp = 5 [[clamp(0, 100)]]; */
+                mm->skip |= (unsigned char)(dskip | cs.current_token.a_skip);
+                if (cs.current_token.a_rename || drename) mm->rename = cs.current_token.a_rename ? cs.current_token.a_rename : drename;
+                if (cs.current_token.a_meta || dmeta) mm->meta = cs.current_token.a_meta ? cs.current_token.a_meta : dmeta;
             }
             if (cs.current_token.type != TOKEN_COMMA) break;
             next_token();
@@ -15815,6 +16561,50 @@ static Type unqual(Type t) {
 static Type dry_run_type(Val (*parse)(void), int decay);
 static Val parse_expr(void);
 static Val parse_assign(void);
+static void emit_cond_jump(Val v, int when_true, int label);
+static void assign_in_cond(void);
+static C2_TLS int enum_miss[64], enum_miss_n;
+/* .c2: min(a, b), max(a, b), clamp(x, lo, hi), lerp(a, b, t) of any numbers, where the program has none of its own.  The type:
+   as in a + b */
+static int number_function(const char *n) { return !strcmp(n, "min") || !strcmp(n, "max") || !strcmp(n, "clamp") || !strcmp(n, "lerp"); }
+static APART Val number_call(const char *name_) {
+    char name[8];
+    str_copy(name, sizeof name, name_);
+    int want = name[0] == 'm' ? 2 : 3, n = 0, konst = 1;
+    Val v[3];
+    Type t = int_type();
+    expect(TOKEN_LPAREN);
+    for (; cs.current_token.type != TOKEN_RPAREN; n++) {
+        Val a = rvalue(parse_assign());
+        Type at = unconst(a.ty);
+        if (!is_arith(at)) error("%s() is for numbers: argument %d is '%s'", name, n + 1, type_name(a.ty));
+        if (n < 3) v[n] = a, t = common_type(t, at);
+        if (cs.current_token.type != TOKEN_COMMA) { n++; break; }
+        next_token();
+    }
+    if (n != want) error("%s", want == 2 ? name[1] == 'i' ? "min(a, b) takes 2 numbers" : "max(a, b) takes 2 numbers" : name[0] == 'c' ? "clamp(x, lo, hi) takes 3 numbers" : "lerp(a, b, t) takes 3 numbers");
+    expect(TOKEN_RPAREN);
+    if (name[0] == 'l' && is_integer(t)) t = mk_type(TY_DOUBLE);
+    for (int i = 0; i < n; i++) { v[i] = convert(v[i], t); if (v[i].op.k != OK_INT) konst = 0; }
+    if (name[0] == 'l') return arith(TOKEN_PLUS, v[0], arith(TOKEN_ASTERISK, arith(TOKEN_MINUS, v[1], v[0]), v[2]));
+    if (konst && !t.uns) {                             /* (a constant) */
+        long long x = v[0].op.i;
+        if (name[0] == 'c') x = x < v[1].op.i ? v[1].op.i : x > v[2].op.i ? v[2].op.i : x;
+        else if (name[1] == 'i' ? v[1].op.i < x : v[1].op.i > x) x = v[1].op.i;
+        return rv_op(IMM(x), t);
+    }
+    RegKind rk = reg_kind(t);
+    int r = new_temp(rk);
+    Val x = rv_reg(r, t);
+    EMIT_OP(mov_insn(rk), R(r), v[0].op);
+    for (int i = 1; i < n; i++) {                      /* if (v[i] < x) x = v[i]; or > */
+        int less = name[0] == 'c' ? i == 2 : name[1] == 'i', l = new_label();
+        emit_cond_jump(arith(less ? TOKEN_LT : TOKEN_GT, v[i], x), 0, l);
+        EMIT_OP(mov_insn(rk), R(r), v[i].op);
+        place_label(l);
+    }
+    return x;
+}
 
 /* long is 64-bit in C², on Windows too; but in a Windows SDK header (one found in the system's folders,
    not C²'s own) it is 32-bit, as the DLLs behind it were built: DWORD, LONG and their structs lay out
@@ -15873,13 +16663,7 @@ static int tuple_cast_ahead(void) {                    /* at '(' before '(': ((i
 }
 static void typedef_add(const char *name, Type t) {    /* a typedef made by C² itself */
     if (find_typedef(name)) return;
-    TBL_NEED(typedefs, sym.ntypedefs, "typedefs");
-    strcpy(TBL(typedefs, sym.ntypedefs).name, name);
-    TBL(typedefs, sym.ntypedefs).ty = t;
-    TBL(typedefs, sym.ntypedefs).sys = 0;
-    unsigned h = name_hash(name) & 4095;
-    TBL(typedefs, sym.ntypedefs).hnext = sym.typedef_head[h];
-    sym.typedef_head[h] = ++sym.ntypedefs;
+    typedef_new(name, t, 0, 0);
 }
 static void toplevel_text(Buf *b) {                   /* declarations made by C² itself, in the middle of the program's */
     LexState ls = save_lex();
@@ -16271,8 +17055,9 @@ static void parse_typedef_names(Type base) {
         decl_own_name(name);
         int td_exp = prs.decl_exported || cs.current_token.a_export;
         if (td_exp && c2_ext && export_of_other(name, 1) && !(find_typedef(name) && same_type(find_typedef(name)->ty, t))) type_decl_name(name, sizeof name, EXPORT_CLASH);
-        if (!find_typedef(name)) type_decl_name(name, sizeof name, td_exp);
+        if (!find_typedef(name) || find_typedef(name)->died) type_decl_name(name, sizeof name, td_exp);
         Typedef *old = find_typedef(name);
+        if (old && (old->died || (sym.scope_depth > old->depth && !same_type(old->ty, t)))) old = NULL;   /* (an outer block's is hidden) */
         int si = !old && c2_ext ? find_struct(name) : -1;   /* .c2: typedef int string; (a struct's name is a type) */
         if (si >= 0 && TBL(structs, si).module > 0 && !(is_struct_val(t) && !t.nd && t.sidx == si)) {
             const char *rf = rt_file(module_path[TBL(structs, si).module - 1]);
@@ -16281,15 +17066,11 @@ static void parse_typedef_names(Type base) {
         if (old) {
             if (!same_type(old->ty, t) && old->sys && c2_ext && cs.cur_file[0] != '<' && c2_source_file())
                 old->ty = t, old->sys = 0;             /* .c2: typedef ... FILE; the program's, from here on */
-            else if (!same_type(old->ty, t)) error("conflicting typedef '%s'", name);
+            else if (!same_type(old->ty, t) && tgt_win && !strcmp(name, "mbstate_t")) {   /* (corecrt.h's is smaller than what c2's functions keep: c2's) */
+                if (cs.cur_file[0] == '<') old->ty = t, old->sys = 1;
+            } else if (!same_type(old->ty, t)) error("conflicting typedef '%s'", name);
         } else {
-            TBL_NEED(typedefs, sym.ntypedefs, "typedefs");
-            strcpy(TBL(typedefs, sym.ntypedefs).name, name);
-            TBL(typedefs, sym.ntypedefs).ty = t;
-            TBL(typedefs, sym.ntypedefs).sys = cs.cur_file[0] == '<';
-            unsigned h = name_hash(name) & 4095;
-            TBL(typedefs, sym.ntypedefs).hnext = sym.typedef_head[h];
-            sym.typedef_head[h] = ++sym.ntypedefs;
+            typedef_new(name, t, cs.cur_file[0] == '<', sym.scope_depth);
         }
         if (cs.current_token.type != TOKEN_COMMA) break;
         next_token();
@@ -16468,6 +17249,8 @@ static int temp_slot(Type t) {
 }
 #define C_W32V "w32v_"                                 /* a 32-bit argument for `...`: its register's name (wasm) */
 static Val gen_call_sig(Sig *g, const char *fname, Opnd callee, const char *pname, int c_abi, int is_import, Val *args, int n) {
+    Sig seen_;
+    if (g->ret.base == TY_STRUCT && own_view(g->ret).sidx != g->ret.sidx) seen_ = *g, seen_.ret = own_view(g->ret), g = &seen_;
     int slot_ok = prs.slot_ok;
     prs.slot_ok = 0;
     if (interp_on && n > 64)                           /* (past ~68, MIR's interpreter corrupts its memory) */
@@ -16880,7 +17663,7 @@ static Val gen_call_(Func *f, Val *args, int n) {
         if (f->deprecated[0] == ' ') diag("%s:%d: warning: '%s' is deprecated\n", cs.cur_file, cs.cur_line, f->name);
         else diag("%s:%d: warning: '%s' is deprecated: %s\n", cs.cur_file, cs.cur_line, f->name, f->deprecated);
     }
-    prs.last_called = f;
+    prs.last_called = f, prs.last_called_at = cs.src;
     ensure_func_items(f);
     char pname[NAMESZ + 8];
     snprintf(pname, sizeof pname, "proto_%s", f->name);
@@ -18084,7 +18867,10 @@ static int generic_definition(void) {
     while (nm > start && (isalnum((unsigned char)nm[-1]) || nm[-1] == '_')) nm--;
     if (nm == ne || nm == start) return 0;               /* (a name after a return type) */
     const char *lb = rp + 1;
-    while (*lb == ' ' || *lb == '\t' || *lb == '\n') lb++;
+    for (const char *e; ; lb = e) {
+        while (*lb == ' ' || *lb == '\t' || *lb == '\n') lb++;
+        if (!(e = attr_end(lb))) break;                /* T each(T *p, int n) [[yield]] { */
+    }
     if (*lb != '{') return 0;
     char letters[8] = "";
     int nl = 0, len;
@@ -18120,6 +18906,7 @@ static int generic_definition(void) {
     g->ret = gen_dup(start, nm);
     g->params = gen_dup(lp + 1, rp);
     g->body = gen_dup(lb, rb + 1);
+    g->attrs = cs.current_token.a_yield ? " [[yield]]" : memchr(rp + 1, '[', (size_t)(lb - rp - 1)) ? gen_dup(rp + 1, lb) : "";
     prs.ngenerics++;
     while (cs.current_token.type != TOKEN_EOF && cs.src <= rb) next_token();   /* to its '}', lines counted */
     next_token();
@@ -18262,13 +19049,7 @@ static void generic_call(int gi, const char *args_text, char *out, const Type *r
     for (int l = 0; l < g->nletters; l++) {            /* T, S...: typedefs, named per version */
         char tn[NAMESZ];
         snprintf(tn, sizeof tn, "%s__%c", nm, g->letters[l]);
-        TBL_NEED(typedefs, sym.ntypedefs, "typedefs");
-        strcpy(TBL(typedefs, sym.ntypedefs).name, tn);
-        TBL(typedefs, sym.ntypedefs).ty = bound[l];
-        TBL(typedefs, sym.ntypedefs).sys = 0;
-        unsigned h = name_hash(tn) & 4095;
-        TBL(typedefs, sym.ntypedefs).hnext = sym.typedef_head[h];
-        sym.typedef_head[h] = ++sym.ntypedefs;
+        typedef_new(tn, bound[l], 0, 0);
     }
     Buf b = {0};                                       /* its text: the letters replaced (not in strings, not .x) */
     const char *parts[3] = {g->ret, g->params, g->body};
@@ -18302,7 +19083,7 @@ static void generic_call(int gi, const char *args_text, char *out, const Type *r
             q = w2 + len;
         }
         buf_append(&b, q, strlen(q));
-        if (k == 1) buf_append(&b, ")", 1);
+        if (k == 1) buf_emit(&b, ")%s", g->attrs);
     }
     buf_append(&b, "\n", 2);
     in->text = b.p;
@@ -18352,7 +19133,85 @@ static int generics_instantiate(void) {
     return any;
 }
 
+/* .c2: free(x), at its '(', where x is an array(T), a map or a set, or a struct with a [[destructor]]: x.free(), not the C library's, whose block it
+   isn't.  0: anything else, a plain call */
+static Val container_method(Val v, const char *macro);
+static APART int free_owner(Val *out) {
+    Func *f = find_func("free");
+    if (f && f->defined) return 0;                     /* (the program's own) */
+    LexState ls = save_lex();
+    EmitMark em = emit_mark();
+    next_token();
+    if (cs.current_token.type == TOKEN_RPAREN) { restore_lex(ls); return 0; }
+    Val v = parse_assign();
+    const char *k = container_kind(v.ty);
+    Func *d = !k && is_struct_val(v.ty) && v.k == V_MEM ? dtor_for(v.ty) : NULL;
+    int one = cs.current_token.type == TOKEN_RPAREN;
+    if (one && v.k == V_MEM && is_array(v.ty)) error("free() of '%s', an array of a fixed size: its memory isn't malloc's", type_name(v.ty));
+    if (!one || (!k && !d)) { emit_rollback(em); restore_lex(ls); return 0; }
+    if (is_const_obj(v.ty)) error("free() of a const '%s'", type_name(v.ty));
+    next_token();
+    LexState after = save_lex();
+    if (d) {
+        Val a[1] = {address_of(v)};
+        a[0] = rv_reg(to_reg(a[0]), a[0].ty);
+        gen_call(d, a, 1);
+        zero_mem(a[0].op.r, 0, size_of(v.ty));
+    } else {
+        char mn[NAMESZ];
+        snprintf(mn, sizeof mn, "%s_free", k);
+        cs.src = "( )";
+        next_token();
+        recv_name = NULL;                              /* (an earlier receiver's: gone) */
+        container_method(v, mn);
+    }
+    restore_lex(after);
+    *out = rv_op(IMM(0), mk_type(TY_VOID));
+    return 1;
+}
+static Val parse_unary(void);
+static int cond_arms(const char *s, const char *e, Type *t, int first) {   /* every arm in memory, and of one type */
+    const char *q, *c;
+    for (;;) {
+        s = text_trim(s, &e);
+        if (*s != '(' || text_group_end(s) != e) break;
+        s++, e--;
+    }
+    if (cond_split(s, e, &q, &c)) return cond_arms(q + 1, c, t, first) && cond_arms(c + 1, e, t, 0);
+    LexState ls = save_lex();
+    EmitMark em = emit_mark();
+    cs.src = gen_dup(s, e);
+    next_token();
+    sym.no_uninit_warn++;
+    Val v = parse_unary();
+    sym.no_uninit_warn--;
+    emit_rollback(em);
+    restore_lex(ls);
+    if (v.k != V_MEM || v.ty.bfw || (!first && !same_type(v.ty, *t))) return 0;
+    *t = v.ty;
+    return 1;
+}
+/* at a '(': (c ? a : b), as cond_with_addr says: *out is the address of the one picked, past the ')' */
+static APART int cond_addr(int amp, Val *out) {
+    const char *s = cs.src - 1, *from, *to;
+    Type t;
+    if (!sym.cond_lv || *s != '(' || !cond_with_addr(s, amp, &from, &to) || !cond_arms(from, to, &t, 1)) return 0;
+    Buf b = {0};
+    cond_addr_text(&b, from, to);
+    LexState ls = save_lex();
+    cs.src = gen_dup(b.p, b.p + b.len);
+    next_token();
+    *out = rvalue(parse_unary());
+    restore_lex(ls);
+    for (int d = 0; ; next_token()) {
+        if (cs.current_token.type == TOKEN_LPAREN) d++;
+        else if (cs.current_token.type == TOKEN_RPAREN && !--d) break;
+    }
+    next_token();
+    return 1;
+}
 static Val parse_primary(void) {
+    int before = cs.prev_tok_type;                     /* the token before this one */
     Type want = prs.call_want;                             /* the target type, for the expression's first primary */
     int want_set = prs.call_want_set && cs.src == call_want_at;
     Token t = cs.current_token;
@@ -18412,6 +19271,11 @@ static Val parse_primary(void) {
         if (v) {
             if (v->uninit && !sym.no_uninit_warn) {        /* .c: read before any assignment? */
                 TokenType nt = cs.current_token.type;
+                if (nt == TOKEN_RPAREN && before == TOKEN_LPAREN) {   /* (x) = 1, ((x)) = 1: a macro's */
+                    const char *q = cs.src;
+                    while (isspace((unsigned char)*q) || *q == ')') q++;
+                    if (q[0] == '=' && q[1] != '=') nt = TOKEN_ASSIGN;
+                }
                 if (nt == TOKEN_ASSIGN || sym.addr_of_pending) v->uninit = 0;
                 else {
                     diag("%s:%d: warning: '%s' is used uninitialized\n", cs.cur_file, cs.cur_line, v->name);
@@ -18434,6 +19298,10 @@ static Val parse_primary(void) {
         if (c2_ext && cs.current_token.type == TOKEN_LPAREN && sym.cur_func) {   /* free(a, b ...): one call per argument */
             Val u;
             if (unroll_call(t.text, &u)) return u;
+        }
+        if (c2_ext && cs.current_token.type == TOKEN_LPAREN && sym.cur_func && !strcmp(t.text, "free")) {
+            Val u;
+            if (free_owner(&u)) return u;
         }
         if (cs.current_token.type == TOKEN_LPAREN && sym.cur_func && (!strcmp(t.text, "alloca") || !strcmp(t.text, "_alloca")
             || !strcmp(t.text, "__builtin_alloca"))) {   /* alloca(n): stack memory until the function returns, */
@@ -18585,31 +19453,9 @@ static Val parse_primary(void) {
             return reflect_globals_of();
         }
         if (cs.current_token.type == TOKEN_LPAREN && strcmp(t.text, "offsetof") == 0 && !find_func(t.text)) {
-            next_token();                              /* offsetof(type, member) */
-            Type st = parse_type_name();
-            expect(TOKEN_COMMA);
-            int off = 0;
-            for (;;) {                                 /* member designator: a.b[2].c */
-                if (cs.current_token.type != TOKEN_IDENT) error("member name expected");
-                int moff;
-                Member *m = find_member(st, cs.current_token.text, &moff);
-                off += moff;
-                st = m->ty;
-                next_token();
-                while (cs.current_token.type == TOKEN_LBRACKET) {
-                    next_token();
-                    if (!is_array(st)) error("offsetof: subscript of a non-array");
-                    st = elem_of(st);
-                    off += (int)const_int_expr() * size_of(st);
-                    expect(TOKEN_RBRACKET);
-                }
-                if (cs.current_token.type != TOKEN_DOT) break;
-                next_token();
-            }
-            expect(TOKEN_RPAREN);
-            Type r = long_type();
-            r.uns = 1;
-            return rv_op(IMM(off), r);
+            Val o = rv_op(IMM(offsetof_value()), long_type());
+            o.ty.uns = 1;
+            return o;
         }
         if (cs.current_token.type == TOKEN_LPAREN && c2_ext && !find_func(t.text) && implicit_struct(t.text) >= 0) {
             Type st = mk_type(TY_STRUCT);              /* .c2: T(1, 2, z: 3) is (T){1, 2, .z = 3} */
@@ -18703,6 +19549,7 @@ static Val parse_primary(void) {
                     if ((f = find_func(tname))) return parse_call(f);
                 }
             }
+            if (!f && c2_ext && is_arith(unconst(at)) && number_function(t.text) && !is_defined_in_file(t.text)) return number_call(t.text);
             if (!f && c2_ext && sym.no_uninit_warn) {     /* a look-ahead: no declaration yet (the real parse may */
                 for (int d = 0; cs.current_token.type != TOKEN_EOF; next_token()) {   /* find it a T_f) */
                     if (cs.current_token.type == TOKEN_LPAREN) d++;
@@ -18718,6 +19565,7 @@ static Val parse_primary(void) {
                 for (int i = 0; i < sym.nfuncs && nl < 4; i++) {
                     const char *fn = demangle(TBL(funcs, i).name);
                     size_t fl = strlen(fn);
+                    if (func_hidden(&TBL(funcs, i)) || (sym.cur_func && rt_file(TBL(funcs, i).def_file ? TBL(funcs, i).def_file : "") && !rt_file(cs.cur_file) && TBL(funcs, i).is_static)) continue;
                     if (fl > tl + 1 && fn[fl - tl - 1] == '_' && !strcmp(fn + fl - tl, t.text) && !strstr(fn, "__")
                         && strncmp(fn, "any_", 4)) {           /* (any_print: x.print()'s, not print(x)'s) */
                         char pk[NAMESZ] = "";
@@ -18733,9 +19581,11 @@ static Val parse_primary(void) {
                 if (nl) error("'%s(...)' makes what? There is no '%s', and nothing here says which type to make: call %s%s, or use it where its type is known (T x = %s(...))",
                               t.text, t.text, nl > 1 ? "one of " : "", list, t.text);
             }
+            if (!f && c2_ext && number_function(t.text) && !is_defined_in_file(t.text)) return number_call(t.text);
             if (!f) {                                  /* C89 implicit declaration: int name() */
                 private_check(t.text);
-                diag(strstr(t.text, "setjmp") || strstr(t.text, "longjmp") ? "%s:%d: warning: C² has no %s: a longjmp may crash, or leave locals with old values (.c2: try / throw)\n"
+                if (c2_ext && !strstr(t.text, "setjmp") && !strstr(t.text, "longjmp")) implicit_call(t.text);
+                else diag(strstr(t.text, "setjmp") || strstr(t.text, "longjmp") ? "%s:%d: warning: C² has no %s: a longjmp may crash, or leave locals with old values (.c2: try / throw)\n"
                      : "%s:%d: warning: implicit declaration of function '%s'\n", cs.cur_file, cs.cur_line, t.text);
                 int si = new_sig();
                 TBL(sigs, si).unprototyped = 1;
@@ -18779,11 +19629,11 @@ static Val parse_primary(void) {
         Global *g = find_global(t.text);
         if (g) {   /* a MIR data item name is its address */
             ensure_global_storage(g);
-            if (tlv_here(g)) return lv_mem(tlv_addr(g), 0, g->ty);
+            if (tlv_here(g)) return lv_mem(tlv_addr(g), 0, own_view(g->ty));
             int a = new_temp(RK_I);
             EMIT(MOV, R(a), REF(g->name));
             if (prs.pure_on && prs.npure_regs < 64) { prs.pure_regs[prs.npure_regs].reg = a; prs.pure_regs[prs.npure_regs++].name = g->name; }
-            return lv_mem(a, 0, g->ty);
+            return lv_mem(a, 0, own_view(g->ty));
         }
         Func *f = find_func(t.text);
         if (f) {   /* function designator: its address, typed as a function (decays to a pointer) */
@@ -18890,12 +19740,28 @@ static Member *find_member_rec(int sidx, const char *name, int *off) {
     return NULL;
 }
 
+/* <windows.h>'s unnamed structs and unions (LARGE_INTEGER's LowPart) are named s and u, s2, u2... where _MSC_EXTENSIONS isn't defined, as
+   here: x.LowPart, as MSVC's programs write it, is x.s.LowPart, which goes on working */
+static Member *find_member_ms(int sidx, const char *name, int *off) {
+    Struct *s = &TBL(structs, sidx);
+    for (int i = 0; i < s->n; i++) {
+        const char *n = s->m[i].name;
+        if (!is_struct_val(s->m[i].ty) || s->m[i].ty.nd || (n[0] && n[0] != 's' && n[0] != 'u') || (n[0] && n[1] && (!isdigit((unsigned char)n[1]) || n[2]))) continue;
+        if (TBL(structs, s->m[i].ty.sidx).name[0] != '<') continue;
+        int sub = *off + s->m[i].off, at = sub;
+        Member *m = find_member_rec(s->m[i].ty.sidx, name, &sub);
+        if (!m) sub = at, m = find_member_ms(s->m[i].ty.sidx, name, &sub);
+        if (m) { *off = sub; return m; }
+    }
+    return NULL;
+}
 static Member *find_member(Type st, const char *name, int *off) {
     if (!is_struct_val(st)) error("member access on '%s', which is not a struct", type_name(st));
     Struct *s = &TBL(structs, st.sidx);
     if (!s->complete) error("%s %s is incomplete", s->is_union ? "union" : "struct", s->name);
     *off = 0;
     Member *m = find_member_rec(st.sidx, name, off);
+    if (!m && tgt_win) *off = 0, m = find_member_ms(st.sidx, name, off);
     if (!m) error("%s %s has no member '%s'", s->is_union ? "union" : "struct", s->name, name);
     return m;
 }
@@ -19873,9 +20739,12 @@ static Val parse_postfix(void) {
     prs.amp = amp && cs.current_token.type == TOKEN_LPAREN;
     Val v;
     if (cs.current_token.type == TOKEN_LPAREN) {       /* (the case that nests: not through parse_primary's frame) */
-        next_token();
-        v = parse_expr();
-        expect(TOKEN_RPAREN);
+        if (c2_ext && sym.cur_func && cond_addr(0, &v)) v = lv_mem(to_reg(v), 0, elem_of(v.ty));
+        else {
+            next_token();
+            v = parse_expr();
+            expect(TOKEN_RPAREN);
+        }
     } else v = parse_primary();
     prs.amp = amp;
     return postfix_ops(v);
@@ -20196,6 +21065,10 @@ static APART Val parse_prefixed(void) {
     }
     case TOKEN_AMPERSAND: {
         next_token();
+        if (c2_ext && sym.cur_func && cs.current_token.type == TOKEN_LPAREN) {
+            Val v;
+            if (cond_addr(1, &v)) return v;
+        }
         sym.addr_of_pending = 1;                           /* &x sets x, as far as the warning goes */
         prs.amp = 1;
         Val v = parse_unary();
@@ -21672,8 +22545,7 @@ static Val sra_spill(Val v) {                           /* member registers -> t
 static int dbg_keep_vars(void);
 static void dbg_var(Var *v, int param);
 static Var *declare_var(const char *name, Type t) {
-    for (int i = sym.nvars - 1; i >= 0 && c2_vars[i].depth == sym.scope_depth; i--)
-        if (strcmp(c2_vars[i].name, name) == 0) error("redeclaration of '%s'", name);
+    not_twice(name);
     if (is_void(t)) error("variable '%s' declared void", name);
     if (is_struct_val(t) && !TBL(structs, t.sidx).complete) error("variable '%s' has incomplete type", name);
     if (sym.nvars >= MAX_VARS) error("more than 32768 local variables and parameters%s (a block's count until it ends)", IN_FUNC);
@@ -22044,7 +22916,7 @@ static void nested_function(Type t, const char *name) {   /* current token: '{' 
     n->line = cs.cur_line;
     memcpy(n->mod_stack, cs.mod_stack, sizeof n->mod_stack), n->mod_sp = cs.mod_sp;
     n->omp = NULL, n->clo_si = 0;
-    n->around = around_here();
+    n->around = around_here(), n->td_at = sym.td_clock ? sym.td_clock : 1;
     n->nseen = sym.nfunc_aliases;
     n->seen = (FuncAlias *)cc_malloc((size_t)(n->nseen + 1) * sizeof(FuncAlias));
     if (n->nseen) memcpy(n->seen, sym.func_aliases, (size_t)n->nseen * sizeof(FuncAlias));
@@ -22096,7 +22968,10 @@ static void flush_nested(void) {   /* compile the nested functions found so far 
             enum_const_added();
         }
         cur_around = n.around;
+        int td_was = sym.td_as_of;
+        sym.td_as_of = n.td_at;
         define_function(find_func(n.target));
+        sym.td_as_of = td_was;
         cur_around = NULL;
         prs.omp_cur = NULL, prs.clo_si = 0;
         sym.nfunc_aliases = was;
@@ -22117,6 +22992,12 @@ static int closure_of(Type t) {
     if (!c2_ext || !is_struct_val(t)) return -1;
     for (int i = 0; i < prs.nclo_types; i++) if (prs.clo_types[i].ty.sidx == t.sidx) return i;
     return -1;
+}
+static Type closure_gives(Type t) {                    /* what a closure(bool(T *)) gives, T; nd -1: it's another one */
+    Sig *g = &TBL(sigs, func_sig(prs.clo_types[closure_of(t)].fn));
+    Type no = mk_type(TY_VOID);
+    no.nd = -1;
+    return g->np == 1 && is_bool(g->ret) && is_pointer(g->pt[0]) && !is_void(elem_of(g->pt[0])) ? elem_of(g->pt[0]) : no;
 }
 static const char *closure_disp(int sidx) {
     for (int i = 0; i < prs.nclo_types; i++) if (prs.clo_types[i].ty.sidx == sidx) return prs.clo_types[i].disp;
@@ -22293,7 +23174,7 @@ static NestedFunc *nested_text(const char *target, Type fn, const char *body, in
     str_copy(n->file, sizeof n->file, cs.cur_file);
     n->body = body, n->line = line;
     memcpy(n->mod_stack, cs.mod_stack, sizeof n->mod_stack), n->mod_sp = cs.mod_sp;
-    n->around = around_here();
+    n->around = around_here(), n->td_at = sym.td_clock ? sym.td_clock : 1;
     n->nseen = sym.nfunc_aliases;
     n->seen = (FuncAlias *)cc_malloc((size_t)(n->nseen + 1) * sizeof(FuncAlias));
     if (n->nseen) memcpy(n->seen, sym.func_aliases, (size_t)n->nseen * sizeof(FuncAlias));
@@ -22342,6 +23223,9 @@ static Val closure_from(Val f, int ct, Type to) {      /* closure(double(double)
 }
 static Val closure_code(Val v) {                       /* if (f): a closure is true when it has code */
     if (!c2_ext || !is_struct_val(v.ty) || closure_of(v.ty) < 0) return v;
+    if (prs.last_called && prs.last_called->yields && prs.last_called_at == cs.src)   /* while (patrol(&h)): never ends */
+        error("%s(...) makes a new coroutine each time: keep it in a variable first, `auto c = %s(...);`, then ask c(...)",
+              demangle(prs.last_called->name), demangle(prs.last_called->name));
     return rvalue(lv_mem(to_reg(address_of(v)), 0, ptr_to(mk_type(TY_VOID))));
 }
 static APART Val closure_call(Val f) {                 /* current token: '(' */
@@ -22447,7 +23331,7 @@ static APART Val closure_expr(void) {                  /* current token: '[' */
         outside_fn.ret = mk_type(TY_VOID), outside_fn.sig = -1;
         sym.cur_func = &outside_fn, sym.scope_depth = 1;
         Val v = closure_expr();
-        sym.cur_func = NULL, sym.scope_depth = sd, sym.nvars = nv;
+        sym.cur_func = NULL, sym.scope_depth = sd; VARS_DOWN(nv);
         return v;
     }
     const char *lb = cs.src;
@@ -22782,8 +23666,7 @@ static void parse_local_decl(void) {
             declare_function(t, name);
         } else if (is_vla(t)) {
             if (cs.current_token.type == TOKEN_ASSIGN) error("variable-length array '%s' may not be initialized", name);
-            for (int i = sym.nvars - 1; i >= 0 && c2_vars[i].depth == sym.scope_depth; i--)
-                if (strcmp(c2_vars[i].name, name) == 0) error("redeclaration of '%s'", name);
+            not_twice(name);
             if (sym.nvars >= MAX_VARS) error("more than 32768 local variables and parameters%s (a block's count until it ends)", IN_FUNC);
             ROOM(sym.vla_scopes, sym.nvla_scopes);
             int len = sym.vla_len_reg[-2 - arr_len(t)], bytes = new_temp(RK_I), save = new_temp(RK_I);
@@ -22840,8 +23723,7 @@ static void parse_local_decl(void) {
                 v->global = TBL_INDEX(globals, g);
             } else if (is_static) {
                 if (prs.unrolling) error("[[unroll]]: the loop body has a static variable ('%s'); declare it before the loop", name);
-                for (int i = sym.nvars - 1; i >= 0 && c2_vars[i].depth == sym.scope_depth; i--)
-                    if (strcmp(c2_vars[i].name, name) == 0) error("redeclaration of '%s'", name);
+                not_twice(name);
                 if (is_struct_val(t) && !TBL(structs, t.sidx).complete) error("variable '%s' has incomplete type", name);
                 char gname[NAMESZ + 8];
                 snprintf(gname, sizeof gname, "__c2_s%d_%.24s", prs.static_counter++, name);
@@ -23266,7 +24148,7 @@ static void emit_defer(Defer d_) {                  /* (a copy: a defer's block 
         saved = malloc((sym.nvars - d->nvars) * sizeof *saved);
         memcpy(saved, c2_vars + d->nvars, (sym.nvars - d->nvars) * sizeof *saved);
     }
-    sym.nvars = d->nvars;
+    VARS_DOWN(d->nvars);
     sym.scope_depth = 100000 + 100 * prs.in_defer;           /* its own blocks don't touch the live ones */
     prs.defer_loop_base = prs.loop_depth;
     if (moved >= d->nvars) prs.moved_var = -1;           /* (one of the defer's own locals has its number now) */
@@ -23277,7 +24159,7 @@ static void emit_defer(Defer d_) {                  /* (a copy: a defer's block 
     prs.moved_var = moved;
     restore_lex(after);
     if (saved) { memcpy(c2_vars + d->nvars, saved, (saved_n - d->nvars) * sizeof *saved); free(saved); }
-    sym.nvars = saved_n;
+    VARS_DOWN(d->nvars); sym.nvars = saved_n;
     sym.scope_depth = sd;
     prs.defer_loop_base = lb;
 }
@@ -23434,7 +24316,13 @@ static int owned_var(int vi) {                       /* vars[vi] is a local this
     return 0;
 }
 static void own_local_now(Var *v);
-static C2_TLS char fe_owned[NAMESZ];                    /* a for-each's variable that does own what it holds */
+static C2_TLS char fe_owned[4 * NAMESZ];                /* a for-each's variables that do own what they hold: " a b " */
+static void fe_owns(const char *name) { size_t k = strlen(fe_owned); snprintf(fe_owned + k, sizeof fe_owned - k, k ? "%s " : " %s ", name); }
+static int fe_owner(const char *name) {
+    size_t k = strlen(name);
+    for (const char *q = fe_owned; (q = strstr(q, name)) != NULL; q++) if (q[-1] == ' ' && q[k] == ' ') return 1;
+    return 0;
+}
 static C2_TLS const char *fe_hdr_lo, *fe_hdr_hi;          /* a for-each's generated header, while it is lexed */
 /* the method m, called on a t (or, inner, on a member of one): does it leave it as it is?  A [[pure]] function,
    or a container's macro that doesn't write its first parameter; one not known: no */
@@ -23520,7 +24408,7 @@ static int param_changed(const char *s, const char *name, Type t) {
 }
 static void own_local(Var *v) {
     if (!c2_ext || !sym.cur_func || v->global >= 0 || !owned_type(v->ty)) return;
-    if (cs.src >= fe_hdr_lo && cs.src <= fe_hdr_hi && strncmp(v->name, "fe__h", 5) && strcmp(v->name, fe_owned)) return;   /* for (P p : items): a borrowed copy of each, not p's own */
+    if (cs.src >= fe_hdr_lo && cs.src <= fe_hdr_hi && strncmp(v->name, "fe__h", 5) && !fe_owner(v->name)) return;   /* for (P p : items): a borrowed copy of each, not p's own */
     if (!dtor_for(v->ty) && borrowed_name(v->name)) return;
     own_local_now(v);
 }
@@ -23655,6 +24543,129 @@ static Func *hook_func(const char *name) {
     return f;
 }
 
+/* C2_set_trace: does it want this function?  names: "hero_*,main", "*" the program's own, "**" all */
+static int stat_file_kind(const char *f);
+static int trace_match(const char *w, size_t wn, const char *name) {   /* w: with * for any text */
+    if (!wn) return !*name;
+    if (*w == '*') { do if (trace_match(w + 1, wn - 1, name)) return 1; while (*name++); return 0; }
+    return *w == *name && trace_match(w + 1, wn - 1, name + 1);
+}
+static const char *trace_name(void) {                  /* as written: a nested function's __n3_x is x, a closure is "closure" */
+    const char *n = demangle(sym.cur_func->name), *p = n + 3;
+    if (strncmp(n, "__n", 3) || !isdigit((unsigned char)*p)) return n;
+    while (isdigit((unsigned char)*p)) p++;
+    return *p == '_' ? p + 1 : n;
+}
+static int trace_wanted(const char *names, const char *n) {   /* n: its trace_name() */
+    const char *w = names;
+    if (!names || !sym.cur_func) return 0;
+    if (!strncmp(n, "__c2_", 5) || !strncmp(n, "__on_", 5)) return 0;
+    int own = -1;
+    if (!strcmp(n, "closure")) {                       /* (not the two that make a [[yield]] function's coroutine: define_function) */
+        const char *b = cs.src, *e = b + strcspn(b, ";"), *y;
+        if (((y = strstr(b, "__yield(")) != NULL && y < e) || ((y = strstr(b, "__c2_yield_step_(")) != NULL && y < e)) return 0;
+    }
+    for (size_t k; *w; w += k + (w[k] == ',')) {
+        k = strcspn(w, ",");
+        if (k == 2 && !strncmp(w, "**", 2)) return 1;
+        if (k == 1 && *w == '*') {                     /* (not what C² writes itself either: how a closure is copied) */
+            if (own < 0) own = !strstr(n, "__") && !rt_file(cs.cur_file) && stat_file_kind(cs.cur_file) != FK_SYSTEM;
+            if (own && (cs.src < unit_text_lo || cs.src > unit_text_hi) && (ends_with(n, "_free") || ends_with(n, "_copy"))) own = 0;   /* (nor these) */
+            if (own) return 1;
+        } else if (k && trace_match(w, k, n)) return 1;
+    }
+    return 0;
+}
+/* as host_trace_in reads it: "name\002file:line\002", then for each argument its kind (as dbg_var's, + '0'; s: a string; t: text), size and
+   name: "14by\001"; its value, or where a struct is, in values[i].  With {} among the names, a struct's, or one's that a pointer
+   points at, has its fields after its name: \003, then kind, size, "offset,length:name\003" */
+static int trace_kind(Type ty, int *size) {            /* 0: not shown */
+    Type t = unconst(ty);
+    int text = is_pointer(ty) && !is_array(ty) && same_type(unconst(elem_of(ty)), mk_type(TY_CHAR)) && elem_of(ty).bcq;
+    int str = is_struct_val(t) && !strcmp(clean_type_name(t), "string");
+    int cat = str ? 's' - '0' : text ? 't' - '0' : is_struct_val(t) ? 7 : is_array(t) ? 8 : is_pointer(t) || is_func(t) ? 4 : is_float(t) || is_double(t) ? 3 :
+              is_bool(t) ? 5 : t.base == TY_CHAR && !t.uns ? 6 : is_integer(t) ? (t.uns ? 2 : 1) : 0;
+    *size = cat == 7 || cat == 8 || str ? 0 : size_of(t);
+    return *size > 8 ? 0 : cat;
+}
+static int trace_fields(Buf *b, int si, int at, int n, const char *in, int deep) {   /* in: "pos.", of a struct inside */
+    Struct *s = &TBL(structs, si);
+    for (int i = 0; i < s->n && n < 32; i++) {
+        Member *m = &s->m[i];
+        int size, len = 0, cat = trace_kind(m->ty, &size);
+        if (!m->name[0] && is_struct_val(m->ty)) { n = trace_fields(b, m->ty.sidx, at + m->off, n, in, deep); continue; }
+        if (!cat || !m->name[0] || m->ty.bfw) continue;
+        if (cat == 7 && deep < 2 && strlen(in) + strlen(m->name) < 90) {
+            char inner[128];
+            snprintf(inner, sizeof inner, "%.60s%.60s.", in, m->name);
+            n = trace_fields(b, m->ty.sidx, at + m->off, n, inner, deep + 1);
+            continue;
+        }
+        if (cat == 8 && same_type(unconst(elem_of(m->ty)), mk_type(TY_CHAR))) cat = 'c' - '0', len = size_of(m->ty);   /* char name[32] */
+        buf_emit(b, "%s%c%d%d,%d:%s%s\003", n++ ? "" : "\003", '0' + cat, size, at + m->off, len, in, m->name);
+    }
+    return n;
+}
+static void trace_enter(int again) {                   /* again: its own tail call, a jump */
+    if (!again) prs.trace_reg = 0;
+    if (!again && !trace_wanted(trace_names, trace_name())) return;
+    Func *in = find_func("__c2_trace_in");
+    if (!in) return;
+    Buf b = {0};
+    buf_emit(&b, "%s\002%s:%d\002", trace_name(), cs.cur_file, cs.cur_line);
+    int n = 0, slot = new_slot("_trace", 8 * 16), pure = prs.pure_on;
+    for (int i = 0; i < sym.nvars && n < 16; i++) {    /* the parameters */
+        Var *v = &c2_vars[i];
+        if (v->depth != sym.scope_depth || v->global >= 0 || !v->name[0] || !strcmp(v->name, "ctx__")) continue;
+        Type t = unconst(v->ty);
+        int size, cat = trace_kind(v->ty, &size);
+        if (!cat) continue;
+        if (!size) EMIT(MOV, MEM(MT_I64, 8 * n, slot), R(v->reg));
+        else { Val x = rvalue(var_val(v)); store_ex(lv_mem(slot, 8 * n, t), x, 1); }
+        n++;
+        buf_emit(&b, "%c%d%s", '0' + cat, size, v->name);
+        Type of = is_pointer(t) && !is_array(t) ? elem_of(t) : t;
+        if ((cat == 7 || cat == 4) && is_struct_val(of) && TBL(structs, of.sidx).complete && strstr(trace_names, "{}")) trace_fields(&b, of.sidx, 0, 0, "", 0);
+        buf_emit(&b, "\001");
+    }
+    int r = new_temp(RK_I);
+    EMIT(MOV, R(r), REF(be_string(b.p, (int)b.len)));
+    Val a[2] = {rv_reg(r, ptr_to(add_const(mk_type(TY_CHAR)))), rv_reg(slot, ptr_to(mk_type(TY_VOID)))};
+    prs.pure_on = 0;                                   /* (the call is ours: not a [[pure]] function's) */
+    Val d = rvalue(gen_call(in, a, 2));
+    prs.pure_on = pure;
+    if (!again) prs.trace_reg = new_reg("_depth", RK_I, 0);
+    EMIT(MOV, R(prs.trace_reg), d.op);
+}
+/* C2_set_profile: __c2_prof_in(its record) and __c2_prof_out, as the trace's */
+static void *prof_function(const char *name, const char *file, int line);
+static void prof_enter(void) {
+    prs.prof_reg = 0;
+    char name[256];                                    /* (what a [[yield]] function does is in its name__yield) */
+    str_copy(name, sizeof name, trace_name());
+    if (ends_with(name, "__yield")) name[strlen(name) - 7] = 0;
+    Func *in = trace_wanted(prof_names, name) ? find_func("__c2_prof_in") : NULL;
+    void *f = in ? prof_function(name, cs.cur_file, cs.cur_line) : NULL;
+    if (!f) return;
+    int pure = prs.pure_on, r = new_temp(RK_I);
+    EMIT(MOV, R(r), IMM((long long)(intptr_t)f));
+    Val a = rv_reg(r, ptr_to(mk_type(TY_VOID)));
+    prs.pure_on = 0;
+    Val d = rvalue(gen_call(in, &a, 1));
+    prs.pure_on = pure;
+    prs.prof_reg = new_reg("_prof", RK_I, 0);
+    EMIT(MOV, R(prs.prof_reg), d.op);
+}
+static void trace_leave(int reg, const char *name) {
+    Func *out = reg ? find_func(name) : NULL;
+    if (!out) return;
+    Val a = rv_reg(reg, long_type());
+    int pure = prs.pure_on;
+    prs.pure_on = 0;
+    gen_call(out, &a, 1);
+    prs.pure_on = pure;
+}
+
 /* C2_set_debug: a call stack the host can print (C2_backtrace, crash handler).  Each function keeps a
    frame {prev, function, file, line} in its stack slot, linked from __c2_dbg_top on entry and unlinked
    at every return; each statement stores its line.  So a crash report says where every frame was. */
@@ -23709,6 +24720,7 @@ static void dbg_enter(void) {
 /* C2_set_hook: with -g, each statement, entry and exit checks __c2_dbg_hook (a load and a branch) and,
    when a host hook is set, calls __c2_dbg_event(event) */
 static void dbg_event(int ev) {
+    if (dbg_on < 0) return;                            /* (C2_set_debug(c2, -1): the call stack only) */
     Global *g = find_global("__c2_dbg_hook");
     Func *f = find_func("__c2_dbg_event");
     if (!g || !f || prs.dbg_slot < 0) return;
@@ -23757,6 +24769,8 @@ static void emit_hook(const char *name) {
         if (!strcmp(name, "__on_enter")) dbg_enter();
         else dbg_leave();
     }
+    if (trace_names && sym.cur_func) { if (!strcmp(name, "__on_enter")) trace_enter(0); else trace_leave(prs.trace_reg, "__c2_trace_out"); }
+    if (prof_names && sym.cur_func) { if (!strcmp(name, "__on_enter")) prof_enter(); else trace_leave(prs.prof_reg, "__c2_prof_out"); }
     Func *f = hook_func(name);
     if (!f) return;
     int pure = prs.pure_on;                                /* (the hook's call is ours: not a [[pure]] function's) */
@@ -24250,6 +25264,9 @@ static void emit_return_(Val *v) {
         else { run_defers(0); emit_hook("__on_leave"); EMIT(RET, zero_of(rt).op); }
         return;
     }
+    Type yt;
+    if (is_void(rt) && c2_ext && sym.cur_func && ends_with(sym.cur_func->name, "__yield") && yield_here(&yt))
+        error(is_void(yt) ? "return with a value in a [[yield]] function that gives none" : "return with a value in a [[yield]] function: did you mean yield?  (`return;` ends it)");
     if (is_void(rt)) error("return with a value in a void function");
     Type plain = unconst(rt);
     Val r = convert(*v, plain);
@@ -25001,7 +26018,7 @@ static int foreach_one(const char *decl_text, const char *expr_text, Buf *out, B
                 else fmt_to(more, sizeof more, "fe__p%d < fe__e%d", n, n);
                 if (is_ptr) fmt_to(cond, sizeof cond, "%s && ((%s = &%s), 1)", more, vname, src_item);
                 else if (!is_auto && refl_string(dt) && text_type(st)) {   /* for (string s : c_strings): each one made a string, the loop's own */
-                    str_copy(fe_owned, sizeof fe_owned, vname);
+                    fe_owns(vname);
                     fmt_to(cond, sizeof cond, "%s && ((%s = %s), 1)", more, vname, src_item);
                     fe_addr("%s", vname);
                 }
@@ -25025,6 +26042,31 @@ static int foreach_one(const char *decl_text, const char *expr_text, Buf *out, B
             ndecls = 3;
             fmt_to(cond, sizeof cond, "%s < fe__e%d", vname, n);
             fmt_to(inc, sizeof inc, "%s = member_next(%s + 1, fe__e%d)", vname, vname, n);
+        } else if (closure_of(t) >= 0 && closure_gives(t).nd >= 0) {   /* a coroutine, or any closure(bool(T *)) */
+            Type gt = closure_gives(t);
+            if (rev) error("for (... : reversed(%s)): a coroutine goes forward only", disp);
+            char gn[32];
+            size_t dl = strlen(dtype);
+            int byp = dl && dtype[dl - 1] == '*' && !is_pointer(gt);   /* for (auto *p : c): the item, where the loop keeps it */
+            snprintf(gn, sizeof gn, "__c2_yp%d", prs.nyields++);
+            typedef_add(gn, gt);
+            buf_emit(&b, "typeof(%s) fe__h%d = (%s); ", etext, n, etext);
+            Type dt = is_auto ? gt : fe_text_type(dtype, 1);
+            if (byp && !is_auto && !same_type(unconst(elem_of(dt)), gt)) error("for (%s %s : %s): the items are %s", dtype, vname, disp, clean_type_name(gt));
+            if (!byp && (is_auto || (same_type(unconst(dt), gt) && (is_pointer(dt) || !dt.bcq)))) {
+                if (owned_type(gt)) fe_owns(vname);
+                buf_emit(&b, "%s %s;", is_auto ? gn : dtype, vname), ndecls = 2;
+                fmt_to(cond, sizeof cond, "fe__h%d(&%s)", n, vname);
+            } else {
+                buf_emit(&b, "%s fe__hv%d; ", gn, n), ndecls = 3;
+                if (byp) buf_emit(&b, "%s *%s = &fe__hv%d;", gn, vname, n);
+                else buf_emit(&b, "%s %s;", dtype, vname);
+                if (byp) fmt_to(cond, sizeof cond, "fe__h%d(&fe__hv%d)", n, n);
+                else fmt_to(cond, sizeof cond, "fe__h%d(&fe__hv%d) && ((*(typeof_unqual(%s) *)&%s = fe__hv%d), 1)", n, n, vname, vname, n);
+                fe_addr("fe__hv%d", n);
+            }
+            fe_addr("fe__h%d", n);
+            fe_addr("%s", vname);
         } else {
             Type st = is_pointer(t) ? elem_of(t) : t;   /* a type with T_next(T *it, X *out) */
             if (rev) error("for (... : reversed(%s)): a T_next walk goes forward only", disp);
@@ -25135,6 +26177,7 @@ static int foreach_walk(const char *decl_text, const char *expr_text, Buf *b, Bu
         if (is_pointer(it) && !is_array(it) && !cont_ck(it) && cont_ck(elem_of(it))) it = elem_of(it);
         if (is_array(it)) it = elem_of(it);
         else if (cont_ck(it)) it = elem_of(it);
+        else if (closure_of(it) >= 0 && closure_gives(it).nd >= 0) it = closure_gives(it);
         if (!is_struct_val(it)) error("for (let (...) : %s): items with members to name expected (a map's, structs, tuples), not '%s' (its numbers too: enumerate(%s))", e, type_name(it), e);
         Struct *st = &TBL(structs, it.sidx);
         fmt_to(sub, sizeof sub, "auto *fe__m%d", id);
@@ -26076,6 +27119,24 @@ static void omp_pragma(void) {                         /* current token: __c2_om
     if (here) parse_text_stmt("__c2_omp_lock(0);");
 }
 
+/* a switch's jump table: to[k], k = t's value, from a to b.  An instruction holds 200 operands, so a bigger one (sqlite's
+   parser: 340 cases) is halves, each with its own table */
+static void switch_table(int t, const int *to, int a, int b) {
+    if (b - a > 192) {
+        int mid = a + (b - a) / 2, l_up = new_label();
+        EMIT(UBGE, LBL(l_up), R(t), IMM(mid));
+        switch_table(t, to, a, mid);
+        place_label(l_up);
+        switch_table(t, to, mid, b);
+        return;
+    }
+    Opnd *ops = malloc((size_t)(b - a + 1) * sizeof *ops);
+    ops[0] = R(t);
+    if (a) { int u = new_temp(RK_I); EMIT(SUB, R(u), R(t), IMM(a)); ops[0] = R(u); }
+    for (int k = a; k < b; k++) ops[k - a + 1] = LBL(to[k]);
+    emit_ops(0, I_SWITCH, ops, b - a + 1);
+    free(ops);
+}
 static void parse_statement(void) {
     STACK_GUARD();
     if (cs.current_token.type == TOKEN_IDENT && !strncmp(cs.current_token.text, "__c2_omp", 8)) {
@@ -26214,7 +27275,7 @@ static void parse_statement(void) {
                 if (!v) error("if (declaration): a variable expected");
                 emit_cond_jump(rvalue(var_val(v)), 0, l_else);
             }
-        } else cond_jump(0, l_else);
+        } else { assign_in_cond(); cond_jump(0, l_else); }
         expect(TOKEN_RPAREN);
         parse_statement();
         if (cs.current_token.type == TOKEN_ELSE) {
@@ -26238,6 +27299,7 @@ static void parse_statement(void) {
         LexState cond = save_lex();
         LoopMemoAt lm;                                 /* its containers' reads, kept (loop_memo) */
         loop_memo_top(&lm, cond.src, !unroll);
+        assign_in_cond();
         cond_jump(0, l_brk);
         loop_memo_body(&lm);
         expect(TOKEN_RPAREN);
@@ -26388,6 +27450,7 @@ static void parse_statement(void) {
         EMIT(JMP, LBL(l_brk));
         place_label(l_disp);
         int l_def = c->def >= 0 ? c->def : l_brk;
+        if (c2_ext && swt.eid && !swt.nd && c->def < 0 && enum_miss_n < 64) enum_miss[enum_miss_n++] = l_def = new_label();
         long long lo = 0, hi = 0;
         for (int i = 0; i < c->n; i++) {
             if (i == 0 || c->val[i] < lo) lo = c->val[i];
@@ -26398,16 +27461,16 @@ static void parse_statement(void) {
             int t = new_temp(RK_I);
             EMIT(SUB, R(t), R(sw), IMM(lo));
             EMIT(UBGT, LBL(l_def), R(t), IMM((long long)span - 1));
-            Opnd *ops = malloc((span + 1) * sizeof *ops);
-            ops[0] = R(t);
-            for (unsigned long long k = 0; k < span; k++) ops[k + 1] = LBL(l_def);
-            for (int i = 0; i < c->n; i++) ops[c->val[i] - lo + 1] = LBL(c->lab[i]);
-            emit_ops(0, I_SWITCH, ops, (int)span + 1);
-            free(ops);
+            int *to = malloc((size_t)span * sizeof *to);
+            for (unsigned long long k = 0; k < span; k++) to[k] = l_def;
+            for (int i = 0; i < c->n; i++) to[c->val[i] - lo] = c->lab[i];
+            switch_table(t, to, 0, (int)span);
+            free(to);
         } else {
             for (int i = 0; i < c->n; i++) EMIT(BEQ, LBL(c->lab[i]), R(sw), IMM(c->val[i]));
             EMIT(JMP, LBL(l_def));
         }
+        if (l_def != l_brk && c->def < 0) place_label(l_def);
         place_label(l_brk);
         free(c->val);
         free(c->lab);
@@ -26483,6 +27546,10 @@ static void parse_statement(void) {
         prs.hook_line = 0;
         return;
     case TOKEN_IDENT:
+        if (cs.current_token.text[0] == 'y' && yield_ahead()) {
+            TokenType nt = peek_token().type;
+            if (nt != TOKEN_COLON && nt != TOKEN_ASSIGN) { yield_statement(); return; }
+        }
         if (peek_token().type == TOKEN_COLON && !is_type_start(cs.current_token)) {   /* label: */
             if (prs.in_defer) error("a label inside a defer is not supported");
             place_label(goto_label(cs.current_token.text, 1));
@@ -26498,8 +27565,14 @@ static void parse_statement(void) {
         int whole_call = stmt_is_call(), tm = bk.ntemps;
         prs.last_called = NULL;
         rvalue(parse_expr());
+        if (prs.last_called && prs.last_called->yields && prs.last_called_at != cs.src) prs.last_called = NULL;
+        Func *made = prs.last_called;
         temps_flush(tm);
-        if (whole_call && prs.last_called && prs.last_called->nodiscard && !sym.no_uninit_warn && !prs.in_defer)
+        if (made && made->yields) prs.last_called = made;          /* (not what frees it) */
+        if (whole_call && prs.last_called && prs.last_called->yields && !sym.no_uninit_warn)
+            diag("%s:%d: warning: %s(...) makes a coroutine, and nothing of it runs until it's asked: auto c = %s(...); while (c()) ...\n", cs.cur_file, cs.cur_line,
+                 demangle(prs.last_called->name), demangle(prs.last_called->name));
+        else if (whole_call && prs.last_called && prs.last_called->nodiscard && !sym.no_uninit_warn && !prs.in_defer)
             diag(prs.last_called->nodiscard == 2 ? "%s:%d: warning: the result of '%s' is discarded ([[pure]]: the call does nothing else)\n"
                                              : "%s:%d: warning: the result of '%s' is discarded ([[nodiscard]]; (void) to ignore it)\n",
                  cs.cur_file, cs.cur_line, prs.last_called->name);
@@ -26706,6 +27779,8 @@ static int call_may_throw(const char *fname, int is_import) {
     if (!fname || !strcmp(fname, "(function pointer)")) return prs.t_escaped;
     const char *n = demangle(fname);
     if (!strcmp(n, "__c2_throw") || !strcmp(n, "throw") || !strcmp(n, "__c2_omp_run") || sandbox_unwinds(n)) return 1;
+    if (!strncmp(n, "__c2_trace_", 11) || !strncmp(n, "__c2_prof_", 10)) return 0;
+
     int may = tfn_may(n);
     if (may >= 0) return may;
     return is_import ? prs.t_escaped : 1;                  /* a function the prescan didn't see: to be safe */
@@ -26769,6 +27844,30 @@ static void join_to(char *out, size_t n, const char *a, const char *b) {   /* "%
     for (; *a && k + 1 < n; a++) out[k++] = *a;
     for (; *b && k + 1 < n; b++) out[k++] = *b;
     out[k] = 0;
+}
+/* at a declaration's '(': the name of the function defined there that returns a function pointer or a pointer to
+   an array, void (*NAME(int a))(void) {...}, noted as defined (the scan below looks for NAME(...) {) */
+static void prescan_returns_pointer(void) {
+    if (peek_token().type != TOKEN_ASTERISK) return;
+    LexState ls = save_lex();
+    char name[NAMESZ] = "";
+    int d = 1, lists = 0;                              /* lists: (...) or [...] after the declarator's ')' */
+    next_token();
+    while (cs.current_token.type == TOKEN_ASTERISK || cs.current_token.type == TOKEN_CONST) next_token();
+    if (cs.current_token.type == TOKEN_IDENT && peek_token().type == TOKEN_LPAREN) {
+        str_copy(name, sizeof name, cs.current_token.text);
+        for (next_token(); cs.current_token.type != TOKEN_EOF; next_token()) {
+            TokenType t = cs.current_token.type;
+            if (!d && t != TOKEN_LPAREN && t != TOKEN_LBRACKET) break;
+            if (t == TOKEN_LPAREN || t == TOKEN_LBRACKET) lists += !d++;
+            else if (t == TOKEN_RPAREN || t == TOKEN_RBRACKET) d--;
+        }
+        if (lists && cs.current_token.type == TOKEN_LBRACE) {
+            nameset_add(&prs.defined_names, name);
+            if (cur_module() < 0) nameset_add(&prs.program_names, name);
+        }
+    }
+    restore_lex(ls);
 }
 static void prescan_definitions_part(int part) {   /* call with the first token loaded; lexer state is restored */
     LexState saved = save_lex();
@@ -26834,6 +27933,7 @@ static void prescan_definitions_part(int part) {   /* call with the first token 
         if (depth == 0 && pdepth == 0) {               /* [[export]] anywhere in a declaration's head */
             dexp |= cs.current_token.a_export;
         }
+        if (tt == TOKEN_LPAREN && !depth && !pdepth && !in_init) prescan_returns_pointer();
         if (tt == TOKEN_LPAREN) pdepth++;
         else if (tt == TOKEN_RPAREN) pdepth--;
         if (cs.current_token.type == TOKEN_LBRACE) depth++;
@@ -26850,6 +27950,7 @@ static void prescan_definitions_part(int part) {   /* call with the first token 
             int at_init = in_init;
             next_token();
             if (cs.current_token.type != TOKEN_LPAREN) continue;
+            if (!at_init) prescan_returns_pointer();   /* (name is its type's) */
             char recv[NAMESZ + 16] = "";                        /* the first parameter's type, as words */
             char sig[512] = "", par[160] = "";                  /* every parameter's, '|' between them */
             int first = 1, words = 0, last_ident = 0, pwords = 0, plast_ident = 0, in_def = 0;
@@ -26962,6 +28063,7 @@ static Func *declare_function(Type ft, const char *name) {
         rt_clash_func(f, name);
         error("conflicting return type for '%s'", name);
     }
+    if (ret.base == TY_STRUCT && f->ret.sidx != ret.sidx && (ret.nd || TBL(structs, ret.sidx).complete)) f->ret = ret;   /* (same_tag: as this file knows it) */
     if (!g->unprototyped) {
         if (!f->unprototyped) {
             if ((f->np != g->np || f->vararg != g->vararg) && shadow_sys(f)) return declare_function(ft, name);
@@ -27057,10 +28159,145 @@ static void module_alloc_bind(void) {                  /* (after the last declar
         }
     }
 }
-static void define_function(Func *f) {
+/* .c2: can the body's last } be reached?  Over its instructions, until no new label is */
+static int never_returns(const IrOp *op) {
+    static const char *const names[] = {"exit", "_exit", "_Exit", "quick_exit", "abort", "longjmp", "thrd_exit", "throw", "__c2_throw", "__assert_fail", "_assert", "__c2_assert_fail", "assert_fail_", NULL};
+    if (op->k != OK_REF) return 0;
+    const char *n;
+#ifndef NO_MIR
+    if (use_api) n = MIR_item_name(bk.ctx, (MIR_item_t)op->u.item);
+    else
+#endif
+    n = proc.ir_strs + op->u.str;
+    for (int i = 0; names[i]; i++) if (!strcmp(n, names[i])) return 1;
+    Func *f = find_func(n);
+    return f && f->noreturn;
+}
+/* enum_miss: a switch on an enum, no default: where a value without a case goes */
+static void missing_return(Func *f) {
+    if (rt_file(cs.cur_file) || strstr(demangle(f->name), "__") || cs.src < unit_text_lo || cs.src > unit_text_hi || sym.no_uninit_warn || f->noreturn) return;
+    char *ref = cc_calloc((size_t)bk.nlabels + 1, 1);
+    int live, more;
+    do {
+        live = 1, more = 0;
+        for (int i = 0; i < proc.nbody; i++) {
+            const IrIns *b = &proc.ir_body[i];
+            const IrOp *o = proc.ir_ops + b->op;
+            if (b->kind == IR_LABEL) {
+                int miss = 0;
+                for (int k = 0; k < enum_miss_n; k++) miss |= enum_miss[k] == b->op;
+                live |= !miss && b->op < bk.nlabels && ref[b->op];
+                continue;
+            }
+            if (b->kind != IR_INSN || !live) continue;
+            if (b->code == I_JMPI) return;
+            if ((b->code == I_BF || b->code == I_BT) && i && b[-1].kind == IR_INSN && b[-1].code == I_MOV) {   /* assert(0): 0 ? : */
+                const IrOp *m = proc.ir_ops + b[-1].op;
+                if (m[0].k == OK_REG && o[1].k == OK_REG && m[0].r == o[1].r && m[1].k == OK_INT) {
+                    if ((m[1].u.i != 0) != (b->code == I_BT)) continue;
+                    if (!ref[o[0].r]) ref[o[0].r] = 1, more = 1;
+                    live = 0;
+                    continue;
+                }
+            }
+            if (ir_is_branch(b->code) || b->code == I_SWITCH)
+                for (int j = b->code == I_SWITCH ? 1 : 0; j < (b->code == I_SWITCH ? b->n : 1); j++)
+                    if (o[j].k == OK_LABEL && o[j].r < bk.nlabels && !ref[o[j].r]) ref[o[j].r] = 1, more = 1;
+            if (ir_jumps_away(b->code)) live = 0;
+            else if (b->code == I_CALL && b->n > 1 && never_returns(&o[1])) live = 0;
+        }
+    } while (more);
+    if (live) diag("%s:%d: warning: '%s' can end here without returning a value\n", cs.cur_file, cs.cur_line, demangle(f->name));
+}
+/* .c2: if (a = 2), while (p = next()): at the condition's first token */
+static void assign_in_cond(void) {
+    if (!c2_ext || sym.no_uninit_warn || cs.src < unit_text_lo || cs.src > unit_text_hi || rt_file(cs.cur_file)) return;
+    int d = cs.current_token.type == TOKEN_LPAREN;
+    for (const char *p = cs.src; *p && *p != ';' && *p != '{'; p++) {
+        if (*p == '"' || *p == '\'') { char q = *p; for (p++; *p && *p != q; p++) if (*p == '\\' && p[1]) p++; if (!*p) return; }
+        else if (*p == '(' || *p == '[') d++;
+        else if ((*p == ')' || *p == ']') && --d < 0) return;
+        else if (*p == '=' && !d) {
+            if (p[1] == '=') { p++; continue; }
+            if (strchr("=<>!+-*/%&|^", p[-1])) continue;
+            diag("%s:%d: warning: '=' assigns in this condition: '==' compares; ((a = b)) says it's meant\n", cs.cur_file, cs.cur_line);
+            return;
+        }
+    }
+}
+static int name_distance(const char *a, const char *b) {   /* letters to change, add or remove, or two to swap; 3: more than 2 */
+    int n = (int)strlen(a), m = (int)strlen(b), d[3][40];
+    if (n > 38 || m > 38 || n - m > 2 || m - n > 2) return 3;
+    for (int j = 0; j <= m; j++) d[0][j] = j;
+    for (int i = 1; i <= n; i++) {
+        int *q = d[i % 3], *p = d[(i + 2) % 3], *pp = d[(i + 1) % 3];
+        q[0] = i;
+        for (int j = 1; j <= m; j++) {
+            int v = p[j - 1] + (a[i - 1] != b[j - 1]);
+            if (p[j] + 1 < v) v = p[j] + 1;
+            if (q[j - 1] + 1 < v) v = q[j - 1] + 1;
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] && pp[j - 2] + 1 < v) v = pp[j - 2] + 1;
+            q[j] = v;
+        }
+    }
+    return d[n % 3][m] > 3 ? 3 : d[n % 3][m];
+}
+static int func_hidden(Func *f) {                      /* another module's private one */
+    const char *n = demangle(f->name);
+    return n != f->name && strncmp(f->name, "__m", 3) == 0 && atoi(f->name + 3) != cur_module();
+}
+/* what implicit_call() kept.  missing(name): 1, there's none anywhere: errors, and how many; the rest, warnings */
+static int implicit_calls(const char *(*found)(const char *), int link) {
+    int bad = 0;
+    for (int i = 0; i < nimplicit; i++) {
+        const char *n = implicit[i].name, *near = NULL;
+        Func *have = link ? find_func(n) : NULL;
+        if (!link || (have && have->defined) || found(n)) {   /* (defined later in the file: works, as in C89) */ diag("%s:%d: warning: implicit declaration of function '%s'\n", implicit[i].file, implicit[i].line, n); continue; }
+        int best = strlen(n) < 4 ? 1 : strlen(n) < 6 ? 2 : 3;   /* (nearer than this) */
+        for (int k = 0; k < sym.nfuncs; k++) {
+            Func *f = &TBL(funcs, k);
+            const char *fn = demangle(f->name);
+            if (!strcmp(fn, n) || strstr(fn, "__") || func_hidden(f)) continue;
+            int d = name_distance(n, fn);
+            if (d < best) best = d, near = fn;
+        }
+        if (near) diag("%s:%d: error: there is no function '%s' (did you mean '%s'?)\n", implicit[i].file, implicit[i].line, n, near);
+        else diag("%s:%d: error: there is no function '%s'\n", implicit[i].file, implicit[i].line, n);
+        bad++;
+    }
+    nimplicit = 0;
+    return bad;
+}
+static int body_left_out(Func *f) {                    /* one that had an error: over its { ... } */
+    int k = 0;
+    while (k < again.n && (again.at[k].line != cs.cur_line || again.at[k].file != cs.cur_file_id || strcmp(again.at[k].name, f->name))) k++;
+    if (k == again.n || cs.current_token.type != TOKEN_LBRACE) return 0;
+    f->is_import = 1;                                  /* (its calls: of something) */
+    ensure_func_items(f);
+    f->defined = 1;
+    for (int d = 0; cs.current_token.type != TOKEN_EOF; next_token()) {
+        if (cs.current_token.type == TOKEN_LBRACE) d++;
+        else if (cs.current_token.type == TOKEN_RBRACE && !--d) break;
+    }
+    next_token();
+    return 1;
+}
+static void define_body(Func *f);
+static void define_function_(Func *f) {
+    if (again.n && !f->defined && body_left_out(f)) return;
+    BodyAt was = again.body;
+    str_copy(again.body.name, sizeof again.body.name, f->name);
+    again.body.file = cs.cur_file_id, again.body.line = cs.cur_line;
+    define_body(f);
+    again.body = was;
+}
+static void define_body(Func *f) {
+    enum_miss_n = 0;
     if (f->defined) error("redefinition of '%s'%s", demangle(f->name), export_hint(f->name));
     f->in_module = cur_module() + 1;
     f->def_file = cs.cur_file_id, f->def_line = cs.cur_line;
+    int td_was = sym.td_base;
+    sym.td_base = sym.td_clock;
     f->in_header = unit_path && strcmp(cs.cur_file, unit_path) != 0 && !(unit_alias && !strcmp(cs.cur_file, unit_alias));
     if (strcmp(f->name, "main") == 0) be_simple_item("export", "main");
     f->unprototyped = 0;
@@ -27080,9 +28317,10 @@ static void define_function(Func *f) {
     sym.cur_func = f;
     prs.pure_on = f->nodiscard == 2;                       /* [[pure]]: checked while its body compiles */
     prs.npure_regs = prs.npure_warned = 0;
-    sym.nvars = 0;
+    VARS_DOWN(0);
     bk.nglabels = 0;
     sym.scope_depth = 1;
+    sym.nvla_scopes = 0;                               /* (a variable-length array of an earlier function's own block: over) */
     prs.loop_depth = 0;
     prs.sw_depth = 0;
     prs.ndefers = prs.in_defer = prs.fn_used_defer = prs.fn_used_goto = prs.ngout = prs.gout_cap = 0;
@@ -27141,7 +28379,13 @@ static void define_function(Func *f) {
         }
     }
     prs.tail_label = new_label();                          /* self tail calls jump here */
-    place_label(prs.tail_label);
+    if (prs.trace_reg) {                               /* C2_set_trace: each time around is a call */
+        int l = new_label();
+        EMIT(JMP, LBL(l));
+        place_label(prs.tail_label);
+        trace_leave(prs.trace_reg, "__c2_trace_out"), trace_enter(1);
+        place_label(l);
+    } else place_label(prs.tail_label);
     const char *body = cs.src;                         /* (after the '{') */
     expect(TOKEN_LBRACE);
     module_alloc_enter();                              /* #import "x" [[allocator(a)]]: x's functions run with a */
@@ -27158,6 +28402,7 @@ static void define_function(Func *f) {
     expect(TOKEN_RBRACE);
     for (int i = 0; i < bk.nglabels; i++)
         if (!bk.glabels[i].defined) { cs.cur_line = bk.glabels[i].line; error("label '%s' used but not defined", bk.glabels[i].name); }
+    if (c2_ext && !is_void(f->ret) && strcmp(f->name, "main") != 0) missing_return(f);
     emit_return(NULL);                                 /* falling off the end (runs the body's defers) */
     if (sym.nvla_gotos) { vla_goto_stubs(); emit_return(NULL); }   /* (MIR wants a ret last: it joins the others to it) */
     prs.ndefers = 0;
@@ -27183,10 +28428,12 @@ static void define_function(Func *f) {
 #endif
     bk.ntemps = 0;                                     /* (never the next function's) */
     hide_structs(1);                                   /* struct tags declared in the body */
+    typedefs_end(1);
+    sym.td_base = td_was;
     enum_consts_pop(1);                                /* and its enumerators: a header's two static functions */
     while (sym.nenum_tags > 0 && TBL(enum_tags, sym.nenum_tags - 1).depth >= 1) sym.nenum_tags--;   /* may each have enum { B } */
     while (sym.nfunc_aliases > 0 && sym.func_aliases[sym.nfunc_aliases - 1].depth >= 1) sym.nfunc_aliases--;
-    sym.nvars = 0;                                         /* its parameters: gone (they hid a later typedef x) */
+    VARS_DOWN(0);                                         /* its parameters: gone (they hid a later typedef x) */
     sym.scope_depth = 0;
     sym.cur_func = NULL;
     prs.pure_on = 0;
@@ -27215,7 +28462,7 @@ static void emit_global_init(Global *g) {
     sym.naddr_taken = 0;
     be_func_begin(f);
     sym.cur_func = f;
-    sym.nvars = 0;
+    VARS_DOWN(0);
     if (prs.ginit_with_statics)
         for (int i = 0; i < prs.nstatic_vars && sym.nvars < MAX_VARS; i++) { c2_vars[sym.nvars] = static_vars[i]; c2_vars[sym.nvars++].depth = 1; }
     sym.scope_depth = 1;
@@ -27285,6 +28532,129 @@ static void knr_param_decls(Sig *g) {
     g->knr = 0;
 }
 
+static void restore_after_closure(const char *end);
+/* .c2: int squares(int n) [[yield]] { ... yield i * i; ... }: calling it makes a coroutine, a closure(bool(int *)): each call of that goes on to the
+   next `yield`, gives its value and true, or false once the body has ended.  t: as written, int(int); returned: closure(bool(int *))(int) */
+static Type yield_type(Type t, const char *name, int *yields) {
+    if (!c2_ext) error("[[yield]] is C²'s: a .c2 file");
+    if (!is_func(t)) error("[[yield]] is for functions: int %s(...) [[yield]] { ... yield x; ... }", name);
+    if (!strcmp(name, "main")) error("[[yield]]: main() can't be a coroutine");
+    Sig *g = &TBL(sigs, func_sig(t));
+    if (g->vararg) error("[[yield]] '%s': a coroutine keeps a copy of its arguments, and those of '...' can't be copied", name);
+    Type v = unconst(g->ret);
+    if (is_array(v) || is_func(v)) error("[[yield]] '%s' can't give a '%s'", name, type_name(v));
+    rt_need(RT_CLOSURE);
+    char tn[32], fn[64];
+    int n = 0;                                         /* its values' type, by a name of its own */
+    for (Typedef *td; snprintf(tn, sizeof tn, "__c2_yv%d", n), (td = find_typedef(tn)) != NULL && !same_type(td->ty, v); n++) ;
+    typedef_add(tn, v);
+    if (is_void(v)) strcpy(fn, "bool(void)"); else snprintf(fn, sizeof fn, "bool(%s *)", tn);
+    int ct = closure_type(fe_text_type(fn, 1)), si = new_sig();
+    TBL(sigs, si) = TBL(sigs, func_sig(t));
+    TBL(sigs, si).ret = prs.clo_types[ct].ty;
+    *yields = n + 1;
+    return func_of(prs.clo_types[ct].ty, si);
+}
+/* such a function's definition, at its '{': the body is a nested function, which a coroutine calls with its own copies of the arguments */
+static void define_function(Func *f) {
+    if (!f->yields) { define_function_(f); return; }
+    LexState ls = save_lex();
+    int line = cs.cur_line;
+    const char *body = cs.src - 1, *end = gen_match(body);
+    if (*body != '{' || !end) error("'{' without its '}'");
+    char tn[32];
+    snprintf(tn, sizeof tn, "__c2_yv%d", f->yields - 1);
+    Type v = find_typedef(tn)->ty;
+    int ps = prs.nyields;
+    prs.nyields += f->np;
+    Buf b = {0};
+    buf_emit(&b, "{ typedef %s __c2_yt; void %s__yield(", tn, demangle(f->name));
+    for (int i = 0; i < f->np; i++) {
+        char pt[32];
+        snprintf(pt, sizeof pt, "__c2_yp%d", ps + i);
+        typedef_add(pt, f->pt[i]);
+        if (!f->pn[i][0]) error("[[yield]] '%s': parameter %d has no name", demangle(f->name), i + 1);
+        buf_emit(&b, "%s%s %s", i ? ", " : "", pt, f->pn[i]);
+    }
+    buf_emit(&b, "%s) ", f->np ? "" : "void");
+    buf_append(&b, body, (size_t)(end + 1 - body));
+    buf_emit(&b, " __c2_yields_ g_ = __c2_yield_new_([");
+    for (int i = 0; i < f->np; i++) buf_emit(&b, "%s%s", i ? ", " : "", f->pn[i]);
+    buf_emit(&b, "]() -> void { %s__yield(", demangle(f->name));
+    for (int i = 0; i < f->np; i++) buf_emit(&b, "%s%s", i ? ", " : "", f->pn[i]);
+    buf_emit(&b, "); }, \"%s\"); ", clean_type_name(v));
+    if (is_void(v)) buf_emit(&b, "return [g_]() -> bool { return __c2_yield_step_(g_, NULL); }; }");
+    else buf_emit(&b, "return [g_](%s *o_) -> bool { return __c2_yield_step_(g_, o_); }; }", tn);
+    cs.src = gen_dup(b.p, b.p + b.len);
+    next_token();
+    define_function_(f);
+    restore_lex(ls);
+    cs.cur_line = line;
+    restore_after_closure(end);
+}
+/* the values' type where this is, in the body of a [[yield]] function or a function in it: 0: not in one */
+static int yield_here(Type *t) {
+    Typedef *y = find_typedef("__c2_yt");
+    if (!y || (y->died && !(sym.td_as_of && y->born <= sym.td_as_of && y->died > sym.td_as_of))) return 0;
+    *t = y->ty;
+    return 1;
+}
+/* `yield` is a word like another where something is named so */
+static int yield_ahead(void) {
+    return c2_ext && sym.cur_func && !strcmp(cs.current_token.text, "yield") && !find_var("yield") && !find_func("yield") && !find_global("yield") && !find_typedef("yield");
+}
+/* to the ';' that ends what's here, over (...) and {...}; returns where it is */
+static const char *yield_end(int *comma) {
+    for (int d = 0;; next_token()) {
+        TokenType k = cs.current_token.type;
+        if (k == TOKEN_EOF || (!d && k == TOKEN_RBRACE)) error("';' expected after yield");
+        if (k == TOKEN_LPAREN || k == TOKEN_LBRACE || k == TOKEN_LBRACKET) d++;
+        else if (k == TOKEN_RPAREN || k == TOKEN_RBRACE || k == TOKEN_RBRACKET) d--;
+        else if (k == TOKEN_COMMA && !d) *comma = 1;
+        else if (k == TOKEN_SEMI && !d) return cs.src - 1;
+    }
+}
+/* yield; or yield v;.  In a function that isn't [[yield]] itself, the coroutine that runs it is asked, when it runs */
+static APART void yield_statement(void) {
+    Type t, v;
+    int known = yield_here(&t), line = cs.cur_line, k = 0, comma = 0;
+    rt_need(RT_CLOSURE);
+    char at[1100];
+    for (const char *q = cs.cur_file; *q && k < (int)sizeof at - 20; q++) { if (*q == '\\' || *q == '"') at[k++] = '\\'; at[k++] = *q; }
+    snprintf(at + k, sizeof at - (size_t)k, ":%d", line);
+    const char *from = cs.src;
+    next_token();
+    Buf b = {0};
+    LexState ls = save_lex();
+    if (cs.current_token.type == TOKEN_SEMI) {
+        if (known && !is_void(t)) error("yield without a value: this coroutine gives '%s'", clean_type_name(t));
+        buf_emit(&b, "{ __c2_yield_out_(NULL, \"%s\"); __c2_yield_(); }", at);
+    } else {
+        if (known && is_void(t)) error("yield with a value: this coroutine gives none (void ... [[yield]])");
+        char *e = gen_dup(from, yield_end(&comma)), tn[32];
+        restore_lex(ls);
+        cs.cur_line = line;
+        if (known) v = t;
+        else {
+            if (cs.current_token.type == TOKEN_LBRACE) error("yield { ... } here: of what type?  yield (T){ ... };");
+            v = fe_text_type(e, 0);
+            if (is_void(v)) error("yield of a void");
+            v = unconst(is_array(v) ? ptr_to(elem_of(v)) : is_func(v) ? ptr_to(v) : v);
+            v.bfw = v.bfp = 0;
+        }
+        snprintf(tn, sizeof tn, "__c2_yp%d", prs.nyields++);
+        typedef_add(tn, v);
+        buf_emit(&b, "{ { %s c2yieldv = %s%s%s; %s *c2yieldo = (%s *)__c2_yield_out_(\"%s\", \"%s\"); if (c2yieldo) *c2yieldo = c2yieldv; } __c2_yield_(); }", tn, comma ? "(" : "", e, comma ? ")" : "", tn, tn, clean_type_name(v), at);
+    }
+    ls = save_lex();
+    cs.src = gen_dup(b.p, b.p + b.len);
+    next_token();
+    parse_statement();
+    restore_lex(ls);
+    cs.cur_line = line;
+    yield_end(&comma);
+    next_token();
+}
 static void parse_toplevel(void) {
     const char *dbeg = cs.src;                            /* ([[allocator]]: from this declaration's own text) */
     long dseq = cs.tok_seq;                               /* (its first token: an `inline` from here on is its) */
@@ -27299,7 +28669,7 @@ static void parse_toplevel(void) {
     int weak = cs.current_token.a_weak;
     int const_attr = cs.current_token.a_const;
     int math_attr = cs.current_token.a_math;
-    int complete_attr = cs.current_token.a_complete;
+    int complete_attr = cs.current_token.a_complete, yield_attr = cs.current_token.a_yield, noreturn_attr = cs.current_token.a_noreturn;
     int suffix_attr = cs.current_token.a_suffix;
     char oper_text[8];
     str_copy(oper_text, sizeof oper_text, cs.attr_operator_text);
@@ -27341,6 +28711,8 @@ static void parse_toplevel(void) {
             if (a->a_const) const_attr = 1;
             if (a->a_math) math_attr = a->a_math;
             if (a->a_complete) complete_attr = 1;
+            if (a->a_yield) yield_attr = 1;
+            if (a->a_noreturn) noreturn_attr = 1;
             if (a->a_suffix) suffix_attr = 1;
         }
         if (prs.decl_exported && c2_ext && is_func(t) && sym.ntuples && strncmp(name, "tuple__", 7)) {   /* [[export]]: named structs, not tuples */
@@ -27367,6 +28739,8 @@ static void parse_toplevel(void) {
                       "output see): %s", name, what, sym.tuples[tu].disp, sug);
             }
         }
+        int yields = 0;
+        if (yield_attr) t = yield_type(t, name, &yields);
         if (complete_attr && !is_func(t)) error("[[complete]] is for functions: every call gives every argument");
         if (suffix_attr && !is_func(t)) error("[[suffix]] is for functions: [[suffix]] meters m(double v) makes 3m");
         if (math_attr && !is_func(t)) error("[[math(...)]] is for functions: which sin, exp... its calls reach");
@@ -27422,6 +28796,8 @@ static void parse_toplevel(void) {
             if (oper) register_operator(f, oper, oper_text);
             if ((noncomm || cs.current_token.a_noncomm) && oper) oper_noncomm_set(f);
             if (nodiscard) f->nodiscard = nodiscard;
+            if (yields) f->yields = yields;
+            if (noreturn_attr) f->noreturn = 1;
             if (deprecated && !f->deprecated) f->deprecated = str_dup(deprecated);
             if (math_attr) f->math = math_attr;
             if (complete_attr || cs.current_token.a_complete) f->complete = 1;
@@ -27563,6 +28939,7 @@ static void parse_toplevel(void) {
                 if (has_init) g->has_init = 1;
             } else if (g) {                            /* tentative definitions: int x; int x = 1; extern int x; */
                 if (!same_type(g->ty, t)) error("conflicting types for '%s'", name);
+                if (t.base == TY_STRUCT && t.nd) g->ty.sidx = t.sidx;   /* (same_tag: as this file knows it) */
                 if (has_init) {
                     if (g->has_init) error("redefinition of '%s'%s", demangle(name), export_hint(name));
                     g->has_init = 1;
@@ -27622,6 +28999,8 @@ static int OSW(u8__rmdir)(const char *p) { C2_U8W(p, w); return w ? _wrmdir(w) :
 static int OSW(u8__chdir)(const char *p) { C2_U8W(p, w); return w ? _wchdir(w) : _chdir(p); }
 static int OSW(u8__unlink)(const char *p) { C2_U8W(p, w); return w ? _wunlink(w) : _unlink(p); }
 static int OSW(u8__access)(const char *p, int mode) { C2_U8W(p, w); return w ? _waccess(w, mode & 6) : _access(p, mode & 6); }
+static int OSW(u8__open)(const char *p, int flags, int mode) { C2_U8W(p, w); return w ? _wopen(w, flags, mode) : _open(p, flags, mode); }
+static int OSW(u8__chmod)(const char *p, int mode) { C2_U8W(p, w); return w ? _wchmod(w, mode) : _chmod(p, mode); }
 static char *OSW(u8__getcwd)(char *buf, int size) {    /* (in UTF-8 too) */
     wchar_t w[1024];
     if (!_wgetcwd(w, 1024)) return NULL;
@@ -27742,6 +29121,19 @@ static const char *c_runtime =
 "#else\n"
 "#include <dlfcn.h>\n"
 "#include <unistd.h>\n#include <strings.h>\n#include <sys/stat.h>\n#include <pthread.h>\n#include <sched.h>\n"
+"#endif\n"
+"#if defined(__MINGW32__) && !defined(TIME_UTC)\n"
+"#define TIME_UTC 1\n"
+"struct _FILETIME;\n"
+"__declspec(dllimport) void __stdcall GetSystemTimeAsFileTime(struct _FILETIME *);\n"
+"static int c2_mingw_timespec_get(struct timespec *t, int base) {\n"
+"    unsigned v[2];\n"
+"    GetSystemTimeAsFileTime((struct _FILETIME *)v);\n"
+"    unsigned long long n = ((unsigned long long)v[1] << 32 | v[0]) - 116444736000000000ull;\n"
+"    t->tv_sec = (time_t)(n / 10000000), t->tv_nsec = (long)(n % 10000000 * 100);\n"
+"    return base;\n"
+"}\n"
+"#define timespec_get c2_mingw_timespec_get\n"
 "#endif\n"
 "#define OSW(n) c2_w_##n\n"
 "/* __c2_os.h: the other OS's spelling of each, as a wrapper of this one's (OSW(name): its symbol here) */\n"
@@ -29100,7 +30492,9 @@ static size_t host_usable_size(void *p) {
     extern size_t malloc_usable_size(void *);
     return malloc_usable_size(p);
 #elif defined(_WIN32)
+#ifndef __MINGW32__                                    /* (its <stdlib.h>, <malloc.h> have it) */
     extern size_t _msize(void *);
+#endif
     return _msize(p);
 #elif defined(__APPLE__)
     extern size_t malloc_size(const void *);
@@ -29242,10 +30636,13 @@ static void *builtin_symbol(const char *name) {
 #define W(n, w) {#n, (void *)w}
         W(__c2_host_allocator, c2_host_allocator_none),
         W(__c2_usable_size, host_usable_size),
+#ifdef _WIN32
+        W(_msize, host_usable_size),                   /* (ucrtbase.dll's knows its own blocks only: -1) */
+#endif
 #ifdef _WIN32                                          /* (first: UTF-8 paths, POSIX's stat) */
         W(fopen, host_os_u8_fopen), W(freopen, host_os_u8_freopen), W(remove, host_os_u8_remove), W(rename, host_os_u8_rename),
         W(_mkdir, host_os_u8__mkdir), W(_rmdir, host_os_u8__rmdir), W(_chdir, host_os_u8__chdir), W(_unlink, host_os_u8__unlink),
-        W(_access, host_os_u8__access), W(_getcwd, host_os_u8__getcwd), W(stat, host_os_u8_stat), W(_stat64, host_os_u8_stat),
+        W(_access, host_os_u8__access), W(_open, host_os_u8__open), W(_chmod, host_os_u8__chmod), W(_getcwd, host_os_u8__getcwd), W(stat, host_os_u8_stat), W(_stat64, host_os_u8_stat),
         W(fstat, host_os_fstat64), W(_fstat64, host_os_fstat64),
 #define WI_NAMES(S, NS) {"_InterlockedExchangeAdd" NS, (void *)wi_xadd##S}, {"_InterlockedExchange" NS, (void *)wi_xchg##S}, \
         {"_InterlockedCompareExchange" NS, (void *)wi_cas##S}, {"_InterlockedAnd" NS, (void *)wi_and##S}, \
@@ -29263,6 +30660,7 @@ static void *builtin_symbol(const char *name) {
         W(MemoryBarrier, wi_fence), W(_mm_pause, wi_pause), W(_mm_prefetch, wi_prefetch),
         W(_ReadWriteBarrier, wi_pause), W(_ReadBarrier, wi_pause), W(_WriteBarrier, wi_pause),   /* (a call is a compiler barrier) */
         W(__stosb, wi_stosb), W(__movsb, wi_movsb),
+        F(_byteswap_ushort), F(_byteswap_ulong), F(_byteswap_uint64), F(_rotl), F(_rotr), F(_rotl64), F(_rotr64),
         W(_umul128, wi_umul128), W(__umulh, wi_umulh), W(_mul128, wi_mul128), W(__mulh, wi_mulh),
         W(__shiftleft128, wi_shl128), W(__shiftright128, wi_shr128),
         W(__popcnt, wi_popcnt), W(__popcnt16, wi_popcnt16), W(__popcnt64, wi_popcnt64),
@@ -29281,7 +30679,7 @@ static void *builtin_symbol(const char *name) {
         F(fopen), F(fclose), F(fflush), F(fread), F(fwrite), F(fgets), F(fputs), F(fputc), F(fgetc),
         F(feof), F(remove), F(rename), W(putc, fputc), W(getc, fgetc), W(__c2_assert_fail, host_assert_fail), W(fseek, host_fseek), W(ftell, host_ftell),
         W(__c2_stdin, host_stdin), W(__c2_stdout, host_stdout), W(__c2_stderr, host_stderr),
-        W(__c2_dbg_top, &host_dbg_top), W(__c2_dbg_hook, &host_dbg_hook), W(__c2_dbg_event, host_dbg_event), W(__c2_d2i, host_d2i), W(__c2_div_zero, host_div_zero), W(__c2_index_fail, host_index_fail), W(__c2_safe_fail, host_safe_fail), W(__c2_atomic, host_atomic), W(__c2_tlv, host_tlv), W(__c2_omp_run, host_omp_run), W(__c2_omp_lock, host_omp_lock), W(__c2_threads, &host_threads),
+        W(__c2_dbg_top, &host_dbg_top), W(__c2_dbg_hook, &host_dbg_hook), W(__c2_dbg_event, host_dbg_event), W(__c2_prof_in, host_prof_in), W(__c2_prof_out, host_prof_out), W(__c2_trace_in, host_trace_in), W(__c2_trace_out, host_trace_out), W(__c2_d2i, host_d2i), W(__c2_div_zero, host_div_zero), W(__c2_index_fail, host_index_fail), W(__c2_safe_fail, host_safe_fail), W(__c2_atomic, host_atomic), W(__c2_tlv, host_tlv), W(__c2_omp_run, host_omp_run), W(__c2_omp_lock, host_omp_lock), W(__c2_threads, &host_threads),
         W(mbrtoc8, host_mbrtoc8), W(mbrtoc16, host_mbrtoc16), W(mbrtoc32, host_mbrtoc32), W(c8rtomb, host_c8rtomb), W(c16rtomb, host_c16rtomb), W(c32rtomb, host_c32rtomb),
         W(thrd_create, host_thrd_create), W(thrd_current, host_thrd_current), W(thrd_equal, host_thrd_equal), W(thrd_join, host_thrd_join), W(thrd_detach, host_thrd_detach), W(thrd_exit, host_thrd_exit), W(thrd_sleep, host_thrd_sleep), W(thrd_yield, host_thrd_yield), W(mtx_init, host_mtx_init), W(mtx_lock, host_mtx_lock), W(mtx_trylock, host_mtx_trylock), W(mtx_timedlock, host_mtx_timedlock), W(mtx_unlock, host_mtx_unlock),
         W(mtx_destroy, host_mtx_destroy), W(cnd_init, host_cnd_init), W(cnd_signal, host_cnd_signal), W(cnd_broadcast, host_cnd_broadcast), W(cnd_wait, host_cnd_wait), W(cnd_timedwait, host_cnd_timedwait), W(cnd_destroy, host_cnd_destroy), W(tss_create, host_tss_create), W(tss_get, host_tss_get), W(tss_set, host_tss_set), W(tss_delete, host_tss_delete), W(call_once, host_call_once),
@@ -29296,7 +30694,7 @@ static void *builtin_symbol(const char *name) {
         F(ceilf), F(roundf), F(fmodf),
         W(__c2_huge_val, host_huge_val), W(__c2_huge_valf, host_huge_valf), W(__c2_nanf, host_nanf),
 #ifndef C2_NO_CORO
-        W(__c2_co_create, host_co_create_g), W(__c2_co_resume, host_co_resume), W(__c2_co_yield, host_co_yield),
+        W(__c2_co_create, host_co_create_g), W(__c2_co_resume, trace_co_resume), W(__c2_co_yield, trace_co_yield),
         W(__c2_co_status, host_co_status), W(__c2_co_arg, host_co_arg), W(__c2_try_op, host_try_op), W(__c2_try_hold, host_try_hold), W(__c2_co_running, host_co_running), W(__c2_co_destroy, host_co_destroy_g),
 #endif
         W(__c2_try, host_try), W(__c2_throw, host_throw), W(__c2_throwing, &host_throwing), W(__c2_tls, host_tls),
@@ -29305,9 +30703,11 @@ static void *builtin_symbol(const char *name) {
         W(__c2_environ, host_environ),
         /* C² itself, for a script that embeds C² (tour: a host program run by c2) */
         F(C2_new), F(C2_delete), F(C2_compile), F(C2_compile_file), F(C2_get), F(C2_errors), F(C2_diagnostics),
-        F(C2_add_function), F(C2_add_variable), F(C2_add_symbol), F(C2_declare), F(C2_set_debug), F(C2_set_deterministic), F(C2_set_verbose), F(C2_backtrace),
-        F(C2_guard), F(C2_faulted), F(C2_set_arena), F(C2_set_allocator), F(C2_arena_used), F(C2_arena_stats), F(C2_stats), F(C2_stats_code), F(C2_signature), F(C2_stats_data), F(C2_list_functions), F(C2_functions),
+        F(C2_add_function), F(C2_add_variable), F(C2_add_symbol), F(C2_declare), F(C2_set_debug), F(C2_set_trace), F(C2_set_profile), F(C2_set_deterministic), F(C2_set_verbose), F(C2_backtrace),
+        F(C2_guard), F(C2_faulted), F(C2_set_arena), F(C2_set_allocator), F(C2_set_jobs), F(C2_rpmalloc), F(C2_arena_used), F(C2_arena_stats), F(C2_stats), F(C2_stats_code), F(C2_signature), F(C2_stats_data), F(C2_list_functions), F(C2_functions),
         F(C2_set_hook), F(C2_breakpoint), F(C2_depth), F(C2_frame), F(C2_local), F(C2_local_text), F(C2_local_set),
+        F(C2_include_dir), F(C2_add_file), F(C2_crash_handler), F(C2_define), F(C2_load), F(C2_reflected), F(C2_run_main), F(C2_runtime),
+        F(C2_safe_reload), F(C2_self_test), F(C2_set_fetch), F(C2_set_lazy), F(C2_set_opt_level), F(C2_set_stats), F(C2_thread_end), F(C2_unload), F(C2_use_interpreter),
         F(C2_sandbox), F(C2_exited), F(C2_keep_previous), F(C2_get_previous), F(C2_release_previous),
         F(isalpha), F(isdigit), F(isalnum), F(isspace), F(isupper), F(islower), F(isxdigit), F(ispunct),
         F(toupper), F(tolower),
@@ -29348,8 +30748,10 @@ static void *builtin_symbol(const char *name) {
         F(wcslen), F(wcscmp), F(wcsncmp), F(wcscpy), F(wcsncpy), F(wcscat), F(wcsncat), F(wcschr), F(wcsrchr),
         F(wcsstr), F(wmemcpy), F(wmemmove), F(wmemset), F(wmemcmp), F(wmemchr), F(wcstod), F(wcstoll), F(wcstoull),
 #ifdef _WIN32
-        W(strdup, _strdup), F(_strdup), F(_dup), F(_dup2), F(_close), F(tmpnam), F(quick_exit), F(at_quick_exit),
-        F(_findfirst64i32), F(_findnext64i32), F(_findclose),
+        W(strdup, _strdup), F(_strdup), F(_dup), F(_dup2), F(_close), F(_get_osfhandle), F(_open_osfhandle), F(_setmode),
+        F(_read), F(_write), F(_lseek), F(_lseeki64), F(_commit), F(_chsize), F(_chsize_s), F(_wopen), F(_wchmod), F(_wpopen), F(fgetws), F(fputws), F(fgetwc), F(fputwc),
+        F(_wcsicmp), F(_wcsnicmp), F(_wcsdup), F(_wgetenv), F(_wfullpath), F(tmpnam), F(quick_exit), F(at_quick_exit),
+        F(_findfirst64i32), F(_findnext64i32), F(_findclose), F(_wfindfirst64i32), F(_wfindnext64i32), F(_snprintf),
         F(_wfopen), F(_wfreopen), F(_wremove), F(_wrename), F(_wunlink), F(_wmkdir), F(_wrmdir), F(_wchdir), F(_waccess), F(_wgetcwd), F(_wstat64),   /* (not from ucrtbase.dll below:
                                                      with /MT that would be a second C runtime) */
 #else
@@ -29386,9 +30788,12 @@ struct C2 {
     int interp;                 /* run with MIR's interpreter instead of generating machine code */
     int debug;                  /* C2_set_debug: keep a call stack for C2_backtrace */
     int deterministic;          /* C2_set_deterministic: the same results on every machine */
+    char *trace;                /* C2_set_trace: whose calls are printed */
+    char *profile;              /* C2_set_profile: whose time is counted */
     int verbose;                /* C2_set_verbose: errors with their line, #include chain, folders looked in */
     int opt_level;              /* MIR generator: 0..3 (default 2) */
     int lazy;                   /* generate each function's code on its first call */
+    int jobs;                   /* C2_set_jobs */
     int sandbox;                /* C2_sandbox: no deleting files, starting programs, loading libraries */
     int no_runtime;             /* C2_runtime(c2, 0): .c2 scripts without the automatic #import "runtime" */
     int rt_lean;                /* C2_runtime(c2, 2): its modules on demand (see rt_scan) */
@@ -29403,6 +30808,7 @@ struct C2 {
     char *diag_text;            /* (their strings) */
     struct Arena *arena;        /* C2_set_arena: the programs' malloc & co. come from blocks of their own */
     void *(*user_alloc)(void *p, size_t size, size_t opts);   /* C2_set_allocator */
+    int rpmalloc;               /* C2_rpmalloc */
     void *user_alloc_fn;        /* (its __c2_host_allocator: a function of its own returning it) */
     void *user_alloc_ctx;       /* (the MIR context that function lives in) */
     char *fault;                /* ...and what it was */
@@ -29583,7 +30989,17 @@ const char *C2_errors(C2 *cc) { return cc->errors ? cc->errors : ""; }
 void C2_use_interpreter(C2 *cc, int on) { cc->interp = on; }
 void C2_set_opt_level(C2 *cc, int level) { cc->opt_level = level < 0 ? 0 : level > 3 ? 3 : level; }
 void C2_set_lazy(C2 *cc, int on) { cc->lazy = on; }
+void C2_set_jobs(C2 *cc, int n) { cc->jobs = n < 0 ? 0 : n > 64 ? 64 : n; }
 void C2_sandbox(C2 *cc, int on) { cc->sandbox = on; }
+int C2_rpmalloc(C2 *cc, int on) {
+#ifdef C2_RPMALLOC
+    cc->rpmalloc = on != 0;
+    return 1;
+#else
+    (void)cc, (void)on;
+    return 0;
+#endif
+}
 
 struct Arena;
 #ifndef NO_MIR
@@ -29704,13 +31120,17 @@ static void pool_trim(MIR_context_t c) {               /* after a compile: most 
             else (free)(p->chunk[k].base), p->chunk[k].base = NULL;
         }
 }
+static Pool *pool_new(void) {
+    Pool *p = (calloc)(1, sizeof *p);
+    if (p) p->a.malloc = pool_malloc, p->a.calloc = pool_calloc, p->a.realloc = pool_realloc, p->a.free = pool_free, p->a.user_data = p;
+    return p;
+}
 static MIR_context_t mir_open(void) {
 #if defined(__SANITIZE_ADDRESS__) || defined(C2_NO_POOL)   /* (a sanitizer sees each block) */
     return MIR_init();
 #else
-    Pool *p = (calloc)(1, sizeof *p);
+    Pool *p = pool_new();
     if (!p) return MIR_init();
-    p->a.malloc = pool_malloc, p->a.calloc = pool_calloc, p->a.realloc = pool_realloc, p->a.free = pool_free, p->a.user_data = p;
     return MIR_init2(&p->a, NULL);
 #endif
 }
@@ -29732,6 +31152,152 @@ static int runs_once(const char *n) {                  /* __c2_ginit..., __c2_fn
 static void link_gen(MIR_context_t c, MIR_item_t it) {
     if (it && link_level > 1) MIR_gen_set_optimize_level(c, runs_once(it->u.func->name) ? 1 : link_level);
     MIR_set_gen_interface(c, it);
+}
+/* A big program's machine code, on several cores: MIR_link's interface collects the functions, and at its end
+   (it NULL) threads take one after another, each with a MIR context of its own (_MIR_new_worker): the functions
+   don't change each other, and the little they share (names, pages of code) is behind a lock.  Nothing runs
+   until all of them are done; then the calls between them are made direct.  A small program: as ever. */
+#define PAR_INSNS 400000                               /* over the number of cores, up to 8: under that, it gains less than */
+                                                       /* the threads, and the code no one calls, cost */
+typedef struct { MIR_item_t fn; size_t size; int at; } ParItem;
+typedef struct {
+    ParItem *item;                                     /* the largest first */
+    int n, cap;
+    volatile int next, failed;
+    void *mtx;
+    int jobs, lazy;                                    /* C2_set_jobs; how the program's is made if it's small */
+    int done;                                          /* by how many it was made, all of it (0: it wasn't) */
+    double ms;                                         /* --stats: making it, and the largest functions */
+    struct { char name[64]; size_t size; } big[3];
+} ParJob;
+typedef struct {
+    ParJob *job;
+    MIR_context_t ctx;
+    Pool *pool;
+    unsigned level;
+    int locked;
+    jmp_buf jmp;
+    char msg[256];
+    host_thrd th;
+} ParWorker;
+static double now_ms(void);
+static C2_TLS ParJob par;
+static C2_TLS ParWorker *par_self;
+static void par_lock(void *arg, int on) {
+    ParWorker *w = arg;
+    if (on) host_os_mtx_lock(w->job->mtx); else host_os_mtx_unlock(w->job->mtx);
+    w->locked = on;
+}
+static void MIR_NO_RETURN par_error(MIR_error_type_t type, const char *fmt, ...) {
+    va_list a;
+    (void)type;
+    va_start(a, fmt);
+    vsnprintf(par_self->msg, sizeof par_self->msg, fmt, a);
+    va_end(a);
+    if (par_self->locked) par_lock(par_self, 0);
+    longjmp(par_self->jmp, 1);
+}
+static int par_work(void *arg) {
+    ParWorker *w = arg;
+    ParJob *j = w->job;
+    par_self = w;
+    if (setjmp(w->jmp)) { j->failed = 1; return 1; }
+    for (;;) {
+        int i = (int)host_atomic(3, (void *)&j->next, 1, 0, 4);
+        if (i >= j->n || j->failed) return 0;
+        MIR_gen_set_optimize_level(w->ctx, w->level > 1 && runs_once(j->item[i].fn->u.func->name) ? 1 : w->level);
+        MIR_gen(w->ctx, j->item[i].fn);
+    }
+}
+static int par_order(const void *a, const void *b) {
+    const ParItem *x = a, *y = b;
+    return x->size != y->size ? (x->size < y->size ? 1 : -1) : x->at - y->at;
+}
+static void par_all(MIR_context_t c, int n) {
+    char msg[256] = "";
+    ParWorker *w = (calloc)((size_t)n, sizeof *w);
+    par.next = par.failed = 0;
+    par.mtx = host_os_mtx_new();
+    if (!w || !par.mtx) { (free)(w); error("no memory for %d threads", n); }
+    qsort(par.item, (size_t)par.n, sizeof *par.item, par_order);
+    int made = 0;
+    for (; made < n; made++) {                         /* (their generators, one by one: that writes to shared tables) */
+        ParWorker *x = &w[made];
+        x->job = &par, x->level = link_level, par_self = x;
+#if !defined(__SANITIZE_ADDRESS__) && !defined(C2_NO_POOL)
+        if (!(x->pool = pool_new())) break;
+#endif
+        x->ctx = _MIR_new_worker(c, x->pool ? &x->pool->a : MIR_get_alloc(c), par_lock, x);
+        if (!x->ctx) { pool_delete(x->pool); break; }
+        MIR_set_error_func(x->ctx, par_error);
+        if (setjmp(x->jmp)) { par.failed = 1, made++; break; }
+        MIR_gen_init(x->ctx);
+    }
+    int started = 1;                                   /* (the first is this thread) */
+    for (; !par.failed && started < made; started++) {
+        w[started].th.fn = par_work, w[started].th.arg = &w[started];
+        if (!host_os_start(&w[started].th)) break;
+    }
+    if (!par.failed && made) par_work(&w[0]);
+    for (int i = 1; i < started; i++) host_os_join(&w[i].th);
+#if defined(__aarch64__) && defined(__GNUC__)
+    __asm__ volatile("isb");                           /* (this core reads the code the others wrote) */
+#endif
+    for (int i = 0; i < made; i++) {
+        par_self = &w[i];
+        if (w[i].msg[0] && !msg[0]) snprintf(msg, sizeof msg, "%s", w[i].msg);
+        if (!par.failed) {
+            if (setjmp(w[i].jmp)) { par.failed = 1; continue; }
+            MIR_set_gen_interface(w[i].ctx, NULL);     /* (its calls made direct) */
+        }
+    }
+    for (int i = 0; i < made; i++) {                   /* (after a failure, what their generators had goes with the pools) */
+        if (!par.failed) { par_self = &w[i]; MIR_gen_finish(w[i].ctx); _MIR_finish_worker(w[i].ctx); }
+        pool_delete(w[i].pool);
+    }
+    par_self = NULL;
+    host_os_mtx_free(par.mtx);
+    (free)(w);
+    if (par.failed || !made) error("MIR: %s", msg[0] ? msg : "no memory");
+}
+static void link_par(MIR_context_t c, MIR_item_t it) {
+    if (it) {
+        if (par.n == par.cap) {
+            int cap = par.cap ? 2 * par.cap : 1024;
+            ParItem *q = (realloc)(par.item, (size_t)cap * sizeof *q);
+            if (!q) error("no memory");
+            par.item = q, par.cap = cap;
+        }
+        par.item[par.n] = (ParItem){it, DLIST_LENGTH(MIR_insn_t, it->u.func->insns), par.n};
+        par.n++;
+        return;
+    }
+    size_t all = 0;
+    memset(par.big, 0, sizeof par.big);
+    for (int i = 0; i < par.n; i++) {
+        size_t z = par.item[i].size;
+        int k = 3;
+        all += z;
+        while (k > 0 && z > par.big[k - 1].size) k--;
+        if (k == 3) continue;
+        for (int j = 2; j > k; j--) par.big[j] = par.big[j - 1];
+        par.big[k].size = z, str_copy(par.big[k].name, sizeof par.big[k].name, par.item[i].fn->u.func->name);
+    }
+    double t0 = now_ms();
+    int cores = host_os_ncpu(), n = par.jobs ? par.jobs : all < (size_t)(PAR_INSNS / (par.lazy ? 1 : 5) / (cores < 8 ? cores : 8)) ? 1 : cores;   /* (not lazy: 40000 on two cores) */
+    if (n > 64) n = 64;
+    if (n > par.n) n = par.n;
+#ifdef __C2C__
+    n = 1;                                             /* (c2.h compiled by c2: host_atomic isn't one) */
+#endif
+    if (n > 1) par_all(c, n), par.done = n;
+    else {
+        for (int i = 0; i < par.n; i++)
+            if (par.lazy) MIR_set_lazy_gen_interface(c, par.item[i].fn); else link_gen(c, par.item[i].fn);
+        if (!par.lazy) link_gen(c, NULL);
+    }
+    par.ms = now_ms() - t0;
+    (free)(par.item), par.item = NULL, par.n = par.cap = 0;
 }
 static void mir_close(MIR_context_t c) {
     Pool *p = mir_pool(c);
@@ -29803,6 +31369,7 @@ void C2_safe_reload(C2 *cc, int on) { cc->safe_reload = on; }
 void C2_set_debug(C2 *cc, int on) { cc->debug = on; }
 void C2_set_deterministic(C2 *cc, int on) { cc->deterministic = on; }
 void C2_set_verbose(C2 *cc, int on) { cc->verbose = on; }
+void C2_set_trace(C2 *cc, const char *names) { free(cc->trace); cc->trace = names && *names ? strdup(strcmp(names, "{}") ? names : "*,{}") : NULL; }
 
 typedef struct { const char *name; int64_t kind; const void *at; } C2FrameVar;   /* kind: category << 8 | size */
 typedef struct C2Frame { struct C2Frame *prev; const char *func, *file; int64_t line, live; C2FrameVar var[]; } C2Frame;
@@ -29835,6 +31402,275 @@ static int frame_value(char *out, size_t n, const C2FrameVar *v) {   /* "name = 
     default: return snprintf(out, n, "%s = [...]", v->name);
     }
 }
+
+/* C2_set_trace: the lines.  Depth is counted from the coroutine's start (or the thread's), so that one that goes on
+   under another caller, or a longjmp out of a few calls, leaves no trace on what comes after */
+static C2_TLS struct { int id, depth, base, same, same_depth; const char *last; unsigned long long hash; } host_trace;
+static double now_ms(void);
+static double trace_start;
+static int trace_threads;
+typedef struct { size_t len; char p[2100]; } TraceLine;   /* (a line longer than 2000 is cut) */
+static void trace_add(TraceLine *b, const char *fmt, ...) {
+    va_list a;
+    va_start(a, fmt);
+    int n = vsnprintf(b->p + b->len, 2000 - b->len, fmt, a);
+    va_end(a);
+    if (n > 0) b->len = b->len + (size_t)n < 1998 ? b->len + (size_t)n : 1998;
+}
+static void trace_put(TraceLine *b, double ms) {             /* one write: other threads' lines don't mix with it */
+    char at[64];
+    int n = host_trace.id > 1 ? snprintf(at, sizeof at, "%9.3f ms T%d ", ms, host_trace.id) : snprintf(at, sizeof at, "%9.3f ms ", ms);
+    memmove(b->p + n, b->p, b->len), memcpy(b->p, at, (size_t)n);   /* (it has room for both) */
+    fflush(stdout);                                    /* (what the program printed before the call, before it) */
+    fwrite(b->p, 1, b->len + (size_t)n, stderr);
+}
+static void trace_more(void) {                         /* those that weren't printed */
+    if (host_trace.last && host_trace.same > 3) {
+        TraceLine b;
+        b.len = 0;
+        trace_add(&b, "%*s%.*s() %d more\n", 2 * host_trace.same_depth, "", (int)strcspn(host_trace.last, "\002"), host_trace.last, host_trace.same - 3);
+        trace_put(&b, now_ms() - trace_start);
+    }
+    host_trace.last = NULL, host_trace.same = 0;
+}
+static void trace_text(TraceLine *b, const char *s, size_t n) {   /* its first 40 bytes; none from a page the text may not have */
+    if (!s) { trace_add(b, "NULL"); return; }
+    if ((uintptr_t)s < 65536) { trace_add(b, "%p", (const void *)s); return; }
+    trace_add(b, "\"");
+    size_t k = 0;
+    for (; k < n && k < 40 && s[k] && (!k || (uintptr_t)(s + k) & 4095); k++) {
+        if (s[k] == '\n') trace_add(b, "\\n");
+        else if (s[k] == '"' || s[k] == '\\') trace_add(b, "\\%c", s[k]);
+        else if ((unsigned char)s[k] < 32) trace_add(b, "\\x%02x", s[k]);
+        else trace_add(b, "%c", s[k]);
+    }
+    trace_add(b, k < n && (k == 40 || !((uintptr_t)(s + k) & 4095)) ? "\"..." : "\"");
+}
+/* name=value; at: where the value is, or for a struct and a string, and length bytes of text, the thing itself */
+static void trace_value(TraceLine *b, const char *name, int n, int kind, int size, char *at, int length) {
+    char *q;
+    if (kind == 't') memcpy(&q, at, sizeof q), trace_add(b, "%.*s=", n, name), trace_text(b, q, SIZE_MAX);
+    else if (kind == 'c') trace_add(b, "%.*s=", n, name), trace_text(b, at, (size_t)length);
+    else if (kind == 's') {                            /* runtime/string.c2's: 23 bytes here, or elsewhere */
+        size_t len = 23;
+        q = at;
+        if ((unsigned char)at[23] >> 7) memcpy(&len, at + 8, sizeof len), memcpy(&q, at, sizeof q);
+        trace_add(b, "%.*s=", n, name), trace_text(b, len ? q : "", len);
+    } else {
+        char what[128], one[200];
+        snprintf(what, sizeof what, "%.*s", n, name);
+        C2FrameVar fv = {what, (int64_t)(kind - '0') << 8 | size, at};
+        frame_value(one, sizeof one, &fv);
+        char *e = strstr(one, " = ");
+        if (e) trace_add(b, "%.*s=%s", (int)(e - one), one, e + 3);
+    }
+}
+static long long host_trace_in(const char *what, void *values) {
+    if (!host_trace.id) {
+        host_trace.id = (int)host_atomic(3, (void *)&trace_threads, 1, 0, 4) + 1;
+        if (host_trace.id == 1) { trace_start = now_ms(); atexit(trace_more); }
+    }
+    int depth = host_trace.depth++;
+    double ms = now_ms() - trace_start;
+    TraceLine b;
+    b.len = 0;
+    size_t n = strcspn(what, "\002");
+    const char *at = what + n + 1, *a = at + strcspn(at, "\002");
+    trace_add(&b, "%*s%.*s(", 2 * (depth < 60 ? depth : 60), "", (int)n, what);
+    int i = 0;
+    for (const char *p = a + 1; *p; i++) {
+        size_t k = strcspn(p, "\001"), w = strcspn(p, "\001\003");
+        char *v = (char *)values + 8 * i, *q;
+        memcpy(&q, v, sizeof q);
+        if (i) trace_add(&b, ", ");
+        if (w < k && (uintptr_t)q >= 65536) {          /* its fields */
+            trace_add(&b, "%.*s={", (int)w - 2, p + 2);
+            for (const char *f = p + w + 1; f < p + k; ) {
+                char *e;
+                long off = strtol(f + 2, &e, 10), len = strtol(e + 1, &e, 10);
+                size_t fn = strcspn(e + 1, "\003");
+                if (f > p + w + 1) trace_add(&b, ", ");
+                trace_value(&b, e + 1, (int)fn, f[0], f[1] - '0', q + off, (int)len);
+                f = e + 1 + fn + 1;
+            }
+            trace_add(&b, "}");
+        } else trace_value(&b, p + 2, (int)w - 2, p[0], p[1] - '0', p[0] == 's' || p[0] == '7' || p[0] == '8' ? q : v, 0);
+        p += k + (p[k] != 0);
+    }
+    if (b.len > 1900) b.len = 1900;
+    trace_add(&b, ")  %.*s", (int)(a - at), at);
+    unsigned long long h = 14695981039346656037ull;    /* the same call as the last one, arguments too: the third is the last printed */
+    for (size_t k = 0; k < b.len; k++) h = (h ^ (unsigned char)b.p[k]) * 1099511628211ull;
+    if (host_trace.last == what && host_trace.same_depth == depth && host_trace.hash == h) { if (++host_trace.same > 3) return depth - host_trace.base; }
+    else { trace_more(); host_trace.last = what, host_trace.same = 1, host_trace.same_depth = depth, host_trace.hash = h; }
+    b.p[b.len++] = '\n';
+    trace_put(&b, ms);
+    return depth - host_trace.base;
+}
+static void host_trace_out(long long depth) { host_trace.depth = host_trace.base + (int)depth; }
+
+/* C2_set_profile.  Each thread keeps the functions it's in, the last PROF_DEEP of them; the profiler's own thread looks at
+   them and adds the time since it last looked to the innermost (self) and to each (total).  That's no lock, and a
+   function read as it changes is off by a sample.  Records and threads' stacks stay until the process ends (an ended
+   thread's is taken by the next), so what it reads is always there */
+#define PROF_DEEP 1024
+typedef struct ProfFn { struct ProfFn *next; char *name, *file; int line; volatile long long calls; long long calls0; double self, total, self0, total0; long long seen; } ProfFn;
+typedef struct ProfThread { struct ProfThread *next; volatile int depth, used; int base; ProfFn *volatile at[PROF_DEEP]; } ProfThread;
+static struct { void *lock; ProfFn *fns; ProfThread *threads; double every; volatile int running, stop; int at_exit; long long samples; double start, last, shown; host_thrd th; } prof;
+static C2_TLS ProfThread *prof_me;
+static void *prof_function(const char *name, const char *file, int line) {
+    host_os_mtx_lock(prof.lock);
+    ProfFn *f = prof.fns;
+    while (f && (f->line != line || strcmp(f->name, name) || strcmp(f->file, file))) f = f->next;   /* (compiled again: the same) */
+    if (!f && (f = (ProfFn *)(calloc)(1, sizeof *f)) != NULL) {
+        f->name = strdup(name), f->file = strdup(file), f->line = line;
+        f->next = prof.fns, prof.fns = f;
+    }
+    host_os_mtx_unlock(prof.lock);
+    return f;
+}
+static int prof_order(const void *a, const void *b) {
+    const ProfFn *x = *(ProfFn *const *)a, *y = *(ProfFn *const *)b;
+    return x->self != y->self ? (x->self < y->self ? 1 : -1) : x->total < y->total ? 1 : x->total > y->total ? -1 : 0;
+}
+static void prof_show(int whole) {                     /* the seconds since the last table, or all of them */
+    double now = now_ms(), all = 0, ms = now - (whole ? prof.start : prof.shown);
+    int n = 0, more = 0;
+    host_os_mtx_lock(prof.lock);
+    for (ProfFn *f = prof.fns; f; f = f->next) n++;
+    ProfFn *row = (ProfFn *)(calloc)((size_t)n + 1, sizeof *row), **v = (ProfFn **)(calloc)((size_t)n + 1, sizeof *v);
+    if (row && v) {
+        n = 0;
+        for (ProfFn *f = prof.fns; f; f = f->next) {
+            ProfFn *x = &row[n];
+            *x = *f;
+            if (!whole) x->calls -= f->calls0, x->self -= f->self0, x->total -= f->total0;
+            f->calls0 = f->calls, f->self0 = f->self, f->total0 = f->total;
+            if (x->calls > 0 || x->total > 0) v[n++] = x, all += x->self;
+        }
+    }
+    prof.shown = now;
+    host_os_mtx_unlock(prof.lock);
+    if (row && v && n) {
+        qsort(v, (size_t)n, sizeof *v, prof_order);
+        size_t cap = 8192, len = 0;
+        char *b = (char *)(malloc)(cap);
+        if (b) {
+            len = (size_t)snprintf(b, cap, whole ? "profile: the whole run, %.2f s\n" : "profile: the last %.2f s\n", ms / 1e3);
+            len += (size_t)snprintf(b + len, cap - len, "        self              total         calls  function\n");
+            for (int i = 0; i < n; i++) {
+                if (i >= 25 || (i >= 5 && v[i]->total * 1000 < all)) { more = n - i; break; }
+                double p = all > 0 ? 100 / all : 0;
+                len += (size_t)snprintf(b + len, cap - len, "%8.1f ms %5.1f%%  %8.1f ms %5.1f%%  %10lld  %.60s  %.100s:%d\n", v[i]->self, v[i]->self * p,
+                                        v[i]->total, v[i]->total * p, (long long)v[i]->calls, v[i]->name, v[i]->file, v[i]->line);
+            }
+            if (more) len += (size_t)snprintf(b + len, cap - len, "%58d more\n", more);
+            fwrite(b, 1, len, stderr);
+            fflush(stderr);
+        }
+        (free)(b);
+    }
+    (free)(row), (free)(v);
+}
+static int prof_run(void *arg) {
+    (void)arg;
+    while (!host_atomic(0, (void *)&prof.stop, 0, 0, 4)) {
+        host_os_sleep_ns(500000);
+        double now = now_ms(), ms = now - prof.last;
+        prof.last = now;
+        host_os_mtx_lock(prof.lock);
+        for (ProfThread *t = prof.threads; t; t = t->next) {
+            int d = t->depth;
+            if (d <= 0) continue;
+            long long id = ++prof.samples;
+            for (int i = d - 1; i >= 0 && i >= d - PROF_DEEP; i--) {
+                ProfFn *f = t->at[i & (PROF_DEEP - 1)];
+                if (!f) continue;
+                if (i == d - 1) f->self += ms;
+                if (f->seen != id) f->seen = id, f->total += ms;   /* (once, if it calls itself) */
+            }
+        }
+        host_os_mtx_unlock(prof.lock);
+        if (prof.every > 0 && now - prof.shown >= prof.every) prof_show(0);
+    }
+    return 0;
+}
+static void prof_end(void) {                           /* the program ended: the last table, of all of it */
+    if (!prof.running) return;
+    prof.running = 0;
+    host_atomic(1, (void *)&prof.stop, 1, 0, 4);
+    host_os_join(&prof.th);
+    fflush(stdout);
+    prof_show(1);
+    for (ProfFn *f = prof.fns; f; f = f->next) f->calls = f->calls0 = 0, f->self = f->total = f->self0 = f->total0 = 0;
+}
+static void prof_thread_end(void) { if (prof_me) prof_me->depth = 0, prof_me->used = 0, prof_me = NULL; }
+static void prof_thrd_hook(int start) { if (!start) prof_thread_end(); }
+static void prof_start(void) {
+    host_os_mtx_lock(prof.lock);
+    if (!prof.running) {
+        prof.stop = 0, prof.start = prof.last = prof.shown = now_ms();
+        memset(&prof.th, 0, sizeof prof.th);
+        prof.th.fn = prof_run;
+        if (!host_thrd_hook) host_thrd_hook = prof_thrd_hook;
+        prof.running = host_os_start(&prof.th);
+        if (!prof.at_exit) prof.at_exit = 1, atexit(prof_end);
+    }
+    host_os_mtx_unlock(prof.lock);
+}
+static ProfThread *prof_thread(void) {                 /* this thread's first profiled function */
+    host_os_mtx_lock(prof.lock);
+    ProfThread *t = prof.threads;
+    while (t && t->used) t = t->next;
+    if (!t && (t = (ProfThread *)(calloc)(1, sizeof *t)) != NULL) t->next = prof.threads, prof.threads = t;
+    if (t) t->used = 1, t->base = 0, t->depth = 0;
+    host_os_mtx_unlock(prof.lock);
+    if (!t) { fprintf(stderr, "--profile: out of memory\n"); abort(); }
+    prof_start();
+    return prof_me = t;
+}
+static long long host_prof_in(void *function) {
+    ProfThread *t = prof_me ? prof_me : prof_thread();
+    ProfFn *f = (ProfFn *)function;
+    int d = t->depth;
+    f->calls++;                                        /* (two threads at once may count one) */
+    t->at[d & (PROF_DEEP - 1)] = f;
+    t->depth = d + 1;
+    return d - t->base;
+}
+static void host_prof_out(long long depth) { if (prof_me) prof_me->depth = prof_me->base + (int)depth; }
+void C2_set_profile(C2 *cc, const char *names, double seconds) {
+    free(cc->profile);
+    cc->profile = names && *names ? strdup(names) : NULL;
+    if (cc->profile) prof.every = seconds > 0 ? seconds * 1e3 : 0;
+    if (cc->profile && !prof.lock) prof.lock = host_os_mtx_new();
+    if (!prof.lock) free(cc->profile), cc->profile = NULL;
+}
+#ifndef C2_NO_CORO
+static int trace_co_resume(void *h) {
+    int depth = host_trace.depth, base = host_trace.base;
+    ProfThread *t = prof_me;
+    int pdepth = t ? t->depth : 0, pbase = t ? t->base : 0;
+    host_trace.base = depth;
+    if (t) t->base = pdepth;
+    int on = host_co_resume(h);
+    host_trace.depth = depth, host_trace.base = base;
+    if (t) t->depth = pdepth, t->base = pbase;
+    return on;
+}
+static void trace_co_yield(void) {
+    int in = host_trace.depth - host_trace.base;
+    ProfThread *t = prof_me;
+    ProfFn *was[32];                                   /* the functions it's in: others are there when it goes on */
+    int n = t ? t->depth - t->base : 0;
+    for (int i = 0; i < n && i < 32; i++) was[i] = t->at[(t->base + i) & (PROF_DEEP - 1)];
+    host_co_yield();
+    host_trace.depth = host_trace.base + in;
+    if (!t) return;
+    for (int i = 0; i < n && i < 32; i++) t->at[(t->base + i) & (PROF_DEEP - 1)] = was[i];
+    t->depth = t->base + n;
+}
+#endif
 
 /* the script call stack, innermost first, one frame per line: "  update() at game.c2:42" */
 /* runtime/debug.c2's stacktrace(num, skip): the -g call stack, one "func() at file:line" a line; |num| frames
@@ -30119,6 +31955,7 @@ typedef struct HostGuard {
 #endif
     volatile int hit;
     void *dbg_top;
+    int trace_depth, prof_depth;
     int resume_depth;
     char what[17000];
 } HostGuard;
@@ -30255,6 +32092,7 @@ static C2_LONG __stdcall crash_veh(c2_exc_pointers *e) {
 #endif
 /* a thread's start and end (thrd_create): room to report a stack overflow on it, as on the main one */
 static void host_thrd_crash(int start) {
+ if (!start) prof_thread_end();
 #ifdef _WIN32
     C2_DWORD room = 65536;
     if (start) SetThreadStackGuarantee(&room);
@@ -30366,7 +32204,7 @@ const char *C2_guard(C2 *cc, void (*fn)(void *ud), void *ud) {
     depth++;
     g->prev = host_guard;
     g->hit = 0;
-    g->dbg_top = host_dbg_top;
+    g->dbg_top = host_dbg_top, g->trace_depth = host_trace.depth, g->prof_depth = prof_me ? prof_me->depth : 0;
     g->resume_depth = host_resume_depth;
     host_guard = g;
     install_crash_handlers(1);
@@ -30385,6 +32223,8 @@ const char *C2_guard(C2 *cc, void (*fn)(void *ud), void *ud) {
     depth--;
     if (!host_guard && !crash_on) install_crash_handlers(0);
     if (!g->hit) return "";
+    host_trace.depth = g->trace_depth;
+    if (prof_me) prof_me->depth = g->prof_depth;
     host_dbg_top = g->dbg_top;                         /* the script frames it left behind */
     host_resume_depth = g->resume_depth;
     host_set_throwing(0);
@@ -30852,6 +32692,7 @@ static void reset_compiler_state(void) {
     TBL_CLEAR(globals, sym.nglobals); TBL_CLEAR(funcs, sym.nfuncs);                  /* the counts, cleared next) */
     memset(c2_vars, 0, sizeof c2_vars[0] * sym.nvars);       /* (addr_taken: each entry written before it's read) */
     memset(&sym, 0, sizeof sym);                       /* the symbols' */
+    vars_low = 0;
     if (static_vars) memset(static_vars, 0, sizeof static_vars[0] * prs.nstatic_vars);   /* (as far as used: by the count, cleared next) */
     cur_around = NULL, memset(&prs, 0, sizeof prs);                       /* the parser's */
     memset(&mods, 0, sizeof mods);                     /* the modules' */
@@ -31148,8 +32989,9 @@ static void *sandbox_symbol(const char *name) {
     static const char *fail[] = {"remove", "unlink", "_unlink", "rename", "rmdir", "_rmdir", "mkdir", "_mkdir", "system", "_wsystem",
         "chmod", "_chmod", "chown", "link", "symlink", "truncate", "ftruncate", "chdir", "_chdir", "kill", "fork", "vfork",
         "execv", "execve", "execvp", "execl", "execlp", "execle", "_execv", "_execvp", "_spawnv", "_spawnvp",
-        "posix_spawn", "posix_spawnp", "open", "_open", "creat", "_creat", "atexit", "at_quick_exit", NULL};
-    static const char *null[] = {"popen", "_popen", "dlopen", "dlsym", "freopen", "_wfopen", "LoadLibraryA", "LoadLibraryW",
+        "posix_spawn", "posix_spawnp", "open", "_open", "creat", "_creat", "_sopen", "_sopen_s", "_wopen", "_wsopen", "_wsopen_s", "_wcreat",
+        "_wremove", "_wrename", "_wunlink", "_wmkdir", "_wrmdir", "_wchdir", "_wchmod", "_chsize", "_chsize_s", "atexit", "at_quick_exit", NULL};
+    static const char *null[] = {"popen", "_popen", "dlopen", "dlsym", "freopen", "_wfopen", "_wfreopen", "_wpopen", "LoadLibraryA", "LoadLibraryW",
         "LoadLibraryExA", "LoadLibraryExW", "GetProcAddress", "ShellExecuteA", "ShellExecuteW", NULL};
     static const char *zero[] = {"DeleteFileA", "DeleteFileW", "MoveFileA", "MoveFileW", "MoveFileExA", "MoveFileExW", "CopyFileA",
         "CopyFileW", "CreateProcessA", "CreateProcessW", "RemoveDirectoryA", "RemoveDirectoryW", "CreateDirectoryA",
@@ -31380,12 +33222,18 @@ static void run_stats(Buf *b) {
     } else buf_emit(b, "  sockets    none\n");
 }
 
+#ifdef C2_RPMALLOC
+void *c2_rp_symbol(const char *name);                  /* 3rd/c2-rpmalloc.c */
+#endif
 static void *lookup_symbol_raw(const char *name) {
     if (!strncmp(name, "__c2_libc_", 10)) {             /* [[math(libc)]]: the C library's sin, even under -det */
         if (linking && linking->arena) {               /* (runtime/heap.c2's malloc: the instance's arena's) */
             void *m = arena_symbol(linking->arena, name + 10);
             if (m) return m;
         }
+#ifdef C2_RPMALLOC
+        if (linking && linking->rpmalloc) { void *m = c2_rp_symbol(name + 10); if (m) return m; }
+#endif
         void *p = builtin_symbol(name + 10);
         if (p) return p;
         name += 10;                                    /* (below: the system's, by name) */
@@ -31402,6 +33250,9 @@ static void *lookup_symbol_raw(const char *name) {
             void *m = arena_symbol(linking->arena, name);
             if (m) return m;
         }
+#ifdef C2_RPMALLOC
+        if (linking->rpmalloc) { void *m = c2_rp_symbol(name); if (m) return m; }
+#endif
         for (int i = linking->nlibs - 1; i >= 0; i--) {   /* #import "SDL3...": SDL_memset for memset, */
             if (linking->libs[i].unloaded || !linking->libs[i].prefer) continue;   /* when C² has memset */
             static const char *own[] = {"rand", "srand",                      /* SDL's differ from C's */
@@ -31991,7 +33842,7 @@ static void refl_generate(void) {
             if (d) snprintf(fr, sizeof fr, "(void (*)(void *))%s", d->name);
             if (c) {
                 snprintf(cp, sizeof cp, "__c2_tyc_%d", i);
-                buf_emit(&b, "static void __c2_tyc_%d(void *d, const void *s) { typeof(%s((void *)s)) r = %s((void *)s); memcpy(d, &r, sizeof r); memset(&r, 0, sizeof r); }\n",
+                buf_emit(&b, "static void __c2_tyc_%d(void *__c2_d, const void *__c2_s) { typeof(%s((void *)__c2_s)) __c2_v = %s((void *)__c2_s); memcpy(__c2_d, &__c2_v, sizeof __c2_v); memset(&__c2_v, 0, sizeof __c2_v); }\n",
                          i, c->name, c->name);
             }
         }
@@ -32020,22 +33871,24 @@ static void refl_generate(void) {
         for (int i = 0; i < nfuncs_listed; i++) {
             Func *f = &TBL(funcs, i);
             if (!refl_callable(f)) continue;
-            buf_emit(&b, "static void __c2_fn%d(void **a_, void *r_) {\n", i);
-            char (*pv)[NAMESZ] = malloc((f->np + 1) * sizeof *pv);   /* each parameter's variable: its name, or a_N unnamed */
+            buf_emit(&b, "static void __c2_fn%d(void **__c2_a, void *__c2_r) {\n", i);
+            char (*pv)[NAMESZ] = malloc((f->np + 1) * sizeof *pv);   /* each parameter's variable: __c2_pN, or its name where a default may read it */
+            int named = 0;
+            for (int k = 0; k < f->np && f->pdef; k++) named |= f->pdef[k] != NULL;
             for (int k = 0; k < f->np; k++) {
                 const char *pn = f->un ? f->un[k] : f->pn[k];
-                if (pn && pn[0]) str_copy(pv[k], NAMESZ, pn); else snprintf(pv[k], NAMESZ, "a_%d", k);
+                if (named && pn && pn[0]) str_copy(pv[k], NAMESZ, pn); else snprintf(pv[k], NAMESZ, "__c2_p%d", k);
             }
             for (int k = 0; k < f->np; k++) {
                 const char *pn = pv[k];
                 buf_emit(&b, "    %s %s; ", refl_spell(f->pt[k]), pn);
-                if (f->pdef && f->pdef[k]) buf_emit(&b, "if (a_[%d]) memcpy((void *)&%s, a_[%d], sizeof %s); else %s = %s%s%s;\n", k, pn, k, pn, pn, *text_start(f->pdef[k]) == '{' ? "" : "(", f->pdef[k], *text_start(f->pdef[k]) == '{' ? "" : ")");
-                else buf_emit(&b, "memcpy((void *)&%s, a_[%d], sizeof %s);\n", pn, k, pn);
+                if (f->pdef && f->pdef[k]) buf_emit(&b, "if (__c2_a[%d]) memcpy((void *)&%s, __c2_a[%d], sizeof %s); else %s = %s%s%s;\n", k, pn, k, pn, pn, *text_start(f->pdef[k]) == '{' ? "" : "(", f->pdef[k], *text_start(f->pdef[k]) == '{' ? "" : ")");
+                else buf_emit(&b, "memcpy((void *)&%s, __c2_a[%d], sizeof %s);\n", pn, k, pn);
             }
-            if (is_void(f->ret)) buf_emit(&b, "    (void)r_; %s(", f->name);
-            else buf_emit(&b, "    %s res_ = %s(", refl_spell(f->ret), f->name);
+            if (is_void(f->ret)) buf_emit(&b, "    (void)__c2_r; %s(", f->name);
+            else buf_emit(&b, "    %s __c2_v = %s(", refl_spell(f->ret), f->name);
             for (int k = 0; k < f->np; k++) buf_emit(&b, "%s%s", k ? ", " : "", pv[k]);
-            buf_emit(&b, ");\n%s", is_void(f->ret) ? "" : "    memcpy(r_, &res_, sizeof res_); memset(&res_, 0, sizeof res_);\n");
+            buf_emit(&b, ");\n%s", is_void(f->ret) ? "" : "    memcpy(__c2_r, &__c2_v, sizeof __c2_v); memset(&__c2_v, 0, sizeof __c2_v);\n");
             for (int k = 0; k < f->np; k++)             /* the arguments are borrowed: not destroyed here */
                 buf_emit(&b, "    memset((void *)&%s, 0, sizeof %s);\n", pv[k], pv[k]);
             free(pv);
@@ -32251,6 +34104,8 @@ static int define_wanted(void) {                  /* the deferred bodies somethi
             z->f->lazy = 0;
             z->f->weak = 0;
             if (z->pn && z->f->np && !z->f->weak_alias) memcpy(z->f->pn, z->pn, (size_t)z->f->np * sizeof *z->f->pn);
+            z->f->ret = own_view(z->f->ret);           /* (a file parsed since may have declared it with its own types) */
+            for (int k = 0; k < z->f->np; k++) z->f->pt[k] = own_view(z->f->pt[k]);
             define_function(z->f);
             flush_nested();
             restore_lex(end);
@@ -32264,7 +34119,13 @@ static int define_wanted(void) {                  /* the deferred bodies somethi
 
 static void parse_all(void) {
     owned_checked = nown_wait = own_wait_cap = 0; own_wait = NULL;
-    while (cs.current_token.type != TOKEN_EOF) { gen_owned_all(); gen_defaults(); parse_toplevel(); }
+    while (cs.current_token.type != TOKEN_EOF) {
+        gen_owned_all(); gen_defaults();
+        decl_at.src = cs.mod_sp ? cs.src : NULL, decl_at.line = cs.cur_line;
+        if (decl_at.src) str_copy(decl_at.file, sizeof decl_at.file, cs.cur_file);
+        parse_toplevel();
+    }
+    decl_at.src = NULL;
     gen_defaults();
     while (generics_instantiate()) ;                   /* the generics' versions the program called */
     module_alloc_bind();                               /* #import "x" [[allocator(a)]] */
@@ -32628,8 +34489,14 @@ static char *build_stats(C2 *cc, const char *path, const char *source, const cha
         nown++;
     }
     if (cc->interp) buf_emit(&b, "c2 stats: %s (interpreter)\n", path ? path : "<script>");
-    else buf_emit(&b, "c2 stats: %s (JIT, -O%d%s)\n", path ? path : "<script>", cc->opt_level, cc->lazy ? ", code made on first call" : "");
-    buf_emit(&b, "  time       %.1f ms: preprocessing %.1f, parsing and MIR %.1f, linking %.1f\n", t3 - t0, t1 - t0, t2 - t1, t3 - t2);
+    else {
+        buf_emit(&b, "c2 stats: %s (JIT, -O%d", path ? path : "<script>", cc->opt_level);
+        if (par.done) buf_emit(&b, ", code made by %d threads", par.done); else if (cc->lazy) buf_emit(&b, ", code made on first call");
+        buf_emit(&b, ")\n");
+    }
+    if (cc->interp) buf_emit(&b, "  time       %.1f ms: preprocessing %.1f, parsing and MIR %.1f, linking %.1f\n", t3 - t0, t1 - t0, t2 - t1, t3 - t2);
+    else buf_emit(&b, "  time       %.1f ms: preprocessing %.1f, parsing and MIR %.1f, linking %.1f, machine code %.1f\n",
+                  t3 - t0, t1 - t0, t2 - t1, t3 - t2 - par.ms, par.ms);
     int lo[3] = {0}, co[3] = {0}, nf[3] = {0};         /* by kind: FK_SYSTEM, FK_LOCAL, FK_LIBRARY */
     for (int i = 0; i < prep.npp_files; i++)
         if (prep.pp_file_lines[i] >= 0) { int k = prep.pp_file_kind[i]; lo[k] += prep.pp_file_lines[i], co[k] += prep.pp_file_loc[i], nf[k]++; }
@@ -32646,7 +34513,9 @@ static char *build_stats(C2 *cc, const char *path, const char *source, const cha
     buf_emit(&b, "             total   %7d lines in %3d %-5s (%d of code); %d macros\n", tl, tf, tf == 1 ? "file" : "files", tc, nmac);
     buf_emit(&b, "  functions  %d local, %d library, %d system", fk[FK_LOCAL], fk[FK_LIBRARY], fk[FK_SYSTEM]);
     if (skipped) buf_emit(&b, " (and %d unused, not compiled)", skipped);
-    buf_emit(&b, "\n  code       %d MIR instructions in %d functions\n", ninsn, nfn);
+    buf_emit(&b, "\n  code       %d MIR instructions in %d functions", ninsn, nfn);
+    for (int i = 0; i < 3 && !cc->interp && par.big[i].size; i++) buf_emit(&b, "%s%s %lld", i ? ", " : "; the largest: ", par.big[i].name, (long long)par.big[i].size);
+    buf_emit(&b, "\n");
     buf_emit(&cl, "c2 code: %s, %d functions (--stats-code)\n", path ? path : "<script>", ncode);
     stat_rows(&cl, code_rows, ncode, "functions");
     if (nmade) buf_emit(&b, "             and %d more made by c2 (reflection thunks, tables): %d MIR instructions\n", nmade, made_insns);
@@ -32869,14 +34738,45 @@ static NORETURN void out_of_stack(void) {
           "thread stack: compile on a thread with 8 MB, or link with a bigger one: MSVC /STACK:8388608)", stack_at_start / 1024);
 }
 static int compile_unit_(C2 *cc, const char *volatile source, const char *path, int mode);
+static const char *symbol_found(const char *name) { return lookup_symbol(name) ? name : NULL; }
+static void again_log(void) {                          /* this attempt's messages, those that the earlier ones didn't give */
+    int keep = 1, k = 0;
+    for (const char *l = diag_buf ? diag_buf : ""; *l; k++) {
+        const char *e = strchr(l, '\n');
+        size_t n = e ? (size_t)(e + 1 - l) : strlen(l);
+        if (*l != ' ') {                               /* (one that starts with a space goes with the one before) */
+            keep = 1;
+            for (const char *q = again.log ? again.log : ""; *q && keep; q = strchr(q, '\n') ? strchr(q, '\n') + 1 : q + strlen(q))
+                if (!strncmp(q, l, n)) keep = 0;
+        }
+        if (keep) {
+            char *p = (char *)(realloc)(again.log, again.len + n + 2);
+            if (!p) return;
+            again.log = p;
+            memcpy(p + again.len, l, n), again.len += n, p[again.len] = 0;
+            if (!again.tok) again.tok = (char (*)[64])(calloc)(256, 64);
+            if (again.tok && again.tok_n < 256) { if (k < ndiag_tok) memcpy(again.tok[again.tok_n], diag_tok[k], 64); else again.tok[again.tok_n][0] = 0; again.tok_n++; }
+        }
+        l += n;
+    }
+}
+static void again_take(void) {                         /* all the attempts' messages: the compile's */
+    (free)(diag_buf);
+    diag_buf = again.log, diag_len = again.len, diag_cap = again.len + 2;
+    if (again.tok) memcpy(diag_tok, again.tok, 256 * 64), ndiag_tok = again.tok_n;
+    (free)(again.tok);
+    again.log = NULL, again.len = 0, again.tok = NULL, again.tok_n = 0;
+}
 static int compile_unit(C2 *cc, const char *volatile source, const char *path, int mode) {
     c2_thread_state();
     crash_in_compile = 1, crash_unit = path;          /* (a crash from here: c2's own, till the program runs) */
     int echo = diag_echo, r;
     cc->rt_want = 0;                                   /* (the runtime on demand: see rt_scan) */
-    if (cc->rt_lean) diag_echo = 0;                    /* (its messages: the last attempt's, at the end) */
+    diag_echo = 0;                                     /* (its messages: at the end) */
+    again.n = 0, again.t0 = now_ms(), again.len = 0, again.tok_n = 0;
+    (free)(again.log), again.log = NULL;
     while ((r = compile_unit_(cc, source, path, mode)) == -2) {}
-    if (cc->rt_lean && echo && diag_buf && diag_len) { fflush(stdout); fputs(diag_buf, stderr); }
+    if (echo && diag_buf && diag_len) { fflush(stdout); fputs(diag_buf, stderr); }
     diag_echo = echo;
     crash_in_compile = 0;
     stack_floor = NULL;                                /* (a later parse elsewhere, another thread: its own) */
@@ -32914,10 +34814,12 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
     lit_c2 = 0;
     compiling = cc;
     ir_opt = cc->opt_level;
-    dbg_on = cc->debug && mode != 'C';
-    safe_on = cc->debug >= 2 && mode != 'C';
+    dbg_on = mode == 'C' || !cc->debug ? 0 : cc->debug < 0 ? -1 : 1;
+    safe_on = (cc->debug >= 2 || cc->debug <= -2) && mode != 'C';
     det_on = cc->deterministic;
     verbose_on = cc->verbose;
+    trace_names = mode == 'C' || mode == 'E' ? NULL : cc->trace;
+    prof_names = mode == 'C' || mode == 'E' ? NULL : cc->profile;
     unit_path = path;
     interp_on = cc->interp;
     if (det_on) {
@@ -32938,6 +34840,8 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
         prep.pending_defines[prep.npending_defines][0] = "__C2__";   /* the C² language, by version */
         prep.pending_defines[prep.npending_defines++][1] = "202612";
     }
+    again.body.name[0] = 0;
+    nimplicit = 0;
     err_jmp = &jb;
     if (setjmp(jb)) {                                  /* error(): abandon this compile */
         cc_keep = 0;
@@ -32951,6 +34855,15 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
             cc_free_all();                             /* error, some left out) all of the runtime */
             return -2;
         }
+        int more = again.body.name[0] && again.n < 20 && strlen(again.body.name) + 1 < sizeof again.body.name && !repl_here() && now_ms() - again.t0 < 1500;
+        if (more) nimplicit = 0; else implicit_calls(NULL, 0);   /* (the last attempt says them) */
+        again_log();
+        if (more) {                                    /* the other functions' errors too */
+            again.at[again.n++] = again.body;
+            cc_free_all();
+            return -2;
+        }
+        again_take();
         build_diagnostics(cc, path, source);           /* (before the free: source may be the compiler's memory) */
         cc_free_all();
         free(cc->errors);
@@ -33012,6 +34925,8 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
 #endif
     if (cc->debug && mode != 'C')                     /* C2_set_debug; C2_set_hook */
         buf_emit(&pre, "extern void *__c2_dbg_top;\nextern int __c2_dbg_hook;\nvoid __c2_dbg_event(long long event);\nvoid *__c2_tls(void);\n");
+    if (prof_names) buf_emit(&pre, "long long __c2_prof_in(void *function);\nvoid __c2_prof_out(long long depth);\n");
+    if (trace_names) buf_emit(&pre, "long long __c2_trace_in(const char *what, void *values);\nvoid __c2_trace_out(long long depth);\n");
     if (safe_on) buf_emit(&pre, "void __c2_index_fail(long long i, long long n, const char *name, const char *at);\n");
     if (safe_on || c2_ext) buf_emit(&pre, "void __c2_safe_fail(long long kind, long long a, long long b, const char *name, const char *at);\n");
     if (sandbox_on) buf_emit(&pre, "extern int __c2_throwing;\nextern int __c2_throwing_any;\nint __c2_throwing_now(void);\n");   /* C2_sandbox: exit() sets it */
@@ -33064,6 +34979,14 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
         main_order();
         be_module_begin();
         parse_all();
+        again.body.name[0] = 0;
+        if (again.n) {                                 /* (all the errors are known, but these) */
+#ifndef NO_MIR
+            linking = cc;
+            implicit_calls(symbol_found, 1);
+#endif
+            fatal();
+        }
         cs.cur_line = 0;
         for (int i = 0; i < sym.nfuncs; i++)
             if (!TBL(funcs, i).defined && !TBL(funcs, i).is_import && TBL(funcs, i).item_emitted)
@@ -33084,6 +35007,9 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
                 m = DLIST_TAIL(MIR_module_t, *MIR_get_module_list(bk.ctx));
             }
             linking = cc;
+            int nimp = nimplicit, bad = implicit_calls(symbol_found, 1);
+            (void)nimp;
+            if (bad) fatal();
             Buf unres = {0};                           /* the unresolved ones, all of them in one error */
             int nunres = 0;
             for (MIR_item_t it = DLIST_HEAD(MIR_item_t, m->items); it; it = DLIST_NEXT(MIR_item_t, it))
@@ -33109,7 +35035,8 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
                 MIR_gen_set_optimize_level(bk.ctx, (unsigned)cc->opt_level);   /* (-g too: its frame's stores are tagged, ir_dbg_regs) */
                 gen_on = 1;
                 link_level = (unsigned)cc->opt_level;
-                MIR_link(bk.ctx, cc->lazy && !threaded ? MIR_set_lazy_gen_interface : link_gen, import_resolver);
+                par.lazy = cc->lazy && !threaded, par.jobs = cc->jobs, par.done = par.n = 0;
+                MIR_link(bk.ctx, link_par, import_resolver);
                 MIR_gen_set_optimize_level(bk.ctx, link_level);
             }
             crash_functions(m);                         /* where a crash is, from here (and the program's __on_crash) */
@@ -33129,7 +35056,7 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
                         && (it->u.func->name[10] == 'R') == (pass == 0))
                         ((void (*)(void))it->addr)();
             MIR_set_code_batch(bk.ctx, 0);
-            int keep_gen = gen_on && cc->lazy;             /* lazy: functions are generated on their first call */
+            int keep_gen = gen_on && cc->lazy && !par.done;   /* lazy: functions are generated on their first call */
             if (gen_on && !keep_gen) MIR_gen_finish(bk.ctx);
             pool_trim(bk.ctx);
             gen_on = 0;
@@ -33169,6 +35096,7 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
 #endif
     }
     err_jmp = NULL;
+    implicit_calls(NULL, 0);
     build_diagnostics(cc, path, source);           /* (before the free: source may be the compiler's memory) */
     cc_free_all();
 #ifndef NO_MIR
@@ -33401,6 +35329,7 @@ void C2_thread_end(void) {
     cc_chunks = cc_cur = NULL;
     cc_kept_free(&cc_kbuild);
     if (proc.snap) snap_free(proc.snap);
+    (free)(var_next), (free)(var_bucket), var_next = var_head = NULL, var_bucket = NULL, vars_linked = vars_low = 0;
     (free)(proc.ir_pro), (free)(proc.ir_body), (free)(proc.ir_ops), (free)(proc.ir_strs);
     for (int t = 0; t < 8; t++) {                      /* the tables' blocks */
         void **blk = t == 0 ? (void **)*structs_blk : t == 1 ? (void **)*sigs_blk : t == 2 ? (void **)*typedefs_blk :
@@ -33517,11 +35446,14 @@ int C2_run_main(C2 *cc, int argc, char **argv) {
     void *m = C2_get(cc, "main");
     if (!m) return -1;
     if (c2_counting) c2_run.mains++, c2_run.main_since = now_ms();
+    if (cc->profile && !prof.running) prof_start();
     int ret = cc->main_np ? (int)((int64_t (*)(int64_t, char **))m)(argc, argv)
                                : (int)((int64_t (*)(void))m)();
     if (cc->main_void) ret = 0;                        /* (void main(): what it left in a register isn't a result) */
     if (c2_counting && c2_run.main_since) c2_run.main_ms += now_ms() - c2_run.main_since, c2_run.main_since = 0;
     fflush(stdout);
+    trace_more();
+    if (cc->profile) prof_end();
     return host_exiting ? host_exit_code : ret;       /* a sandboxed exit(n): n */
 }
 
@@ -33557,6 +35489,8 @@ void C2_delete(C2 *cc) {
     release_previous(cc);
 #endif
     free_globals(cc->globals, cc->nglobals);
+    free(cc->trace);
+    free(cc->profile);
     free(cc->fault);
     free(cc->diags);
     free(cc->diag_text);
@@ -33599,14 +35533,14 @@ static void *lib_open(const char *library, char *path, size_t path_size) {
     const char *base = library;                        /* the file name part, for the lib prefix */
     for (const char *p = library; *p; p++) if (*p == '/' || *p == '\\') base = p + 1;
     /* where: the system's search, then the current folder, the importing file's, and c2's own (a name with
-       a folder of its own: only that one) */
+       a folder of its own, "3rd/x64/SDL3": from here, then from those two; a full path: only that one) */
     const char *wheres[4] = {"", "./", lib_dirs[0], lib_dirs[1]};
-    int nwhere = base != library ? 1 : 4;
+    int full = library[0] == '/' || library[0] == '\\' || (library[0] && library[1] == ':'), nwhere = full ? 1 : 4;
     void *h = NULL;
     lib_tried[0] = '\0';
     int with_ext = strchr(base, '.') != NULL;          /* a file name already: libSDL3.so.0 */
     for (int w = 0; !h && w < nwhere; w++) {
-        if (w >= 2 && !wheres[w][0]) continue;
+        if ((w >= 2 && !wheres[w][0]) || (w == 1 && base != library)) continue;   /* (deep/x is ./deep/x) */
         size_t ne = with_ext ? 1 : sizeof exts / sizeof exts[0];
         for (size_t e = 0; !h && e < ne; e++) {
             for (int prefix = 0; !h && prefix < 2; prefix++) {

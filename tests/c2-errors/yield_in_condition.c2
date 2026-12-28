@@ -1,0 +1,3 @@
+int squares(int n) [[yield]] { for (int i : 0..n) yield i * i; }
+void patrol(int *h) [[yield]] { for (int i : 0..3) { ++*h; yield; } }
+int main() { int h = 0; while (patrol(&h)) ; }

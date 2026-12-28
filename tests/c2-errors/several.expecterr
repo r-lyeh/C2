@@ -1,0 +1,7 @@
+:4: error: missing argument for parameter 2 ('b') of 'image'
+:5: error: struct P has no member 'y'
+:6: error: ';' expected
+:11: error: undeclared identifier 'y'
+:9: error: '.' on 'int', which is not a struct
+  (in same with T = int, called at
+:12: error: there is no function 'visble' (did you mean 'visible'?)

@@ -1,0 +1,19 @@
+// A program run by c2 that embeds c2 can have all of its API (17 functions were missing)
+// (c2 -C: skipped: the API is in c2 only)
+struct C2;
+void C2_include_dir(C2 *c2, const char *dir);
+void C2_add_file(); void C2_crash_handler(); void C2_define(); void C2_load(); void C2_reflected();
+void C2_run_main(); void C2_runtime(); void C2_safe_reload(); void C2_self_test(); void C2_set_fetch();
+void C2_set_lazy(); void C2_set_opt_level(); void C2_set_stats(); void C2_thread_end(); void C2_unload();
+void C2_use_interpreter();
+
+int main() {
+    void *all[] = {
+        (void *)C2_include_dir, (void *)C2_add_file, (void *)C2_crash_handler, (void *)C2_define, (void *)C2_load,
+        (void *)C2_reflected, (void *)C2_run_main, (void *)C2_runtime, (void *)C2_safe_reload, (void *)C2_self_test,
+        (void *)C2_set_fetch, (void *)C2_set_lazy, (void *)C2_set_opt_level, (void *)C2_set_stats,
+        (void *)C2_thread_end, (void *)C2_unload, (void *)C2_use_interpreter,
+    };
+    for (void *f : all) if (!f) return 1;
+    puts("ok");
+}

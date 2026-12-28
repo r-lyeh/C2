@@ -65,6 +65,10 @@ C2_delete(c2);
   strings, arrays and maps come from it.  Its blocks carry C²'s 16 bytes in front, so a block a program
   hands the host goes back through the program's `free` (`C2_get(c2, "free")`), not straight to `a`.
   `NULL`: the C library's again.
+- A big program's machine code is made by one thread per core, all of it before `C2_compile` returns, even with `C2_set_lazy`.  To keep to
+  the calling thread: `C2_set_jobs(c2, 1)`; `C2_set_jobs(c2, n)`: n threads, always.
+- rpmalloc for the programs, the host's own malloc untouched: `C2_rpmalloc(c2, 1)`, in a host built with `-DC2_RPMALLOC` and
+  `3rd/c2-rpmalloc.c` (it returns 0 without them).  A block of theirs that the host frees goes through their `free`.
 - An arena per instance: `C2_set_arena(c2, 1, max_bytes)` makes the next compiles' `malloc`, `calloc`,
   `realloc`, `free`, `strdup` and `strndup` (and so the runtime's strings, arrays and maps) take memory
   from chunks this `C2` owns.  A script's wild writes then can't reach the host's heap, and a crash
@@ -112,7 +116,7 @@ C2_delete(c2);
   `C2_errors`.  The column is where the token being read was on that line (the preprocessor doesn't keep
   columns), 0 when it isn't found there.
 - A debugger for running scripts, as Lua's debug hooks (`lua_sethook`, `lua_getstack`, `lua_getlocal`,
-  `lua_setlocal`), on scripts compiled with `C2_set_debug`: `C2_set_hook(hook, mask, ud)` calls `hook(event,
+  `lua_setlocal`), on scripts compiled with `C2_set_debug(c2, 1)`: `C2_set_hook(hook, mask, ud)` calls `hook(event,
   ud)` on `C2_HOOK_LINE` (every statement), `C2_HOOK_CALL` / `C2_HOOK_RETURN`, or `C2_HOOK_BREAK` (a
   statement on a `C2_breakpoint(file, line, 1)` line; with only that in the mask the lines are checked in
   C² and the hook hears nothing else).  The hook runs inside the script: to pause, don't return (run the
@@ -120,14 +124,18 @@ C2_delete(c2);
   function, file, line and variable count, `C2_local(level, i, &local)` a variable's name, kind, size and
   address (read or write it), `C2_local_text` its value as text (`"hp = 75"`), `C2_local_set(level, i,
   "120")` a new value for a number, char or bool.  The cost: a load and a branch per statement while no
-  hook is set.  `tour/63_embedding.c` shows it all, run by `c2` itself.
+  hook is set.  `tour/64_embedding.c` shows it all, run by `c2` itself.
 - Lockstep and replays: `C2_set_deterministic(c2, 1)` (`c2 -det`) makes the next compiles give the same
   results on x86 and ARM, Windows, Linux and macOS: a division by 0 crashes everywhere, `INT_MIN / -1`
   wraps, a float to int conversion out of range is the same (NaN 0, else the nearest end).  Integers wrap
   and float arithmetic is plain IEEE (no fused multiply-add) either way.  The math functions (`sin`,
   `pow`, `lgamma`...) are runtime/libm.c2's, the same bits everywhere and under 1 ulp; each is `[[weak]]`,
   so a script's own `sin` replaces it.
-- Debugging: `C2_set_debug(c2, 1)` makes the next compiles keep a script call stack (a store per
+- `C2_set_trace(c2, "hero_*,main")`: the next compiles' calls of those functions print a line each on stderr, with their arguments (`"*"`: the
+  program's own, `"**"`: the runtime's too, `NULL`: none, the default).  `c2 --trace`; see LANGUAGE.md.
+- `C2_set_profile(c2, "*", 10)`: where the time goes in the next compiles' functions: a table on stderr every 10 seconds (0: no) and when
+  `C2_run_main` or the process ends.  `c2 --profile`; see LANGUAGE.md.
+- Debugging: `C2_set_debug(c2, -1)` (or 1, with a debugger: `C2_set_hook`, whose code takes twice as long to make) makes the next compiles keep a script call stack (a store per
   statement and a few per call, variables kept in memory, at most `-O1`: up to twice as slow on
   call-heavy code; see LANGUAGE.md); crash reports show each frame's parameters and variables.  `C2_backtrace()` returns it, innermost
   first (`  update() at game.c2:42`), say from a host function a script called; `C2_crash_handler(1)`

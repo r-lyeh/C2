@@ -1,0 +1,59 @@
+// #pragma comment(lib, "folder/name") from a script in another folder than the current one: looked for next to the script too, as a plain name is
+// (c2 -C: skipped: it embeds c2)
+struct C2;
+C2 *C2_new(void);
+void C2_delete(C2 *c2);
+const char *C2_compile(C2 *c2, const char *filename, const char *source);
+
+bool copy(const char *from, const char *to) {
+    FILE *in = fopen(from, "rb"), *out = in ? fopen(to, "wb") : NULL;
+    char buf[4096];
+    if (out) for (size_t n; (n = fread(buf, 1, sizeof buf, in)) > 0;) fwrite(buf, 1, n, out);
+    if (in) fclose(in);
+    if (out) fclose(out);
+    return out != NULL;
+}
+
+char dir[64];                                             // (a process each: the suite runs several)
+
+string system_library() {
+#ifdef _WIN32
+    return string("%s\\System32\\version.dll", getenv("SystemRoot"));
+#else
+    // linux: the C math library, wherever this process has it
+    char line[1024];
+    FILE *f = fopen("/proc/self/maps", "r");
+    if (!f) return "";
+    defer fclose(f);
+    while (fgets(line, sizeof line, f))
+        if (char *path = strchr(line, '/'); path && strstr(path, "/libm.so")) return string_n(path, strcspn(path, "\n"));
+    return "";
+#endif
+}
+
+// from a script in dir, which isn't the current folder
+bool loads(const char *name) {
+    char here[1024];
+    getcwd(here, sizeof here);
+    C2 *c2 = C2_new();
+    const char *error = C2_compile(c2, f"{here}/{dir}/script.c".data(),
+        f"#pragma comment(lib, \"{name}\")\nint main(void) {{ return 0; }}\n".data());
+    bool ok = !*error;
+    C2_delete(c2);
+    return ok;
+}
+
+int main() {
+    snprintf(dir, sizeof dir, "c2_lib_tmp%d", (int)getpid());
+    string deep = f"{dir}/deep", one = f"{dir}/c2_plain.so", two = f"{dir}/deep/c2_deep.so", from = system_library();
+    mkdir(dir, 0777);
+    mkdir(deep.data(), 0777);
+    bool ok = true;
+    if (from.len() && copy(from.data(), one.data()) && copy(from.data(), two.data()))   // (else: none to copy, macOS)
+        ok = loads("c2_plain.so") & loads("deep/c2_deep.so") & !loads("deep/c2_none.so");
+    remove(one.data());
+    remove(two.data());
+    rmdir(deep.data());
+    rmdir(dir);
+    puts(ok ? "ok" : "not found");
+}

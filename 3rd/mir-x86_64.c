@@ -200,7 +200,9 @@ void _MIR_redirect_thunk (MIR_context_t ctx, void *thunk, void *to) {
     memcpy (pattern, long_jmp_pattern, sizeof (long_jmp_pattern));
     memcpy (pattern + 2, &to, 8);
   }
-  _MIR_change_code (ctx, thunk, pattern, sizeof (short_jmp_pattern));
+  /* c2: the first 8 bytes at once and last: another thread may be going through the thunk (a lazily made function) */
+  _MIR_change_code (ctx, (uint8_t *) thunk + 8, pattern + 8, sizeof (short_jmp_pattern) - 8);
+  _MIR_change_code (ctx, thunk, pattern, 8);
 }
 
 static const uint8_t save_pat[] = {
@@ -748,6 +750,10 @@ void *_MIR_get_wrapper (MIR_context_t ctx, MIR_item_t called_func, void *hook_ad
      addresses overwrote the code, and every lazily generated function crashed on Windows) */
   size_t call_func_offset = 12, ctx_offset = 22, hook_offset = 32, rel32_offset = 41;
 #endif
+  static const uint8_t far_jmp_pat[] = {
+    0xff, 0x25, 0, 0, 0, 0, /* jmpq *0(%rip) */
+    0,    0,    0, 0, 0, 0, 0, 0,
+  };
   uint8_t *addr;
   VARR (uint8_t) * code;
   void *res;
@@ -757,10 +763,14 @@ void *_MIR_get_wrapper (MIR_context_t ctx, MIR_item_t called_func, void *hook_ad
   memcpy (addr + call_func_offset, &called_func, sizeof (void *));
   memcpy (addr + ctx_offset, &ctx, sizeof (void *));
   memcpy (addr + hook_offset, &hook_address, sizeof (void *));
+  /* C²: the end may be further than 2 GB (on Windows code pages come from anywhere): then the jump goes to the
+     next insn, and that one to the full address */
+  addr = push_insns (code, far_jmp_pat, sizeof (far_jmp_pat));
+  memcpy (addr + 6, &wrapper_end_addr, sizeof (void *));
   res = _MIR_publish_code (ctx, VARR_ADDR (uint8_t, code), VARR_LENGTH (uint8_t, code));
   VARR_DESTROY (uint8_t, code);
   int64_t off = (uint8_t *) wrapper_end_addr - ((uint8_t *) res + rel32_offset + 4);
-  assert (INT32_MIN <= off && off <= INT32_MAX);
+  if (off < INT32_MIN || off > INT32_MAX) off = 0;
   _MIR_change_code (ctx, (uint8_t *) res + rel32_offset, (uint8_t *) &off, 4); /* LE */
   return res;
 }

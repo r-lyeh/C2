@@ -4,6 +4,123 @@ Newest first.  Proposals marked *(MR)* came from MR.
 
 ### Dec/2026
 
+**1.0.7 in short**
+- Coroutines that give values: `[[yield]]` on a function, `yield v;` in it, `for (int x : squares(5))`.
+- `c2 --trace`: every call with its arguments.  `c2 --profile`, `-p`: where the time goes.
+- Several errors per compile; the nearest name for a function that doesn't exist; two warnings in `.c2`.
+- Big programs start sooner: machine code on all the cores, `-g` in half the time, big functions many times faster.
+- Sums and limits in memory, 1.5 to 2.5 times faster; choices without a branch on ARM64; `-rpmalloc`.
+- sqlite's shell, ufbx, dr_wav and dr_mp3 compile.  `min`, `max`, `clamp`, `lerp`; `free(x)` of an array, a map, a `string`.
+- Fixes: field attributes ignored before a default, crashes at a function's first call (Windows, lazy functions and other threads).
+
+**1.0.7, one by one**
+- 1.0.7: **coroutines that give values**: `int squares(int n) [[yield]] { for (int i : 0..n) yield i * i; }`, then `for (int x : squares(5))`.
+  `[[yield]]` on a function: calling it makes a coroutine.  `yield v;` gives a value and pauses, `yield;` pauses (`void`), `return;` ends it.  By hand:
+  `auto c = squares(5); while (c(&x)) ...`, and with no values `while (p()) ...`: true while it paused, false once it ended.  Functions it calls may
+  `yield` too.  Freed with its variable, or at a loop's `break`.  `enumerate()` and `zip()` take them.  `yield` is a word like any other in `.c`
+  files, and where something has that name.  tests/c2/yield*.c2, tour/57_yield.c2 (the demos after it move up by one).
+- 1.0.7: **`c2 --trace game.c2`**: every call as it happens, on stderr, with its arguments: `0.032 ms   hero_hit(h=0x7ffc.., by=3)  game.c2:4`, indented by
+  who called whom.  `--trace='hero_*,main'` those only, `--trace='**'` the runtime's too, `--trace={}` with
+  structs' fields.  For a host, `C2_set_trace(c2, names)`.  After Justine
+  Tunney's ftrace, <https://jart.dev/ftrace/>.  tests/c2-debug/trace*.c2.
+- 1.0.7: **`c2 --profile game.c2`** (or `-p`): where the time goes, a table on stderr every 10 seconds and at the end: self, total and calls of each function.
+  `--profile=2` every 2 seconds, `--profile='hero_*'` those only.  About 2 ns a call.  For a host, `C2_set_profile(c2, names, seconds)`.
+  tests/c2-debug/profile.c2.
+- 1.0.7, fixed: with a source given as text to `C2_compile`, and no file of that name, the runtime's functions counted as the program's own.
+- 1.0.7, fixed: `float c [[skip]] = 3;`: a field's `[[skip]]`, `[[name]]`, `[[clamp]]` and `[[comment]]` between its name and its default (or its
+  `: bits`) were lost without a word.  tests/c2/field_attributes.c2.
+- 1.0.7: **several errors per compile**: the first of each function, up to 20.  A body with an error is left out and the compile starts again, so
+  none is another's consequence.  An error outside of a body still ends it.  tests/c2-errors/several.c2.
+- 1.0.7: in `.c2`, a call of a function that doesn't exist is an error where it's called: `z.c2:2: error: there is no function 'visble' (did you mean
+  'visible'?)`.  It was a warning, and then an error with no line.
+- 1.0.7: `min(a, b)`, `max(a, b)`, `clamp(x, lo, hi)` and `lerp(a, b, t)` in `.c2`, for any numbers; the program's own come first.  tests/c2/min_max.c2.
+- 1.0.7: two warnings in `.c2`: `if (a = 2)`, and a function that can end without returning its value.  tests/c2-debug/warnings.c2.
+- 1.0.7, fixed: an unknown function's error could suggest a private one of the runtime.
+- 1.0.7: a plain `mtx_t` that several threads want is about 20% faster (30 threads, 100,000 locks each: 0.38 s, from 0.47): it writes nothing beside the
+  system's own lock, so that memory isn't passed from core to core.  From <https://jart.dev/mutex/>.
+- 1.0.7: when all the machine code is made at once (`-eager`, `C2_set_lazy(c2, 0)`), several cores share it from 40,000 MIR instructions on two cores, not
+  200,000: 435 ms were 285 for a program of 165,000.  A lazy one starts them where it did.
+- 1.0.7: `for (T x : c)` walks any `closure(bool(T *))`: called until it returns false.
+- 1.0.7: **`c2 -g` starts a big program in half the time**: sqlite's 150,000 lines, all their machine code made by one thread, 7.7 s before, 3.2 now
+  (1.7 without `-g`).  The check for a debugger's hook at every statement, and all it had to read again after it, is left out.  For a host:
+  `C2_set_debug(c2, -1)` (or -2, as `-gg`): the call stack without `C2_set_hook`'s events.  1 and 2 are as they were.
+- 1.0.7, fixed: with `C2_set_lazy`, a thread that C² didn't start (SDL's audio) could crash the program when it called a function for the first time
+  while another thread did.  tests/c2/lazy_foreign_thread.c.
+- 1.0.7: `c2 --version` says which build it is before a release: `1.0.7-dev23` (`C2_STATE` in c2.h).
+- 1.0.7: a generic function takes attributes after its parameters: `T first(T *p, int n) [[nodiscard]] { ... }`.  It was "type expected".
+- 1.0.7, fixed: a `(`, `{` or `;` missing in an imported file is that file's error, at the bracket left open: `a.c2:2: error: '(' without its ')': the file ends
+  first`.  It was the error of the file imported after it.  tests/c2-errors/import_unclosed*.c2.
+- 1.0.7, fixed: in a module, a closure that captures something it owns (a `string`, an array, another closure) was "used but never defined".
+  tests/c2/yield_module.c2.
+- 1.0.7: **a big program's machine code is made on all the cores**.  From 50,000 MIR instructions on (with 8 cores; 200,000 with 2), all of it before
+  `main()`, where one thread made each function at its first call.  A generated program of 2,500 functions, 2 cores: making the code took 8.2 s and
+  takes 4.2, the whole run 14.5 s and 10.6; with more cores, less.  Reading and parsing are still one thread's.  `-jN`: N threads; `-j1`: as before.
+  For hosts, `C2_set_jobs`.  `c2 --stats` says how many did it.  tests/c2/jobs.c.
+- 1.0.7, fixed: on Windows a big program could crash at the first call of a function, when its code and the generator's stub were given pages more
+  than 2 GB apart.  Not with `-eager`.  On ARM64 the same, over 128 MB.
+- 1.0.7: `free(x)` of an `array(T)`, a map, a set or a struct with a `[[destructor]]` (a `string`) is `x.free()`, and `free(a, b, c ...)` takes them too.  It was
+  the C library's `free()`: a crash, or for a struct an error.  Of an `int a[3]`, an error.  tests/c2/free_owner.c2.
+- 1.0.7: `(c ? a : b).push(x)`: a method on the one picked, as in C++, and `(c ? p : q).x = 1`, `&(c ? p : q)`, for two of one type in memory.  It was
+  "cannot take the address of this expression".  tests/c2/cond_lvalue.c2.
+- 1.0.7, fixed: a `typedef` in a block was the whole file's: another of its name, in another function or block, was "conflicting typedef" (ufbx.c's
+  sorting macros).  tests/c2/typedef_scope.c, typedef_scope_nested.c2.
+- 1.0.7: `<wchar.h>` has `mbstate_t`, `mbrtowc`, `wcrtomb`, `mbrlen`, `mbsinit`, `mbsrtowcs`, `wcsrtombs` (UTF-8, as `<uchar.h>`'s): dr_wav.h and dr_mp3.h
+  compile with their file functions.  tests/c2/wchar_multibyte.c.
+- 1.0.7, fixed: `#pragma comment(lib, "3rd/x64/SDL3.dll")`, a name with a folder, is looked for next to the script and next to c2 too, as a plain name
+  is; it was only from the current folder.  tests/c2/lib_subfolder.c2.
+- 1.0.7: a script that embeds c2 can have all of its API: 17 functions were missing (`C2_include_dir`, `C2_add_file`, `C2_load`...).  tests/c2/api_all.c2.
+- 1.0.7, fixed: `(x) = 1` didn't count as setting `x`: "used uninitialized" (ufbx.c, sqlite3.c).  tests/c2/paren_assign.c.
+- 1.0.7, fixed: c2.c with `-DC2_NO_MAIN` still had a `main()`.  tests/c2-abi builds it so.
+- 1.0.7: `<stdio.h>` has POSIX's `off_t`, `fseeko`, `ftello`, `popen` and `pclose`, outside Windows (ufbx.c after SDL.h), and there
+  `_fseeki64`, `_ftelli64`, `_fileno`, `_popen` and `_pclose`, as Microsoft's.  tests/c2/stdio_posix.c.
+- 1.0.7: **sqlite's shell compiles and runs** (`c2 shell.c sqlite3.c`; 3.44 and 3.52 tried; on Windows see LANGUAGE.md).  What it needed:
+  - Windows' C library: `_get_osfhandle`, `_open_osfhandle`, `_setmode`, `_open`, `_read`, `_write`, `_lseek`, `_lseeki64`, `_commit`, `_chsize`, `_chmod`
+    (UTF-8 paths, c2's own C library: one table of files), `_snprintf`, `fgetws`, `fputws`, `_wpopen`, `_wfindfirst`, `_wcsicmp`...; `struct __stat64`,
+    `_stat`, `_wstat`, `_S_IFCHR`.  The sandbox refuses the new ones that write, and the wide ones it had missed (`_wremove`, `_wunlink`, `_wrename`...).
+    tests/c2/win_io.c.
+  - `<intrin.h>` on Windows is c2's own: the intrinsics it has (`_Interlocked...`, `_BitScan...`, `_byteswap...`, `_rotl`, `_umul128`...).  MSVC's asks for
+    the SSE and AVX ones, an error.  tests/c2/win_intrin.c.
+  - `x.LowPart` of a `LARGE_INTEGER`, as MSVC's programs write it; `x.s.LowPart` still works.  `_msize` is that of c2's own `malloc`.
+  - fixed: a macro of one header that another header undefines was gone for the program's other files: `<fcntl.h>` in one and `<windows.h>` in another gave
+    "corecrt.h:376: ')' expected".  tests/c2/units_undef.c2.
+  - fixed: a `switch` whose table had 200 entries or more was "internal: an instruction of 341 operands".  tests/c2/switch_big.c.
+  - fixed: `offsetof` wasn't a constant (an array's size, an enum, a case).  tests/c2/offsetof_const.c.
+  - fixed: a function that returns a function pointer, or a pointer to an array, used before its body: "already defined as import".
+    tests/c2/returns_pointer.c.
+  - fixed: pieces of a string with more than 8 lines between them (a comment): "';' expected".  tests/c2/string_gap.c.
+  - fixed: two files of a program that each spell out the same struct (sqlite3.c doesn't include sqlite3.h) were "conflicting types".
+    tests/c2/units_types.c2.
+  - `<errno.h>` has the rest of POSIX's names (`ETIMEDOUT`, `ENOLCK`, `ECONNRESET`...); `realpath` is in `<stdlib.h>` outside Windows.
+  - a warning about a variable-length array in scope where there was none is gone.
+- 1.0.7, fixed: a parameter named `a_` or `r_` was "redeclaration of 'a_'", at a line of no file, in a program with anything named `any`: the name brings
+  reflection in, and its wrapper for each function used those names itself.  Its names are reserved ones now.  tests/c2/reflect_param_names.c2.
+- 1.0.7, fixed: a local whose name began with `proto_` or `_str` could hang the compiler.  tests/c2/item_names.c.
+- 1.0.7: **choices without a branch on ARM64** too: `x < lo ? lo : x`, `if (a > b) t = a;`, `x & 1 ? p : q` are a `csel`, where 1.0.6 did it on x86-64
+  only.  The same rules for when a branch stays.  With more values than registers, `csel`'s two are loaded between it and the comparison.
+  tests/c2/select_crowded.c.
+- 1.0.7: **sums and limits in memory** cost a loop much less (x86-64 and ARM64).  `*sum += a[i]`, `p->total += a[i]`: the sum stays in a register too, and
+  is still stored each round (2.5 and 1.7 times faster: `gcc -O3`'s times).  `for (i = 0; i < v->n; i++) v->data[i] = k`: `v->n` is read once, when a
+  test before the loop says that nothing it stores can change it (1.9 to 2.4 times).  With both, `c[i][j] += a[i][k] * b[k][j]` 1.5 times.  Memory that does
+  overlap gives what it gave.  Not what decides a way out, other than the limit: that may be another thread's flag.  tests/c2/kept.c, tests/fuzz_loops.py.
+- 1.0.7: **big functions compile much faster**: the time no longer grows with the square of their size.  Two functions of 10,000 loops: reading them
+  took 9.8 s and takes 0.7 (at `-O2`, 23.5 and 0.8); of 10,000 pairs of variables, 6.6 s and 0.5.  Their machine code, up to 30% less.  From some
+  1,000 statements in a function it's already half the time to read; small ones as before.  The code that comes out is the same.
+- 1.0.7: **the machine code of big functions that pass structs by value**, as generated ones do, is made up to 20 times faster, and with much less
+  memory.  Ten functions of 500 calls each (machine code, one thread): 25.4 s to 1.3 at `-O0`, 28.2 to 1.2 at `-O2`; with loops and branches too,
+  37.4 to 3.1 and 44.9 to 2.6.  A function with over 200 structs and arrays on its stack keeps them in one block, at any level: their addresses took
+  a register each, from its start.  And MIR's register allocation and dead stores look at each thing once.  The rest's code is the same.
+  tests/c2/many_slots.c.
+- 1.0.7: `c2 --stats` gives the time making machine code by itself, and names the three largest functions.
+- 1.0.7: **`c2 -rpmalloc prog.c2`**: the program's `malloc`, `free`... are [rpmalloc](https://github.com/mjansson/rpmalloc)'s.  On Linux: binary-trees 1.75 s
+  to 1.00, hash 3.79 to 3.15, hash.c2 1.97 to 1.66, heapsort 5.31 to 4.89; start-up the same.  A block that the C library or a DLL made may still be
+  freed; one of the program's that a DLL frees may not.  For hosts, `C2_rpmalloc(c2, 1)`.  In c2 when built with `-DC2_RPMALLOC` and
+  3rd/c2-rpmalloc.c (`make`, `make.bat`); with `cl` too, no new flags.  tests/c2/rpmalloc.c2.
+- 1.0.7, fixed: c2, and the C from `c2 -C -b`, build with mingw's gcc (`make` in an MSYS2 or w64devkit shell): with the older msvcrt.dll, `TIME_UTC` and
+  `quick_exit` were missing, and the Makefile asked for `-ldl`.
+- 1.0.7: our `<time.h>` has POSIX's `clock_gettime`, `clock_getres`, `clock_settime`, `nanosleep`, `clock_nanosleep` (Linux) and the `CLOCK_...` names, on
+  Linux, macOS and wasm.  Not on Windows, whose C library has none: `timespec_get`.  tests/c2/posix_clocks.c.
+- 1.0.7: `c2 --version` prints `c2 1.0.7`, and `__C2C__` is `107`.
+
 **1.0.6 in short**
 - Closures, `[a, b](int x) { ... }`; lists as in Python: `slice`, `sorted`, `each`, `filter`, and loops over `enumerate`, `zip` and a map's
   `(k, v)`; lists for maps and sets; a string's methods on literals.
@@ -65,7 +182,7 @@ Newest first.  Proposals marked *(MR)* came from MR.
 - 1.0.6, fixed: `x = make()` lost what `x` had, when `x` is a struct of a few members with a `[[free]]` and a `[[copy]]` whose address nothing takes.
 - 1.0.6, fixed: a local declared in a `defer { }` block, and an array, map or set a call returns there, were never destroyed.  tests/c2/defer_locals.c2.
 - 1.0.6: `thrd_create(&t, [a, b]() { ... })`: a thread from a closure, which it keeps until it ends; what it returns is `thrd_join`'s
-  result.  tests/c2/thread_closure.c2, tour/76_threads.c2.
+  result.  tests/c2/thread_closure.c2, tour/77_threads.c2.
 - 1.0.6: **allocators of the program's own, faster**: binary-trees (18) with a simple pool pushed takes 1.1 s, from 3.1;
   with the C library's `malloc`, 1.4 s, from 1.6.  What a block carries is worked out once per allocator, the one on top is
   read without a thread-local until there is a second thread, and each thread counts apart (two that share one: 0.4 s, 3 s with one lock).
@@ -98,7 +215,7 @@ Newest first.  Proposals marked *(MR)* came from MR.
   closure; the type `closure(double(double))`, which takes plain functions too.  With no captures, a plain function pointer.  A
   C callback with a `void *` last takes `f.code, f.ctx`.  `sorted`, `each`, `filter` and generics' `S (*f)(T)` take them.  A
   `[[persist]]` one moves to the reloaded program's code when its text and captures are the same, else it's empty, with a
-  warning.  runtime/closure.c2, tests/c2/closures*.c2, tour/75_closures.c2.
+  warning.  runtime/closure.c2, tests/c2/closures*.c2, tour/76_closures.c2.
 - 1.0.6: for-each through a pointer: `for (int x : xs)` with `array(int) *xs`, a map's, a set's, a string's; and `for (string s : names)`
   over C strings, each one a string to change.  tests/c2/for_through_pointer.c2.
 - 1.0.6: `c2 --version` prints `c2 1.0.6`.  gcc 13's `-Wformat-truncation` warnings in `make release` are gone.
@@ -120,7 +237,7 @@ Newest first.  Proposals marked *(MR)* came from MR.
 - 1.0.6: lists: `xs.slice(1, 3)`, `xs.sorted()`, `xs.reversed()`, `xs.each(f)`, `xs.filter(ok)` give new ones; `xs.sort()` needs no
   comparison function (the items' `<`).  A program's own function of the same name for an `array(T)` comes first.  tests/c2/lists.c2.
 - 1.0.6: `for (let (k, v) : map)`, `for (let (i, x) : enumerate(xs))`, `for (let (a, b) : zip(xs, ys))`, and nested,
-  `(i, (k, v))`.  tests/c2/for_pairs.c2, tour/73_lists.c2.
+  `(i, (k, v))`.  tests/c2/for_pairs.c2, tour/74_lists.c2.
 - 1.0.6: text has a string's methods that only read it: `"a,b".split(",")`, `"abc".find("c")`, `p.len()` of a `char *`; and
   `"abc" == s` works with the text first.  tests/c2/text_methods.c2.
 
@@ -146,7 +263,7 @@ Newest first.  Proposals marked *(MR)* came from MR.
   one `?:` inside another.  An array's must still say `.copy()`, which was refused there too.  tests/c2/cond_owned.c2.
 - 1.0.5: `x.copy()` of an array, a map or a set that nobody kept (`total(a.copy())`, `m.copy().count()`) was never freed.
 - 1.0.5: generics can return `array(T)`, `map(K, T)` and `set(T)`, take a function (`S (*f)(T)`: what it returns is `S`) and be called as
-  methods, `xs.slice(1, 3)`.  tests/c2/generic_containers.c2, tour/73_lists.c2.
+  methods, `xs.slice(1, 3)`.  tests/c2/generic_containers.c2, tour/74_lists.c2.
 - 1.0.5: a function returning a `map` or `set` conflicted with its own prototype.
 - 1.0.5: `[[operator[]]]` (and any other) for `T *` and for `const T *`: the one that fits the object.  tests/c2/operator_const.c2.
 - 1.0.5: `names.len()` on an `array(string)` was the first string's length, silently: an error now (`count()`).  `names.hash()` hashed only

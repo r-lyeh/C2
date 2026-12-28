@@ -1,0 +1,13 @@
+// each function's error, in one compile; what they cause (u4's call of a function with an error) isn't one
+void image(int a, int b);
+struct P { int x; };
+void u1() { image(1); }
+int u2(P p) { return p.y; }
+void u3() { int n = 1
+    n++; }
+int u4() { return u2((P){1}); }
+T same(T a) { return a.nope; }
+void u5() { same(3); }
+void u6() { auto f = [](int x) { return y + x; }; f(1); }
+int main() { visble(1); return u4(); }
+void visible(int x) { }

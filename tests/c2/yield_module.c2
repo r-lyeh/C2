@@ -1,0 +1,7 @@
+// a coroutine and closures that own what they captured, made in a module
+#import "inc/yield_mod"
+int twice(int yield) { yield = yield * 2; return yield; }       // (a name like another, where something has it)
+int main() {
+    for (int x : gen(3)) printf("%d ", x);
+    auto f = mk("abc"), g = mk2("abcd"); printf("%d %d %d\n", f(), g(), twice(4));
+}

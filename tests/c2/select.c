@@ -1,11 +1,11 @@
 /* `x < lo ? lo : x` and small ifs with a conditional move (ir_select), and those that must stay branches */
-// shape (x86-64): clamp has at least 2 sellts
-// shape (x86-64): larger has at least 1 sellts
-// shape (x86-64): pick has at least 1 seleqs
-// shape (x86-64): both has at least 2 sellt
-// shape (x86-64): runmax has at most 0 sellts      (each round would wait for the last one's m)
-// shape (x86-64): search has at most 0 sellts      (lo makes the next address)
-// shape (x86-64): count_of has at most 0 seleqs      (x == k: rarely true, a branch is guessed)
+// shape: clamp has at least 2 sellts
+// shape: larger has at least 1 sellts
+// shape: pick has at least 1 seleqs
+// shape: both has at least 2 sellt
+// shape: runmax has at most 0 sellts      (each round would wait for the last one's m)
+// shape: search has at most 0 sellts      (lo makes the next address)
+// shape: count_of has at most 0 seleqs      (x == k: rarely true, a branch is guessed)
 #include <stdio.h>
 int clamp(int *a, int n, int lo, int hi) { int s = 0; for (int i = 0; i < n; i++) { int x = a[i]; if (x < lo) x = lo; if (x > hi) x = hi; s += x; } return s; }
 int larger(int *a, int *b, int n) { int s = 0; for (int i = 0; i < n; i++) s = s * 3 + (a[i] > b[i] ? a[i] : b[i]); return s; }

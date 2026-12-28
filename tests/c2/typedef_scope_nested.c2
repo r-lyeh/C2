@@ -1,0 +1,22 @@
+// Typedefs of blocks, seen from a nested function and a closure, which are compiled after the function they're in
+typedef int unit;
+int main() {
+    typedef float unit;
+    closure(int(int)) f, g;
+    {
+        typedef double item;
+        int size(void) { item a[2]; return sizeof a + sizeof(unit); }
+        f = [](int v) { return (int)(sizeof(item) * 10 + sizeof(unit)); };
+        { typedef char item; int one() { return sizeof(item); } printf("%d ", one()); }
+        printf("%d %d\n", size(), f(0));
+    }
+    {
+        typedef short item;
+        typedef char unit;
+        g = [](int v) { typedef long unit; return (int)(sizeof(item) * 10 + sizeof(unit)); };
+        array(item) xs = {1, 2};
+        printf("%d %zu %zu\n", g(0), sizeof xs[0], sizeof(unit));
+    }
+    printf("%zu\n", sizeof(unit));
+    return 0;
+}

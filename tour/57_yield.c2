@@ -1,0 +1,27 @@
+// [[yield]]: calling the function makes a coroutine. `yield v;` gives a value and pauses there; it goes on when asked for the next one.
+
+int squares(int n) [[yield]] { for (int i : 0..n) yield i * i; }
+
+long fibonacci() [[yield]] { long a = 0, b = 1; while (true) { yield a; long next = a + b; a = b; b = next; } }
+
+struct node { int value; node *left, *right; };
+void walk(node *n) { if (n) { walk(n->left); yield n->value; walk(n->right); } }   // a helper: yields for whoever called it
+int in_order(node *root) [[yield]] { walk(root); }
+
+void guard(string name, int steps) [[yield]] { for (int i : 0..steps) { printf("%s:%d ", name.data(), i); yield; } }
+
+int main() {
+    for (int x : squares(5)) printf("%d ", x);
+    puts("");
+    for (long f : fibonacci()) { if (f > 50) break; printf("%ld ", f); }           // no end of its own: break frees it
+    puts("");
+
+    node a = {1}, c = {3}, b = {2, &a, &c};
+    auto it = in_order(&b);                                                        // by hand: true while there's a value
+    int v;
+    while (it(&v)) printf("%d ", v);
+    puts("");
+
+    auto ada = guard("Ada", 2), bo = guard("Bo", 3);                               // no values: true while it paused
+    while (ada() | bo()) puts("");                                                 // `|`, not `||`: both take a step
+}

@@ -1,0 +1,8 @@
+g 1
+7 6 2 2
+one two
+pair 2
+h 7.5 'r_' 'a_' 'res_'
+sum 11 9 'a_' 'r_' 'res_'
+same 3 'same_arg0'
+noname 3 'p_arg0' 'b_'

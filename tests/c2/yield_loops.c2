@@ -1,0 +1,16 @@
+// for over a coroutine: enumerate, zip, names for the parts, pointers to the item
+int sq(int n) [[yield]] { for (int i : 0..n) yield i * i; }
+string ws() [[yield]] { yield "a"; yield "b"; yield "c"; }
+(int, string) pairs() [[yield]] { yield (1, "one"); yield (2, "two"); }
+int main() {
+    for (let (i, x) : enumerate(sq(4))) printf("%d:%d ", i, x);
+    for (let (i, w) : enumerate(ws())) printf("%d:%s ", i, w.data());
+    for (let (a, w) : zip(sq(9), ws())) printf("%d%s ", a, w.data());
+    for (let (a, w) : pairs()) printf("%d %s ", a, w.data());
+    for (auto *p : pairs()) printf("%d %s ", p->_0, p->_1.data());
+    for (int *p : sq(3)) printf("%d ", ++*p);
+    for (let (a, b) : zip(ws(), ws())) printf("%s%s ", a.data(), b.data());
+    long t = 0; for (long x : sq(3)) t += x; printf("%ld ", t);
+    int xs[] = {7, 8}; for (let (a, b) : zip(xs, sq(5))) printf("%d,%d ", a, b);
+    puts("");
+}

@@ -1,0 +1,1 @@
+:3: error: patrol(...) makes a new coroutine each time: keep it in a variable first, `auto c = patrol(...);`, then ask c(...)

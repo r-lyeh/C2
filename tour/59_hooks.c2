@@ -1,4 +1,5 @@
 // Define __on_enter / __on_leave and every function calls them: tracing, profilers, call stacks.
+// (To see the calls of a program as it is: c2 --trace game.c2; where its time goes: c2 --profile game.c2)
 
 void __on_enter(const char *func, const char *file, int line) { printf("-> %s\n", func); }
 int twice(int x) { return 2 * x; }

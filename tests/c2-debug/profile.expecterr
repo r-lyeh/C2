@@ -1,0 +1,3 @@
+profile: the whole run
+self              total         calls  function
+  3  busy  profile.c2:4

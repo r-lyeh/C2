@@ -2,7 +2,7 @@
 //
 // Hot reload: the host compiles a new version of the script while it runs, and [[persist]] globals keep
 // their values across it.  A persisted struct moves field by field, matched by name, so the new version
-// can add fields (they start as the new initializer has them: level 0 here).  Plain C; runs under c2 like 63_embedding.c.
+// can add fields (they start as the new initializer has them: level 0 here).  Plain C; runs under c2 like 64_embedding.c.
 // c2 -C: skipped (the API is c2's, not c2_rt's)
 
 #include <stdio.h>

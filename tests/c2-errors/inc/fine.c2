@@ -1,0 +1,1 @@
+[[export]] int b_two() { return 2; }      // nothing wrong here

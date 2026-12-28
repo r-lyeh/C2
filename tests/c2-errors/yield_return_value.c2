@@ -1,0 +1,4 @@
+int squares(int n) [[yield]] {
+    for (int i : 0..n) return i * i;
+}
+int main() { for (int x : squares(5)) printf("%d ", x); }

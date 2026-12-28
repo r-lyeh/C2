@@ -63,4 +63,57 @@ void co_closure_drop_(co_owned_ *o) { ((co_closure_ *)o)->f = NULL; free(o); }
     if (!c) co_closure_drop_(&o->head);
     return c;
 }
+
+// int squares(int n) [[yield]] { ... yield i * i; ... }: what squares(5) returns is a closure that holds one of these.
+// Copies of it share the coroutine; the last one frees it, wherever it paused.
+struct co_gen_ { co_owned_ head; closure(void()) f; const char *type; void *out; int refs; bool gave; co *c; };
+[[export]] struct __c2_yields_ { co_gen_ *g; };
+void co_gen_run_(co_owned_ *o) { ((co_gen_ *)o)->f(); }
+void co_gen_drop_(co_owned_ *o) { ((co_gen_ *)o)->f = NULL; free(o); }
+[[export]] [[destructor]] void __c2_yields_free(__c2_yields_ *p) {
+    co_gen_ *g = p->g;
+    p->g = NULL;
+    if (g && !--g->refs) co_free(g->c);
+}
+[[export]] [[copy]] __c2_yields_ __c2_yields_copy(const __c2_yields_ *p) { if (p->g) p->g->refs++; return (__c2_yields_){p->g}; }
+[[export]] __c2_yields_ __c2_yield_new_(closure(void()) f, const char *type) {
+    co_gen_ *g = calloc(1, sizeof *g);
+    if (g) {
+        g->head.run = co_gen_run_, g->head.drop = co_gen_drop_, g->f = f, g->type = type, g->refs = 1;
+        g->c = (co *)__c2_co_create(co_run_owned_, g, 0);
+    }
+    if (!g || !g->c) { fprintf(stderr, "[[yield]]: out of memory for a coroutine\n"); abort(); }
+    return (__c2_yields_){g};
+}
+// on to the next yield: true, with its value in *out; false once it has ended
+[[export]] bool __c2_yield_step_(__c2_yields_ y, void *out) {
+    co_gen_ *g = y.g;
+    int st = co_status(g->c);
+    if (st == CO_DEAD) return false;
+    if (st != CO_SUSPENDED) { fprintf(stderr, "[[yield]]: a coroutine asked itself for its next value\n"); abort(); }
+    g->refs++;                                                       // (its last holder may go while it runs)
+    g->out = out, g->gave = false;
+    bool on = co_resume(g->c);
+    g->out = NULL;
+    if (on && !g->gave && strcmp(g->type, "void")) { fprintf(stderr, "[[yield]]: co_yield() in a coroutine that gives '%s': yield a value\n", g->type); abort(); }
+    __c2_yields_free(&(__c2_yields_){g});
+    return on;
+}
+// where the running coroutine's value goes (NULL: nowhere), checked: `yield v;` in a function called by a coroutine
+[[export]] void *__c2_yield_out_(const char *type, const char *at) {
+    co *c = co_running();
+    if (!c) { fprintf(stderr, "%s: yield outside a coroutine: this function has to be called by a [[yield]] one\n", at); abort(); }
+    co_owned_ *o = __c2_co_arg(c, co_run_owned_);
+    co_gen_ *g = o && o->run == co_gen_run_ ? (co_gen_ *)o : NULL;
+    const char *has = g ? g->type : "void";
+    if (type && strcmp(has, type)) {
+        if (strcmp(has, "void")) fprintf(stderr, "%s: yield of '%s' in a coroutine that gives '%s'\n", at, type, has);
+        else fprintf(stderr, "%s: yield of '%s' in a coroutine that gives no values\n", at, type);
+        abort();
+    }
+    if (!type && strcmp(has, "void")) { fprintf(stderr, "%s: yield without a value in a coroutine that gives '%s'\n", at, has); abort(); }
+    if (g) g->gave = true;
+    return g ? g->out : NULL;
+}
+[[export]] void __c2_yield_(void) { __c2_co_yield(); }
 #endif

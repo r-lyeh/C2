@@ -1,0 +1,32 @@
+// Parameters named as the compiler's own were in the wrappers that reflection makes for each function: a_ and r_ were a redeclaration, in a
+// program with a variable called `any` (it brings reflection in)
+typedef struct own { char *s; } own;
+[[destructor]] void own_free(own *p) { free(p->s); }
+[[copy]] own s(own *d) { own r = {strdup(d->s)}; return r; }           // (a copy called as a wrapper's parameter)
+typedef struct pair { own d; own r; } pair;
+
+static void f(void) { bool any = false; (void)any; }
+static void g(double a_) { printf("g %g\n", a_); }
+static double h(double r_, int a_, int res_) { return r_ + a_ * res_; }
+static int sum(int a_, int r_ = a_ * 2, int res_ = r_ + 1) { return a_ + r_ + res_; }   // (a default reads the parameters before it)
+static int same(int same) { return same + 1; }
+static int noname(int, int b_) { return b_; }
+
+int main() {
+    f(); g(1);
+    printf("%g %d %d %d\n", h(1, 2, 3), sum(1), same(1), noname(1, 2));
+    pair p = {{strdup("one")}, {strdup("two")}}, q = p.copy();
+    printf("%s %s\n", q.d.s, q.r.s);
+    const c2type *t = reflect(pair);
+    printf("%s %d\n", t->name, t->count);
+    for (const c2func *c = reflect_functions(); c->name; c++) {
+        if (strcmp(c->name, "h") && strcmp(c->name, "sum") && strcmp(c->name, "same") && strcmp(c->name, "noname")) continue;
+        double x = 1.5; int a = 2, b = 3, n = 0; double d = 0;
+        if (!strcmp(c->name, "h")) { void *v[] = {&x, &a, &b}; c->call(v, &d); printf("h %g", d); }
+        else if (!strcmp(c->name, "sum")) { void *v[] = {&a, NULL, NULL}; c->call(v, &n); printf("sum %d", n); v[1] = &b; c->call(v, &n); printf(" %d", n); }
+        else { void *v[] = {&a, &b}; c->call(v, &n); printf("%s %d", c->name, n); }
+        for (int i = 0; i < c->count; i++) printf(" '%s'", c->params[i].name);
+        printf("\n");
+    }
+    return 0;
+}

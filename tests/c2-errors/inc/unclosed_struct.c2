@@ -1,0 +1,2 @@
+int a_one() { return 1; }
+struct P { int x; }

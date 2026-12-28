@@ -1,0 +1,44 @@
+// free(x) of what isn't one block of malloc's: an array(T), a map, a set or a struct with a [[destructor]] is x.free(), which leaves it empty.
+// It was the C library's free(), and a crash
+struct own { char *p; };
+int gone;
+[[destructor]] void own_done(own *o) { if (o->p) { gone++; free(o->p); } }
+struct team { string name; array(string) who; };
+array(int) make() { array(int) a = {4, 5}; return a; }
+array(int) shared = {1, 2, 3};
+
+int main() {
+    array(int) a = {1, 2}, b = {3};
+    array(string) s = {};
+    s.push(string("a text that is longer than what fits inside"));
+    map(string, int) m = {};
+    m["one"] = 1;
+    set(int) t = {};
+    t.add(5);
+    char *p = malloc(10), *q = NULL;
+    free(a, b, s, m, t, p, q ...);
+    printf("%zu %zu %zu %zu %zu\n", a.count(), b.count(), s.count(), m.count(), t.count());
+    a.push(7);                                             // (usable again)
+    printf("%d\n", a[0]);
+    free(a);
+    free(a);                                               // (empty: nothing)
+    free(shared);
+    printf("%zu\n", shared.count());
+
+    string text = string("another text that is longer than what fits");
+    own o = {malloc(3)};
+    team x = {string("a name that is also longer than what fits"), {}}, *px = &x;
+    x.who.push(string("and one more text that has to go to the heap"));
+    free(text);
+    free(o);
+    free(px->who);
+    free(*px);
+    printf("%zu %d %zu\n", text.len(), gone, x.name.len());
+
+    array(int) *pa = calloc(1, sizeof *pa);                  // (a pointer to one is malloc's own)
+    *pa = make();
+    free(*pa);
+    free(pa);
+    if (gone) free(make()); else free(p);
+    return 0;
+}

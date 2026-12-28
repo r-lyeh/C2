@@ -843,8 +843,12 @@ void *_MIR_get_wrapper (MIR_context_t ctx, MIR_item_t called_func, void *hook_ad
     curr_addr += gen_mov_addr (code, 1, called_func);   /*mov x1,called_func */
     curr_addr += gen_mov_addr (code, 10, hook_address); /*mov x10,hook_address */
     int64_t offset = (uint32_t *) wrapper_end_addr - (uint32_t *) curr_addr;
-    mir_assert (-(int64_t) MAX_BR_OFFSET <= offset && offset < (int64_t) MAX_BR_OFFSET);
-    insn = jmp_pat | ((uint32_t) offset & BR_OFFSET_MASK);
+    if (-(int64_t) MAX_BR_OFFSET <= offset && offset < (int64_t) MAX_BR_OFFSET) {
+      insn = jmp_pat | ((uint32_t) offset & BR_OFFSET_MASK);
+    } else { /* C²: too far (128 MB) for one insn */
+      gen_mov_addr (code, 16, wrapper_end_addr); /*mov x16,wrapper_end */
+      insn = 0xd61f0200;                         /*br x16 */
+    }
     push_insns (code, &insn, sizeof (insn));
     len = VARR_LENGTH (uint8_t, code);
     res_code = _MIR_publish_code_by_addr (ctx, base_addr, VARR_ADDR (uint8_t, code), len);

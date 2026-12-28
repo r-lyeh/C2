@@ -4,7 +4,6 @@ Effort is a rough guess at the size of the change in `c2.h` (S: < 100 lines, M: 
 change or a design question first).
 
 ### 1. Next
-- `clock_gettime`, `nanosleep`, `CLOCK_MONOTONIC` in our `<time.h>`, Linux and macOS (S): common in C programs, missing today.
 Planned for 1.0.3 *(MR)*: the rebuild.  The language and the API stay as they are (every test passes at each
 step); the machinery underneath changes.  In this order (done Dec/2026: step 1, the compile's state in structs cleared per
 compile, its memory in reused chunks; step 2, a tuple's list read directly, the full syntax tree postponed;
@@ -52,17 +51,27 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   time, choices without a branch and when not, the last round's value kept.  Left:
   1. **Two rounds of the outer loop at once** (M; `src/ir/unroll_jam.cpp`): `y[j] += a[i][j] * x[i]` for i and i + 1 in one inner loop, half the loads and
      stores of `y[j]`.  Its overlap test is there now (`ir_apart`).  More registers in the loop, so only small ones.
-  2. **The overlap test for more loops** (S): `*sum += a[i]` (what is stored at one place, kept in a register), limits read from memory.
+  2. **More of the overlap test** (M; sums and limits in memory are in 1.0.7): loops that count down, or whose limit is `i != end`; stores left for the
+     loop's end, when nothing in it can read them.
   3. **Sums as trees** (S; `src/ir/reassoc.cpp`): `a + b + c + d` as `(a + b) + (c + d)`, by when each part is ready (a load 4, a product 3).  Integers only.
   4. **A pass's quick "nothing to do here" checked** (S; `verify_memos`): with `-DC2_CHECK_IR` the pass runs anyway, and it stops if that changes something.
-  5. Conditional moves on ARM64 (S): `csel` takes registers only, and with all four values spilled MIR has two to load them into: `cmp`, then load the
-     other two over the first (loads keep the flags).  Needs a machine or an emulator to try it.
-  6. Conditional moves of doubles, and by comparisons of doubles without the flag in between (S).
+  5. Conditional moves of doubles, and by comparisons of doubles without the flag in between (S).
   Measured and dropped: **registers allocated twice, saves around calls, the prologue only where needed** (its `regalloc.cpp`, `funcalloc.h`).  In a build that
   counts, weighted by how often MIR thinks each block runs: of all uses of values, those in memory are under 1% in most of bzip2's and minilua's large
   functions, and so are splits and registers saved at the start.  The exceptions (bzip2's mainSimpleSort 12%, smallpt 7 and 10%) hold values across
   calls in their hot loops: saving them around the call is the same reads and writes.  So bzip2's 15% isn't there.
   Not for us: its vectorizer and SLP (MIR has no vector registers), prefetching, tables found in `switch`es, coroutines.
+- **A cache of compiled code** (L, a design first): a program that didn't change starts from the machine code of its last run.  Asked for by a city
+  generator (Dec/2026, Windows, 1.0.7): 2 M MIR instructions, 43 to 57 s a run, 14 s of it from source to MIR and 5 s running; `-O0` beats `-O2`.
+  - The key: every file read, the options, c2's build, the CPU.  The code has absolute addresses (functions, globals, strings, the C library's):
+    MIR must list them, to be set again when it's loaded.  Off at first (`-cache`): c2 writes no file unasked.
+  - Running while the rest compiles (L): `main()` starts at once, other threads make functions ahead of it.  Only the main thread may change a
+    function's stub, at a first call, when nothing else runs: then a function that's ready is taken, one half made is waited for.  Of use with few
+    cores and a program that calls half of its functions (the city); with many, making all of it first takes about as long.
+  - On several cores the code is made since 1.0.7.  What's left for one thread: preprocessing, parsing and C²'s own passes, half of a big program's
+    time to start at `-O2`.  Those passes (`ir_flush`) work on one function too, and could go to the same threads (M).
+  - Today, for smaller programs: `c2 -C -b --target windows city.c2 > city.c`, `cl /O2 city.c`: an .exe, compiled once.  The city's C is 7.4 M lines
+    for the three systems, so about 2.5 M for one: probably too much for `cl /O2`; `/Od` not tried.
 - **The runtime compiled once** (M): runtime/*.c2 are compiled again on every run (runtime_2611's largest
   functions are serial.c2's `call_text`, `ev_primary`, `load`).  Cache it per runtime version, or generate a
   function only when first called by default.  Dec/2026: heap.c2's allocator slots' functions compiled
@@ -259,6 +268,9 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
 - **Left by the imported suites, besides**: `$` in names, `sizeof(void)`, implicit int, a zero-size
   struct (GCC extensions or C89; each test's `.skip` says which).
 
+- `L'x'` has type `int` on Windows, not `wchar_t` (S): `sizeof(L'x')` is 4 there.
+- `wmain` as a program's start on Windows, with its arguments as UTF-16 (S): sqlite's newer shell.c.
+
 ### 3. Postponed
 - **A syntax tree** (L), on hold Dec/2026 *(MR)*: parse to a tree, then lower it.  Tuples, destructuring and generics become nodes
   instead of text rewrites (`ds__N`, bodies kept as text and lexed again; Dec/2026: a tuple's `(`→`{` in the
@@ -277,23 +289,13 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   `longjmp` are the host's, with a warning.
 - **From a review of C² by its first big port** (Dec/2026), what is left:
   - **A warning for big copies** (S): `-v`, or a warning, for a copy of a struct with containers that nobody asked for (`Team u = t;`).
-  - **rpmalloc** (MIT, Mattias Jansson; M), planned for a later release, maybe: promising.  Tried in place of the C library's malloc
-    in Dec/2026 on Linux: binary-trees 1.9 times faster and 45 MB, not 73; two threads allocating 4 times; hash 1.4; the rest the
-    same; hello world 0.2 ms slower.  Plain C too (preloaded, Dec/2026): binary-trees 1.71s to 0.88s, strcat 11%, heapsort 9%, and gcc's builds as much.  First, a rule and a check for memory that crosses to a DLL or the C library and back
-    (`getline`, `asprintf`, a library that frees what it's given): a block freed by the wrong side crashes.  And measure it on
-    Windows; it's 10000 lines, and MSVC needs `/experimental:c11atomics` for it.
-    How (Dec/2026): an option of the build first, off; on only if it wins on Windows too.  The border isn't the function or the module, it's
-    native code: what C² compiles calls our `malloc` and `free`, so a block may go from any file or module to another.  `free` and `realloc`
-    tell a block that isn't ours by its address, and give it to the C library's.  Left: ours given to native code that frees or
-    grows it (`getline(&buf)`, a DLL that takes ownership): a list of the C library's, an attribute for the others.
-    Or by itself, file by file, where it's proved safe: the file's blocks never leave it (not returned by what others call, nor stored through
-    a parameter or in a global others see, nor given to a function that isn't on a list of known ones), and all it frees or grows is its own.  Such
-    a file's `malloc`... are rpmalloc's directly, with no question in `free`; any doubt, the C library's.  Tried by renaming the calls of one
-    file (Dec/2026): binary-trees 1.74s to 0.90, heapsort 5.59 to 5.10, strcat 1.17 to 1.10; the same as the whole process.
-    On Windows (MSVC 64-bit, Windows 11, a busy machine: +-15%): it builds and passes its checks with 4 threads; plain C, 3 to 12 times faster
-    than the C library's; binary-trees 11.3s to 2.7, strcat.c 2.2 to 1.3, hash.c2 4.5 to 3.9, moments.c2 0.75 to 0.67; the rest the same.
-    c2 itself built with it (Linux, compile time only): no gain, 0.94x to 1.01x, and up to 5 MB more.  It hardly calls malloc: 447 times for
-    an empty .c2, 1422 (+2947 realloc) for minilua's 7800 lines.
+  - **rpmalloc by itself** (M; `c2 -rpmalloc` is in 1.0.7), file by file, where it's proved safe: the file's blocks never leave it (not returned by what
+    others call, nor stored through a parameter or in a global others see, nor given to a function that isn't on a list of known ones), and all it frees
+    or grows is its own.  Such a file's `malloc`... are rpmalloc's directly, with no question in `free`; any doubt, the C library's.  Tried by renaming
+    the calls of one file (Dec/2026): binary-trees 1.74s to 0.90, heapsort 5.59 to 5.10, strcat 1.17 to 1.10; the same as the whole process.
+    On Windows (MSVC 64-bit, Windows 11, a busy machine: +-15%), the whole process: binary-trees 11.3s to 2.7, strcat.c 2.2 to 1.3, hash.c2 4.5 to 3.9.
+    Also left: an attribute for a function that takes ownership of a block (a DLL's); rpmalloc in `c2 -C -b`'s output.
+    c2 itself built with it: no gain (0.94x to 1.01x), it hardly calls malloc.
   - `arena_allocator(NULL, size)` (S): an arena that grows and never moves.  Ours has a buffer of a fixed size, the caller's.
     Reserve `size` (a GB costs addresses only), commit 1 MB at a time; `arena_reset` may give the memory back after a peak.
     The five calls (reserve, commit, decommit, release, protect; Windows and POSIX) go in heap.c2.
@@ -327,7 +329,6 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   implements Shadertoy's inputs (`iResolution`, `iTime`, `iMouse`, `iChannel0..3`, `mainImage`), to open and write shadertoys: a text editor
   over the picture, its background transparent, the shader compiled again as you type (the last one that compiled stays on while the text
   has an error, shown at its line).
-- **`try { } catch (e) { }`** (M), postponed (Dec/2026): a block form of `try expr else ...`, for code that isn't one expression.
 - **Arrays that check their bounds by default** (S), postponed (Dec/2026): strings do; `array(T)` and `T[N]` only under `-gg`.  To
   measure first: the benchmarks with the checks on, and how many the optimizer can drop (`for (i < a.count())`).
 - **`f(a, b ... x)`** (S to M), postponed (Dec/2026): think again how a call names the parameters it skips or repeats.
@@ -374,11 +375,6 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   the result only); generic structs (`pair(int, string)`); a generic next to overloads of the same name;
   a generic called from a global's initializer (a function's body only, today); versions shared between
   units.
-- **Case ranges** (S) *(MR, postponed Dec/2026)*: `case 1..10:`, `case 'a'..'z':`, and `case 10..=100..5:` (10 to 100, every
-  5th), with the meaning `for (i : a..b)` gives them: `..` leaves the end out, `..=` keeps it, so
-  `case 'a'..'z':` would miss `'z'` (`'a'..='z'` is the one to write; an error could catch `..` with a
-  char).  GNU C's `case 1 ... 10:` (both ends in) could be taken too.  The switch keeps a table of cases:
-  a range becomes a compare pair before it, a step a remainder test.
 - **`.2.c` files** (S) *(MR, a passing thought)*: C² in `name.2.c`, so every editor colours it as C with
   no setup (C²'s syntax is C's, mostly).  c2 would read `.2.c` as `.c2` (a `.c` today).  Against: C
   tools take it for C (a Makefile's `%.c` rule, an IDE's build, `cc *.c`) and fail on it.  Today's
@@ -424,11 +420,6 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   the ones on the stack by their size (an int in 4 bytes), MIR gives each 8.
 - **Calls over many values, the declared forms** (S-M) *(MR)*.  Done: `f(a, b, c ... x)` at the call
   site.  Designed, not built:
-  - **`free(a, b, c)`** by the compiler: one free per argument by its type (`[[destructor]]` →
-    `T_free(&a)`, containers → their free, a plain pointer → `free(p)`), each set to NULL after; a
-    temporary or something that owns nothing is an error.  Fixes C's `free()` on an `array(T)` crashing.
-  - **`print(...)` / `prints(...)`**: each argument printed by its type (numbers and text directly,
-    structs, enums and containers through reflection); no newline added; `fprint(stream, ...)`.
   - **The group anywhere, `[a, b ...]`** *(MR)*: `printf("%s\n", ["hello", "world" ...])`, `a.push([1, 2,
     3 ...])`.  Today the group must come first (`f(a, b ... x)`); this is the same thing with its edges
     marked, and `f(a, b ... x)` stays as the shorthand for a leading group.  The `...` inside says it is
@@ -446,7 +437,14 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
 - **`C2_load`, the rest**: headers needing more compiler extensions (inline asm, `__builtin_*`, MSVC
   intrinsics), `long` in MSVC-built libraries (32-bit there: a per-library size and a warning), and
   scoping a plain `.h`'s macros (`windows.h`).
-- **Coroutines, the rest**: values through `co_yield(v)` / `co_resume` (minicoro's push/pop storage).
+- **Sockets on a Windows without the SDK** (M): `<winsock2.h>`, `<ws2tcpip.h>` and `<bcrypt.h>` in c2.h as the C library's are: `socket`, `bind`,
+  `sendto`, `recvfrom`, `select`, `ioctlsocket`, `setsockopt`, `getaddrinfo`, `inet_ntop`, `WSAStartup`, `WSAGetLastError`, `sockaddr_in`,
+  `sockaddr_in6`, `BCryptGenRandom`.  A player's machine has no SDK, so a script with sockets doesn't compile there (from game2).
+- **A pointer's name in `--trace`, from the host** (S): `me=Player#1` and not an address: a function of the host's that names it (from game2).
+- **`-g`, faster still** (M): it's 3.5 times the MIR instructions.  What a frame says of each variable (name, kind, where) could be a table made once, not
+  stores at each declaration.  Debug for some files only: nobody wants a library's call stack (a pragma, or a folder for the host) (from game2).
+- **`[[yield]]`, the rest** (S-M): a value passed in, `int got = yield v;` and `c.send(7)`; what a coroutine left in
+  the middle (`break`) owned in its own variables is lost with its stack: its `defer`s and destructors don't run.
 - **`[[pure]]`, the rest** (S-M): writes through a pointer parameter, calls through function pointers;
   then use it: the same pure call twice computed once, hoisted out of loops, `__attribute__((pure))` in
   `-C` output.

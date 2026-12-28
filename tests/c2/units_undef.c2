@@ -1,0 +1,6 @@
+// A header's macro that another header, in another file of the program, undefines: that file's business (<windows.h>'s <no_sal2.h> undefines
+// <sal.h>'s, and <fcntl.h> in the next file needs them)
+#import "inc/units_undef/two.c"
+#include "inc/units_undef/small.h"
+void two(void);
+int main() { two(); printf("%s %s %d\n", SMALL, of(), KEPT); return 0; }
