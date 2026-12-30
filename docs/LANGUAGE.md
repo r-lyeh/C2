@@ -135,6 +135,7 @@ A `.c2` file also has warnings for what is most likely a slip:
 | warning | the code |
 |---|---|
 | `'=' assigns in this condition` | `if (a = 2)`; write `((a = 2))` when it's meant |
+| `'==' compares two addresses here, not two texts` | `if (name == "Ada")` with a `char *`; with a `string` it compares the text |
 | `'f' can end here without returning a value` | `int f(int k) { if (k) return 1; }`; a function that never returns is `[[noreturn]]` |
 
 ### Literate programs
@@ -384,7 +385,8 @@ next to the importing file, in `-I` folders, and next to `c2`. A module can also
 finds `runtime/runtime.c2`. In a module, only what is marked
 `[[export]]` (a C23 *attribute*: chapter 4 has more) is public: functions, globals, structs, unions, enums and typedefs. Everything else is
 private to the module, so two modules can each have a helper called `clamp_` without clashing, and
-`static` isn't needed.
+`static` isn't needed. It's for `.c2` files: in a `.c` one it's an error, and there `#include` brings in a header and
+`#pragma comment(lib, "SDL3")` a library.
 
 ```c
 // file: lib/greet.c2
@@ -3750,12 +3752,61 @@ Output:
 ```
 
 A crash says where, with or without `-g`: `script crashed (SIGSEGV, a bad memory access) in sum (defined
-at game.c2:12)`; with `-g` the line and the whole call stack. A crash while c2 itself was compiling says
+at game.c2:12)`; with `-g` the line and the whole call stack. Then what else is known: the address it read
+or wrote, and whether it's a NULL pointer (`reading address 0x10: a NULL pointer, or a member or an item
+of one`: `p->x` with `p` NULL); the library it was in and its function (`in SDL3.dll, at SDL_strlen + 4`),
+with the program's functions that led there. A library may crash on a thread of its own (sound, graphics),
+where the program has no calls: the report says so, and with `-g` where `main()`'s thread was. A crash while c2 itself was compiling says
 so instead (`c2 crashed ... while compiling game.c2, near util.h:40: a bug in c2`). A program that
 defines `void __on_crash(const char *func, const char *file, int line)` gets the call instead of the
 report: log it, save what can be saved, then the crash goes on (the process ends as it would have).
 Without `-g`, `file:line` is where the function is defined, and a small function inlined into its
 caller is reported as the caller.
+
+### `[[packed]]` and `_Alignas`
+
+`[[packed]]`: no padding. Each member comes right after the one before it, as in a file's header or a network packet.
+
+```c
+[[packed]] struct header {
+    char kind;          // at 0
+    int size;           // at 1
+    short flags;        // at 5
+};
+
+int main() {
+    printf("%d\n", (int)sizeof(header));   // 7
+}
+```
+
+It goes before `struct`, after it, or after the `}`; on one member, that one alone is packed. In C files it's
+`__attribute__((packed))`, which `.c2` files take too, and the layout is gcc's and clang's, bit-fields included.
+The address of a packed member may be a multiple of nothing: fine on x86-64 and ARM64, but not for `_Atomic`,
+which is an error.
+
+The other way around, `_Alignas(64) float block[16];` (or `__attribute__((aligned(64)))`) starts a variable or
+a member at a multiple of 64: for a cache line, or for a SIMD library.
+
+### The gaps in structs
+
+`c2 --structs game.c` prints every struct and union of the program before `main()` runs, as C that `#pragma pack(1)`
+lays out exactly as it is now: each member at its offset, and each gap between them written as a member.
+
+```text
+struct hero {                               // game.c:1: 24 bytes, aligned to 8; gaps: 11 (largest alignment first: 16 bytes)
+    char alive;                             //     0     1
+    char _gap0[7];                          //     1     7  <- gap
+    double hp;                              //     8     8
+    int level;                              //    16     4
+    char _gap1[4];                          //    20     4  <- gap
+};
+```
+
+On the right, the offset and the size (a bit-field: byte, bit, bits). A gap at the end is there for arrays: the next
+one has to be aligned. After the last struct, a list of those that lose the most. `--structs='hero_*,Enemy'` prints
+only those, `--structs='**'` the runtime's and the system's too. The text compiles: with the types it
+mentions, `sizeof` and `offsetof` give the same numbers (a `long` is written `long long`: it is 64-bit here, and not in MSVC). A program that embeds C² asks with `C2_set_structs(c2, "*")`
+before the compile and `C2_structs(c2)` after it.
 
 ### The call stack, as text
 
@@ -3884,7 +3935,8 @@ has: `memset` calls `SDL_memset`, `sin` `SDL_sin`, so the program computes the s
 A name without a dot gets the platform's prefix and extension; a name with one (`"libSDL3.so.0"`) is
 that exact file. Either is looked for by the system first, then in the current folder. A program that
 embeds C² can do the same for every script with `C2_load(c2, "sdl3.h", "SDL3")`, and the `c2` command
-with `-load sdl3.h,SDL3`. A plain `.c` file can do it too, with `#pragma comment(lib, "SDL3")`:
+with `-lSDL3` (the functions alone, as gcc's: `c2 -lSDL3 main.c`) or `-load sdl3.h,SDL3` (the header
+too). A plain `.c` file can do it too, with `#pragma comment(lib, "SDL3")`:
 `tour/62_ffi_sdl3.c` opens a window from C that way, with a small header of its own, and
 `tour/61_ffi_sdl3.c2` with `#import "SDL3"` and SDL's own header.
 
@@ -3906,6 +3958,7 @@ know, since that is usually a typo that would otherwise silently do nothing.
 |---|---|---|---|
 | `[[export]]` | a function, global, struct, union, enum or typedef | makes a module's name visible to the files that `#import` it (a macro: `#export NAME`) | [3](#3-headers-and-modules) |
 | `[[tagged]]` | a union | it knows which member it holds, and owns it | [9](#9-owning-values) |
+| `[[packed]]` | a struct, union or member | no padding before its members | [`[[packed]]`](#packed-and-_alignas) |
 | `[[unclear]]`, `[[indeterminate]]` | a local variable | leaves it uncleared (locals start at zero) | [4](#4-types-and-data) |
 | `[[nodiscard]]` | a function | warns when a call's result is thrown away | [4](#4-types-and-data) |
 | `[[deprecated("why")]]` | a function | warns at each call, with the reason | [4](#4-types-and-data) |

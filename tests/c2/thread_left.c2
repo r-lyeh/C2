@@ -1,0 +1,14 @@
+#include <threads.h>
+// main() returns while a thread still runs the program's code (a library's, for sound): the program ends as a
+// native one does, its code there until the process is gone
+static _Atomic int played;
+static int mixed[4096];
+int mix(void *) { for (int i = 0; ; i++) { mixed[i & 4095] += i; played++; } return 0; }
+int main() {
+    thrd_t t;
+    thrd_create(&t, mix, NULL);
+    thrd_detach(t);
+    while (played < 1000) thrd_yield();
+    puts("bye");
+    return 0;
+}

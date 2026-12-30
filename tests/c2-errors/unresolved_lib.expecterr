@@ -1,0 +1,2 @@
+error: cannot resolve 2 external symbols: 'Nowhere_Init', 'Nowhere_Quit'
+#pragma comment(lib, "Nowhere3") in the source, or c2 -lNowhere3

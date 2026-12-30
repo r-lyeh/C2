@@ -1,0 +1,11 @@
+3, two words, 1, call stack: yes
+4, C:/a dir, 1, call stack: no
+[] 
+[-g -frobnicate -gg] unknown option '-frobnicate'
+[-g game.c2] 'game.c2' isn't an option (they start with a
+[-I] -I wants a folder after it
+[-I "3rd dir] a " without its pair in the options
+[-l no_such_library_3] -lno_such_library_3: cannot load library 'no
+[-load x.h] -load wants header.h,library
+[-C] unknown option '-C'
+[-D] -D wants a macro's name after it

@@ -1,0 +1,4 @@
+// flags: -g
+// a crash inside a C library function: the program's stack, and the address
+int len(const char *s) { return (int)strlen(s); }
+int main() { printf("%d\n", len("abc")); fflush(stdout); return len((char *)16); }

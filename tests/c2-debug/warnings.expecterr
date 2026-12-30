@@ -1,5 +1,5 @@
-warnings.c2:7: warning: 'w1' can end here without returning a value
-warnings.c2:8: warning: 'w2' can end here without returning a value
-warnings.c2:9: warning: 'w3' can end here without returning a value
+warnings.c2:6: warning: 'w1' can end here without returning a value
+warnings.c2:7: warning: 'w2' can end here without returning a value
+warnings.c2:8: warning: 'w3' can end here without returning a value
 warnings.c2:18: warning: '=' assigns in this condition: '==' compares; ((a = b)) says it's meant
 warnings.c2:19: warning: '=' assigns in this condition: '==' compares; ((a = b)) says it's meant

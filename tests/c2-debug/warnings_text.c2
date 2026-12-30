@@ -1,0 +1,20 @@
+// flags: -O2
+// a char * compared with a literal: the addresses; and the line of a function's last }
+const char *name() { return "x"; }
+int lose(int k) { if (k) return 1; }
+
+int win(int k) {
+    if (k) return 1;
+}
+int main() {
+    const char *p = name();
+    char a[4] = "x";
+    string s = "x";
+    int n = 0;
+    n += p == "x";
+    n += "x" != p;
+    n += a == "x" || name() ==
+         "x";
+    puts(string(p) == "x" && s == "x" && "x" == s && p[0] == "x"[0] && strcmp(p, "x") == 0 && p != NULL ? "ok" : "bad");
+    if (s != "y" && "ab".len() == 2 && p) puts("ok");
+}

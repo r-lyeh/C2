@@ -877,6 +877,12 @@ static void remove_func_insns (MIR_context_t ctx, MIR_item_t func_item,
   }
 }
 
+/* C2: what load_bss_data_section allocated (aligned: the block's own address is just before it) */
+static void free_section (MIR_context_t ctx, MIR_item_t item) {
+  if (item->addr == NULL || !item->section_head_p) return;
+  MIR_free (ctx->alloc, item->align_log2 != 0 ? ((void **) item->addr)[-1] : item->addr);
+}
+
 static void remove_item (MIR_context_t ctx, MIR_item_t item) {
   switch (item->item_type) {
   case MIR_func_item:
@@ -895,23 +901,23 @@ static void remove_item (MIR_context_t ctx, MIR_item_t item) {
   case MIR_export_item:
   case MIR_forward_item: break;
   case MIR_data_item:
-    if (item->addr != NULL && item->section_head_p) MIR_free (ctx->alloc, item->addr);
+    free_section (ctx, item);
     MIR_free (ctx->alloc, item->u.data);
     break;
   case MIR_ref_data_item:
-    if (item->addr != NULL && item->section_head_p) MIR_free (ctx->alloc, item->addr);
+    free_section (ctx, item);
     MIR_free (ctx->alloc, item->u.ref_data);
     break;
   case MIR_lref_data_item:
-    if (item->addr != NULL && item->section_head_p) MIR_free (ctx->alloc, item->addr);
+    free_section (ctx, item);
     MIR_free (ctx->alloc, item->u.lref_data);
     break;
   case MIR_expr_data_item:
-    if (item->addr != NULL && item->section_head_p) MIR_free (ctx->alloc, item->addr);
+    free_section (ctx, item);
     MIR_free (ctx->alloc, item->u.expr_data);
     break;
   case MIR_bss_item:
-    if (item->addr != NULL && item->section_head_p) MIR_free (ctx->alloc, item->addr);
+    free_section (ctx, item);
     MIR_free (ctx->alloc, item->u.bss);
     break;
   default: mir_assert (FALSE);
@@ -1195,6 +1201,7 @@ static MIR_item_t create_item (MIR_context_t ctx, MIR_item_type_t item_type,
   item->ref_def = NULL;
   item->export_p = FALSE;
   item->section_head_p = FALSE;
+  item->align_log2 = 0;
   item->addr = NULL;
   return item;
 }
@@ -1983,10 +1990,16 @@ static MIR_item_t load_bss_data_section (MIR_context_t ctx, MIR_item_t item, int
         break;
     if (section_size % 8 != 0)
       section_size += 8 - section_size % 8; /* we might use 64-bit copying of data */
-    if ((item->addr = MIR_malloc (ctx->alloc, section_size)) == NULL) {
+    size_t align = item->align_log2 != 0 ? (size_t) 1 << item->align_log2 : 0;
+    if ((item->addr = MIR_malloc (ctx->alloc, section_size + align + (align != 0 ? sizeof (void *) : 0))) == NULL) {
       name = MIR_item_name (ctx, item);
       MIR_get_error_func (ctx) (MIR_alloc_error, "Not enough memory to allocate data/bss %s",
                                 name == NULL ? "" : name);
+    }
+    if (align != 0) { /* C2 */
+      void *block = item->addr;
+      item->addr = (void *) (((uintptr_t) block + sizeof (void *) + align - 1) / align * align);
+      ((void **) item->addr)[-1] = block;
     }
     item->section_head_p = TRUE;
   }

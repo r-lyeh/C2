@@ -1,0 +1,8 @@
+// flags: --structs=hero,holder,value
+// c2 --structs=names, in C²: containers, tuples, closures, a [[tagged]] union  (c2 -C: skipped: it prints nothing there)
+struct vec { float x, y; };
+struct hero { bool alive = true; string name; int hp [[clamp(0, 100)]] = 100; vec pos; array(int) bag; map(string, int) stats; char tag; };
+[[tagged]] union value { int number; double real; char c; };
+struct holder { char a; value v; (int, double) pair; closure(void()) f; };
+(int, char) two() { return (1, 'a'); }
+int main() { puts("main"); }

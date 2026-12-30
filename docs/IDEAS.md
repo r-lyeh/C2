@@ -99,8 +99,8 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
 - **Tests of the shape of the code**: done Dec/2026 (`// shape:` lines, tests/test.py's check_shape).  More
   forms when needed: a loop's instructions alone, "no stale check inside this loop".
 - **Compiling on several threads**: done Dec/2026 (see the changelog).  The rest: a crash's report
-  finds the functions of the thread's last compile (a program compiled on one thread that crashes on
-  another names no function: a process-wide table of every live program's code, under a lock); the
+  finds the functions of the thread's last compile, or else of the last one of all (several programs, each
+  on its thread: a process-wide table of every live program's code, under a lock); the
   coroutines' stack size is the thread's last compile's (an interpreter-compiled program's coroutines
   run on another thread with 1 MB, not 8); MIR's interpreter and generator write the same constants
   into their tables at each context's start (ThreadSanitizer sees it; harmless).
@@ -285,7 +285,7 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
 - **What the imported tests found** (Dec/2026, tests/{rcc,tcc,cpp}/*.skip) *(MR)*, and is left.  Not reported: a struct, enum
   or member defined twice, a function redeclared otherwise, `void` variables, static after non-static, duplicate
   `_Generic` types.  Not taken: VLAs of two variable dimensions, `__label__`, zero-size arrays, `cleanup` in a function
-  with `goto`.  Ignored, with a warning: `packed`, `aligned`, `alias`, `mode`, `vector_size`, `musttail`.  `setjmp` /
+  with `goto`.  Ignored, with a warning: `aligned` on a typedef, `alias`, `mode`, `vector_size`, `musttail`.  `setjmp` /
   `longjmp` are the host's, with a warning.
 - **From a review of C² by its first big port** (Dec/2026), what is left:
   - **A warning for big copies** (S): `-v`, or a warning, for a copy of a struct with containers that nobody asked for (`Team u = t;`).
@@ -437,9 +437,6 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
 - **`C2_load`, the rest**: headers needing more compiler extensions (inline asm, `__builtin_*`, MSVC
   intrinsics), `long` in MSVC-built libraries (32-bit there: a per-library size and a warning), and
   scoping a plain `.h`'s macros (`windows.h`).
-- **Sockets on a Windows without the SDK** (M): `<winsock2.h>`, `<ws2tcpip.h>` and `<bcrypt.h>` in c2.h as the C library's are: `socket`, `bind`,
-  `sendto`, `recvfrom`, `select`, `ioctlsocket`, `setsockopt`, `getaddrinfo`, `inet_ntop`, `WSAStartup`, `WSAGetLastError`, `sockaddr_in`,
-  `sockaddr_in6`, `BCryptGenRandom`.  A player's machine has no SDK, so a script with sockets doesn't compile there (from game2).
 - **A pointer's name in `--trace`, from the host** (S): `me=Player#1` and not an address: a function of the host's that names it (from game2).
 - **`-g`, faster still** (M): it's 3.5 times the MIR instructions.  What a frame says of each variable (name, kind, where) could be a table made once, not
   stores at each declaration.  Debug for some files only: nobody wants a library's call stack (a pragma, or a folder for the host) (from game2).
@@ -483,8 +480,6 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   people; `c2 pkg` stays in c2.c.
 - **Dropping the long type spellings** (`int8` ... `uint64`, `flt32`, `flt64`), Dec/2026 *(MR)*: they
   stay beside `i8` ... `f64`; `int32` reads better than `i32` to many programmers.
-- **`[[packed]] struct x {};`** (S), on hold: unaligned atomics and some vector instructions fault on
-  ARM64, and packed structs by value must match clang on each ABI.  Test on macOS/ARM64 first.
 - **`a["b"]` as `a.b`** (M) for constant strings; with a run-time string it is reflection.
 - **Local macros scoped to a loop or a function** (L for little gain): file-scoped macros in `.h2`
   give most of the benefit.

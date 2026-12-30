@@ -1,0 +1,40 @@
+// 3 structs and unions: offset, size
+#pragma pack(push, 1)
+
+struct hero {                               // structs_c2.c2:4: 72 bytes, aligned to 8; gaps: 18 (largest alignment first: 56 bytes)
+    _Bool alive;                            //     0     1
+    char _gap0[7];                          //     1     7  <- gap
+    string name;                            //     8    24
+    int hp;                                 //    32     4
+    vec pos;                                //    36     8
+    char _gap1[4];                          //    44     4  <- gap
+    array(int) bag;                         //    48     8
+    map(string, int) stats;                 //    56     8
+    char tag;                               //    64     1
+    char _gap2[7];                          //    65     7  <- gap
+};
+
+struct value {                              // [[tagged]] union, structs_c2.c2:5: 16 bytes, aligned to 8; gaps: 4
+    union {                                 //     0     8
+        int number;                         //     0     4
+        double real;                        //     0     8
+        char c;                             //     0     1
+    };
+    int tag;                                //     8     4  value_tag
+    char _gap0[4];                          //    12     4  <- gap
+};
+
+struct holder {                             // structs_c2.c2:6: 64 bytes, aligned to 8; gaps: 15
+    char a;                                 //     0     1
+    char _gap0[7];                          //     1     7  <- gap
+    value v;                                //     8    16  (gaps inside: 4)
+    (int, double) pair;                     //    24    16  (gaps inside: 4)
+    closure(void()) f;                      //    40    24
+};
+
+#pragma pack(pop)
+// 3 of 3 with gaps, the most first:
+//      18 of    72  hero
+//      15 of    64  holder
+//       4 of    16  value
+main

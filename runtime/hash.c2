@@ -104,8 +104,7 @@ size_t up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
             if ((f.flags & C2_SKIP) || !f.type || !field_held(t, p, i)) continue;
             if (f.flags & C2_CASE) h = combine(h, hash64((u64)i));
             if (f.bits) {
-                u64 u = (u64)int_of(f.type, (const char *)p + f.offset);
-                h = combine(h, hash64((u >> f.bitpos) & ((1ull << f.bits) - 1)));
+                h = combine(h, hash64((u64)bits_get(f.type, (const char *)p + f.offset, f.bits, f.bitpos)));
             } else h = combine(h, value_hash(f.type, (const char *)p + f.offset));
         }
         return h;
@@ -167,9 +166,7 @@ size_t up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
             if (field_held(t, a, i) != field_held(t, b, i)) return false;
             if (!field_held(t, a, i)) continue;
             if (f.bits) {
-                u64 x = (u64)int_of(f.type, (const char *)a + f.offset), y = (u64)int_of(f.type, (const char *)b + f.offset);
-                u64 m = ((1ull << f.bits) - 1) << f.bitpos;
-                if ((x & m) != (y & m)) return false;
+                if (bits_get(f.type, (const char *)a + f.offset, f.bits, f.bitpos) != bits_get(f.type, (const char *)b + f.offset, f.bits, f.bitpos)) return false;
             } else if (!value_equal(f.type, (const char *)a + f.offset, (const char *)b + f.offset)) return false;
         }
         return true;
@@ -181,9 +178,6 @@ size_t up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
 // x.hash(), for every x without a T_hash of its own
 [[export]] u64 any_hash(any v) {
     if (!v.type) return 0;
-    if (v.bits) {
-        u64 u = (u64)int_of(v.type, v.p);
-        return hash64((u >> v.bitpos) & ((1ull << v.bits) - 1));
-    }
+    if (v.bits) return hash64((u64)bits_get(v.type, v.p, v.bits, v.bitpos));
     return value_hash(v.type, v.p);
 }

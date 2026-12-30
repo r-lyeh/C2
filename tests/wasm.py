@@ -12,14 +12,14 @@ import argparse, concurrent.futures, os, re, shlex, subprocess, sys, tempfile
 from progress import Progress
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 SKIP = {                                               # (by the name before the extension)
-    'threads': 'threads', 'rpmalloc': 'threads', 'thread_closure': 'threads', 'allocator_threads': 'threads', 'allocator_first_thread': 'threads', 'threads_rt': 'threads', 'thread_stack': 'threads', 'big_frames': 'threads',
+    'threads': 'threads', 'thread_left': 'threads', 'rpmalloc': 'threads', 'thread_closure': 'threads', 'allocator_threads': 'threads', 'allocator_first_thread': 'threads', 'threads_rt': 'threads', 'thread_stack': 'threads', 'big_frames': 'threads',
     'rt_coro': 'coroutines (-sASYNCIFY)', 'coro_closure': 'coroutines (-sASYNCIFY)', 'yield': 'coroutines (-sASYNCIFY)', 'yield_functions': 'coroutines (-sASYNCIFY)', 'yield_loops': 'coroutines (-sASYNCIFY)', 'yield_module': 'coroutines (-sASYNCIFY)',
      'rt_try': 'coroutines (-sASYNCIFY)',
     'sandbox': 'dlopen', 'os_names': 'system()', 'volatile': 'signals',
     'utf8_paths': 'files next to it', 'defer': 'files next to it', 'os_names_headers': "Linux's own headers", 'gnu_pthread': "Linux's own headers", 'system_file_type': "Linux's own headers",
     'stdio_posix': "Linux's own headers, popen", 'win_io': "Linux's own headers",
     'sqrt_insn': 'errno from sqrt', 'uchar': "musl's locale", 'aliases': "Linux's sizes", 'hooks': 'the compiler, by a host'}
-OLD = {'doc': 'strtod', 'json5_save': 'strtod', 'load': 'strtod', 'metadata': 'strtod',    # emscripten 3.1.6 only: long double
+OLD = {'doc': 'strtod', 'packed_c2': 'strtod', 'json5_save': 'strtod', 'load': 'strtod', 'metadata': 'strtod',    # emscripten 3.1.6 only: long double
        'allocators_tlsf': 'memory', 'pointer_loops': '-0'}                                  # broken, x < 0 ? 0 : x loses a -0
 
 
@@ -56,7 +56,8 @@ def main():
         first = text.split('\n', 1)[0]
         flags = shlex.split(first.split('flags:', 1)[1]) if first.startswith('// flags:') else []
         c = os.path.join(out, name.replace('.', '_'))
-        r = subprocess.run([os.path.abspath(a.c2), '-C', '-b', '--target', 'wasm'] + flags + [name], cwd=os.path.dirname(path) or '.', capture_output=True)
+        more = open(base + '.files').read().split() if os.path.exists(base + '.files') else []   # the program's other files
+        r = subprocess.run([os.path.abspath(a.c2), '-C', '-b', '--target', 'wasm'] + flags + [name] + more, cwd=os.path.dirname(path) or '.', capture_output=True)
         if r.returncode: return name, 'c2 -C: ' + r.stderr.decode('utf-8', 'replace').strip().split('\n')[0]
         text = r.stdout.decode('utf-8')
         if old:                                        # (it doesn't find a main with arguments)

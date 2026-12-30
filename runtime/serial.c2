@@ -117,10 +117,7 @@ void fields(string *out, const c2type *t, const char *p, int depth, bool *first)
         key(out, f.key ? f.key : f.name);
         out.append(": ");
         if (f.bits) {                                               // a bit-field: from its unit
-            unsigned long long u = (unsigned long long)int_of(f.type, p + f.offset);
-            long long v = (long long)((u >> f.bitpos) & ((1ULL << f.bits) - 1));
-            if (f.type.kind == C2_INT && (v >> (f.bits - 1)) & 1) v -= 1LL << f.bits;
-            out.append("%lld", v);
+            out.append("%lld", bits_get(f.type, p + f.offset, f.bits, f.bitpos));
         } else value(out, f.type, p + f.offset, depth);
     }
 }
@@ -341,9 +338,7 @@ void xml_value(string *out, const c2type *t, const void *p, int depth) {
                 out.append(" -->");
             }
             if (f.bits) {
-                unsigned long long u = (unsigned long long)int_of(f.type, (const char *)p + f.offset);
-                long long v = (long long)((u >> f.bitpos) & ((1ULL << f.bits) - 1));
-                if (f.type.kind == C2_INT && (v >> (f.bits - 1)) & 1) v -= 1LL << f.bits;
+                long long v = bits_get(f.type, (const char *)p + f.offset, f.bits, f.bitpos);
                 indent(out, depth + 1);
                 out.append("<%s>%lld</%s>", tag, v, tag);
             } else xml_element(out, tag, NULL, f.type, (const char *)p + f.offset, depth + 1);
@@ -506,9 +501,7 @@ void load_bits(loader *l, const c2type *t, char *unit, int bits, int bitpos, doc
     i = (long long)in_clamp(l, (double)i, where, true);
     long long lo = t.kind == C2_INT ? -(1LL << (bits - 1)) : 0, hi = t.kind == C2_INT ? (1LL << (bits - 1)) - 1 : (1LL << bits) - 1;
     if (i < lo || i > hi) { problem(l, where.data(), "%lld doesn't fit %d bits", i, bits); return; }
-    unsigned long long u = (unsigned long long)int_of(t, unit), mask = ((1ULL << bits) - 1) << bitpos;
-    u = (u & ~mask) | (((unsigned long long)i << bitpos) & mask);
-    put_int(t, unit, (long long)u);
+    bits_set(unit, bits, bitpos, i);
 }
 
 void load_key(loader *l, const c2type *t, void *k, const char *text, string *where) {   // a map key from text
@@ -952,10 +945,7 @@ evv ev_of(any a) {                              // a global's part, as a value
     const c2type *t = a.type;
     if (!t) return (evv){EV_NONE};
     if (a.bits) {
-        unsigned long long u = (unsigned long long)ev_int_at(t, a.p);
-        long long x = (long long)((u >> a.bitpos) & ((1ULL << a.bits) - 1));
-        if (t.kind == C2_INT && (x >> (a.bits - 1)) & 1) x -= 1LL << a.bits;
-        return (evv){t.kind == C2_BOOL ? EV_BOOL : EV_INT, x};
+        return (evv){t.kind == C2_BOOL ? EV_BOOL : EV_INT, bits_get(t, a.p, a.bits, a.bitpos)};
     }
     switch (t.kind) {
     case C2_BOOL: v.k = EV_BOOL; v.i = *(const bool *)a.p; break;

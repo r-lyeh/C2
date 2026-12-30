@@ -1,4 +1,5 @@
 // Reflection: the compiler describes every type, so code can walk values it was never written for.
+// (c2 --structs 48_reflection.c2: how they lie in memory, with their gaps)
 // T.fields() and x.fields() list a struct's fields (x's with their values), x.find("a.b") reaches a part
 // by path, an enum knows its names, and x.print() / f"{x}" show a whole struct.  A loop over fields that
 // uses member(x, f) is written out once per field at compile time: there, member(x, f) is the field

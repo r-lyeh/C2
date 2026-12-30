@@ -225,7 +225,7 @@ struct Hero {
     string name;
     int hp [[clamp(0, 100)]];
     enum Class { WARRIOR, MAGE } cls;
-    int tmp [[skip]];            // not saved, not shown
+    int tmp [[skip]];            // not saved, not shown   ([[packed]] struct: no padding)
 };
 Hero hero = {"Ada", 75, MAGE};
 int main() {
@@ -302,5 +302,5 @@ sq . 1/1
 
 `c2 f.c2 args` JIT and run · `c2` a REPL · `-i` interpret · `-g` call stacks · `-det` same results
 everywhere · `-sandbox` no files, programs, libraries · `-rpmalloc` a faster malloc · `-C -b` to C, one file · `-O0..-O3` ·
-`-eager` · `-jN` threads for the code · `--stats` (`-code`, `-data`) · `-load h.h,lib` · `-S` MIR · `-E` preprocess · `-I` `-D` · Embedding:
-`C2_new`, `C2_compile`, `C2_call` (docs/EMBEDDING.md) · Packages: `c2 pkg add user/repo`, `#import "https://github.com/user/repo"`
+`-eager` · `-jN` threads for the code · `--stats` (`-code`, `-data`) · `--structs` each struct with its gaps · `-lSDL3` a library (`-load h.h,lib` with its header) · `-S` MIR · `-E` preprocess · `-I` `-D` · Embedding:
+`C2_new`, `C2_set_options(c2, "-g -I 3rd")`, `C2_compile`, `C2_call` (docs/EMBEDDING.md) · Packages: `c2 pkg add user/repo`, `#import "https://github.com/user/repo"`

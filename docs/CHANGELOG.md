@@ -4,6 +4,58 @@ Newest first.  Proposals marked *(MR)* came from MR.
 
 ### Dec/2026
 
+**1.0.8 in short**
+- A crash says more: the address, the library and its function, who called it.  A missing function: the library or the file to add.
+- `c2 -lSDL3`; `c2 --structs`: each struct with its gaps; `packed` and `aligned` with gcc's and clang's layouts.
+- Sockets on a Windows without the SDK.
+- For hosts: `C2_set_options`, `C2_interrupt`, `C2_load` of a library alone.
+- Fixes: the heap after `C2_thread_end()`, a crash at exit with a library's thread, `_Alignas` of a variable, IPv6's constants on Windows.
+
+**1.0.8, one by one**
+- 1.0.8: `c2 --version` prints `c2 1.0.8`, and `__C2C__` is `108`.
+- 1.0.8, fixed: a crash on ARM64 and on macOS says "reading", "writing" or "running address 0x10", as on the others, not "using".
+- 1.0.8, fixed: `--trace` cut a text short where it crossed a page of memory, about one in a hundred.
+- 1.0.8, fixed: `in6addr_any`, `in6addr_loopback` and the like, with the SDK's headers: "cannot resolve external symbol". No DLL has them: c2 does now.
+- 1.0.8: **sockets on a Windows without the SDK** *(MR)*: `<winsock2.h>`, `<ws2tcpip.h>` and `<bcrypt.h>` (`BCryptGenRandom`, hashes) are in c2.h, for a
+  player's machine; the SDK's are used where it's installed.  They name their libraries themselves.  tests/c2/winsock.c.
+- 1.0.8, fixed: `c2 -C` stopped at a `#pragma comment(lib, "ws2_32")` under `#ifdef _WIN32` when it ran on Linux or macOS.
+- 1.0.8: **`__attribute__((packed))`** and **`((aligned(N)))`**, on a struct, a member or a variable, with gcc's and clang's layouts: bit-fields side
+  by side (one may end up over 9 bytes), both at once, with `#pragma pack` too.  They were ignored, with a warning.  In C², `[[packed]]`
+  *(MR)*; C23's `[[gnu::packed]]`.  An `_Atomic` member that it would misalign is an error.  tests/c2/packed.c, packed_more.c, packed_c2.c2.
+- 1.0.8, fixed: `_Alignas(N)` on a variable, for an N over 16, did nothing and said nothing.  tests/c2/aligned.c, aligned_more.c.
+- 1.0.8, fixed: bit-fields under `#pragma pack(N)` that would cross their type's unit: side by side, as gcc and clang do.  tests/c2/pack_bits.c.
+- 1.0.8: the benchmarks measured again (README.md): 50.8 s for the 19 in C (`gcc -O3` 52.2 s), 11.2 s for the 9 against C++ (`g++ -O3` 12.2 s).
+- 1.0.8: **`c2 --structs game.c`**: before `main()`, every struct and union on stdout as C under `#pragma pack(push, 1)`, each member at the offset it
+  has and the gaps between them as members, `char _gap0[7];`: its size, its alignment, what the gaps take, its size with the largest alignment first; at the
+  end, which lose the most.  `--structs='hero_*,Enemy'`: only those; `'**'`: the system's too.  For hosts, `C2_set_structs`, `C2_structs`.
+  tests/c2/structs.c, structs_c2.c2.
+- 1.0.8, fixed: `--stats` named an unnamed struct by its last typedef, not its first.
+- 1.0.8, fixed: the program's second file and the ones after it (`c2 src\main.c src\util.c`) had their whole path, on Windows with `\\`, in `--profile`,
+  `--trace`, call stacks, errors and `__FILE__`.  Now as they were given, `src\util.c`, and what they include too.  tests/c2/two_files.c.
+- 1.0.8, fixed *(MR)*: compiling again on a thread after its `C2_thread_end()` damaged the heap: nine buffers were freed, and the functions that use
+  them still had their addresses.  A crash, or a `malloc` that fails with memory to spare, some compiles later.  tests/c2/thread_end_again.c.
+- 1.0.8, fixed *(MR)*: `C2_thread_end()` left 5 MB of each thread that had compiled: the token cache, the module's names, the registers' and labels'
+  tables.  All of it goes now.  tests/c2/thread_end_leak.c.
+- 1.0.8: **`C2_interrupt(thread)`** *(MR)*: from any thread, the next statement of the script that runs on another one calls the hook there
+  (`C2_HOOK_INTERRUPT`): to look at a script that never ends, or to end it.  `thread`: what `C2_thread()` gave on it.  tests/c2/interrupt.c.
+- 1.0.8, fixed *(MR)*: built with MinGW, a compile with an error, or one that starts again, could crash (its `setjmp` has `longjmp` unwind the stack).
+- 1.0.8: **`C2_set_options(c2, "-g -I 3rd -DLEVEL=3 -eager")`**: a program that embeds C² sets it up with the `c2` command's options, as one text.
+  Names with spaces in quotes; `""`, or what is wrong.  The command reads its own with the same code; one that it doesn't know is
+  `unknown option '-foo'`, no longer a file it cannot open.  tests/c2/set_options.c.
+- 1.0.8, fixed: a crash as the program ended, when a library's thread still called one of its functions (SDL's audio callback, after `main()` returned):
+  the `c2` command freed the program's code before the process was gone.  It stays now, as a native program's does.  tests/c2/thread_left.c2.
+- 1.0.8: **a crash says more**: the address, and whether it's a NULL pointer; the library and its function (`in SDL3.dll, at SDL_strlen + 4`); without
+  `-g`, which of the program's functions called it; when it's on a library's own thread, that, and with `-g` where `main()`'s thread was.
+  tests/c2-debug/null_libc.c2.
+- 1.0.8: **`c2 -lSDL3 main.c`**, as gcc's: a library's functions, without `#pragma comment(lib, "SDL3")`.  `C2_load(c2, NULL, "SDL3")` for a program that embeds C².
+- 1.0.8: "cannot resolve external symbols" says what's missing: the header that declares them, then the library that has them (`./SDL3.dll has them:
+  ... c2 -lSDL3`), or the `.c` file next to the header that isn't in the command.  tests/c2-errors/unresolved_file.c, unresolved_lib.c.
+- 1.0.8: `#import` in a `.c` file is an error that says what to write there.  It was GCC's, an `#include` once, so a library that it named wasn't loaded:
+  "cannot resolve 86 external symbols".  The system's own headers may still have it.  tests/c2-errors/import_in_c.c.
+- 1.0.8: a warning in `.c2` for a `char *` compared with a literal, `if (name == "Ada")`: that's two addresses.  Not with a `string`.
+  tests/c2-debug/warnings_text.c2.
+- 1.0.8, fixed: "can end here without returning a value" gave the line after the function's `}`, and at the end of a module, another file's.
+
 **1.0.7 in short**
 - Coroutines that give values: `[[yield]]` on a function, `yield v;` in it, `for (int x : squares(5))`.
 - `c2 --trace`: every call with its arguments.  `c2 --profile`, `-p`: where the time goes.

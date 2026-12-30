@@ -107,6 +107,21 @@ void quoted(string *out, const char *s, size_t n) {    // "text", with C escapes
 }
 size_t round_up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
 
+// a bit-field's value: of `bits` bits, from bit `bitpos` of unit on; only the bytes it's in are read (a [[packed]] struct's may end there)
+[[export]] long long bits_get(const c2type *t, const void *unit, int bits, int bitpos) {
+    const unsigned char *b = (const unsigned char *)unit + bitpos / 8;
+    unsigned long long u = 0;
+    int at = bitpos % 8;
+    for (int k = 0; k * 8 < at + bits; k++) u |= k ? (unsigned long long)b[k] << (k * 8 - at) : (unsigned long long)b[0] >> at;
+    int up = 64 - bits;
+    return t.kind == C2_INT ? (long long)(u << up) >> up : (long long)(u << up >> up);
+}
+[[export]] void bits_set(void *unit, int bits, int bitpos, long long v) {
+    unsigned char *b = (unsigned char *)unit + bitpos / 8;
+    for (int i = 0, at = bitpos % 8; i < bits; i++, at++)
+        b[at / 8] = (unsigned char)((b[at / 8] & ~(1 << at % 8)) | (int)(((unsigned long long)v >> i) & 1) << at % 8);
+}
+
 // appends p's value, of type t, as text: Player { name = "Ada", hp = 75, pos = Vec { x = 3, y = 4 } }
 [[export]] void value_append(string *out, const c2type *t, const void *p) {
     if (!t) { out.append("?"); return; }
@@ -175,10 +190,7 @@ size_t round_up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
             first = 0;
             if (f.name[0]) { out.append(f.name); out.append(" = "); }
             if (f.bits) {                                              // a bit-field: from its unit
-                unsigned long long u = (unsigned long long)int_at(f.type, (const char *)p + f.offset);
-                long long v = (long long)((u >> f.bitpos) & ((1ULL << f.bits) - 1));
-                if (f.type.kind == C2_INT && (v >> (f.bits - 1)) & 1) v -= 1LL << f.bits;
-                out.append(f.type.kind == C2_UINT ? "%llu" : "%lld", v);
+                out.append(f.type.kind == C2_UINT ? "%llu" : "%lld", bits_get(f.type, (const char *)p + f.offset, f.bits, f.bitpos));
             } else value_append(out, f.type, (const char *)p + f.offset);
         }
         out.append(first ? "}" : " }");
@@ -209,10 +221,7 @@ size_t round_up(size_t n, int a) { return a > 1 ? (n + a - 1) / a * a : n; }
     string s = {};
     if (!v.type) { s.append("?"); return s; }
     if (v.bits) {
-        unsigned long long u = (unsigned long long)int_at(v.type, v.p);
-        long long n = (long long)((u >> v.bitpos) & ((1ULL << v.bits) - 1));
-        if (v.type.kind == C2_INT && (n >> (v.bits - 1)) & 1) n -= 1LL << v.bits;
-        s.append(v.type.kind == C2_UINT ? "%llu" : "%lld", n);
+        s.append(v.type.kind == C2_UINT ? "%llu" : "%lld", bits_get(v.type, v.p, v.bits, v.bitpos));
         return s;
     }
     value_append(&s, v.type, v.p);

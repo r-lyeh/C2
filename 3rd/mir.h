@@ -410,6 +410,8 @@ struct MIR_item {
   char export_p; /* true for an exported definition item */
   /* defined for data-bss after loading. True if it is a start of allocated section */
   char section_head_p;
+  /* C2: data, bss: its section starts at a multiple of 1 << align_log2 (0: as MIR_malloc gives it) */
+  unsigned char align_log2;
   union {
     MIR_func_t func;
     MIR_proto_t proto;

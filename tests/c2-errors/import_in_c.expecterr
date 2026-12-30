@@ -1,0 +1,1 @@
+:2: error: #import is for .c2 files: here, #include, and #pragma comment(lib, "name") if it needs a library

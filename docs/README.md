@@ -297,7 +297,7 @@ C² compiles most of C89, C95, C99, C11, and a few C23/C2Y features; listed as f
 - C99: variadic macros (`__VA_ARGS__`)
 - C99: headers: `stdbool stdint inttypes`; `snprintf`, `isnan`/`isinf`/`isfinite`/`fpclassify` and the `math.h` float variants (`sinhf`, `lrintf`, `fmaf`...)
 - C11: `_Static_assert`, `_Generic`, `_Alignof`, `_Noreturn` (`stdnoreturn.h`), `stdalign.h`
-- C11: `_Alignas` on struct members (accepted on variables, but ignored there)
+- C11: `_Alignas` on variables and struct members; GNU's `__attribute__((aligned(N)))`, and `((packed))`, laid out as gcc does
 - C11: anonymous `struct` / `union` members; `u8"..."` strings
 - C11: `u"..."` / `U"..."` strings and `u'x'` / `U'x'` characters (16-bit, 32-bit), `uchar.h` (`char16_t`, `char32_t`, and C23's `char8_t`; its conversions are C²'s own, UTF-8 on every OS)
 - C11: `threads.h` (threads, mutexes, condition variables, `tss_*`, `call_once`: pthreads or Win32 underneath) and `_Thread_local` (each thread's own copy, from the first value); the runtime is safe on several threads (each its own allocator stack and try/throw; the allocators' counters locked once a second thread starts). Not in `-i`, which interprets on one thread
@@ -457,48 +457,48 @@ options: -Idir, -Dname[=value]
 `make bench [name]`; C² is timed compiling and running, gcc only running.  The last column divides the
 best of the four gcc times by C²'s: above 1.00x C² is faster.  Best of three runs. 
 
-| Benchmark<br/>(Linux x86-64, Dec/2026) |   gcc   | gcc&nbsp;-O1 | gcc&nbsp;-O2 | gcc&nbsp;-O3 |        C² |  gcc/C²  | compiling |
+| Benchmark<br/>(Linux x86-64, Jan/2027) |   gcc   | gcc&nbsp;-O1 | gcc&nbsp;-O2 | gcc&nbsp;-O3 |        C² |  gcc/C²  | compiling |
 |---------------------------------------:|--------:|-------------:|-------------:|-------------:|----------:|---------:|----------:|
-|                                  array |   6.04s |        2.26s |        2.28s |    **0.51s** |     1.96s |    0.26x |      2 ms |
-|                           binary-trees |   2.83s |        2.57s |        2.21s |        2.08s | **1.77s** |    1.18x |      8 ms |
-|                                    fib |   2.63s |        1.52s |    **0.52s** |        0.58s |     0.82s |    0.64x |      2 ms |
-|                        funnkuch-reduce |   2.35s |    **2.01s** |        2.14s |        2.43s |     2.16s |    0.93x |      4 ms |
-|                                   hash |   4.73s |        4.08s |        4.12s |        4.07s | **3.82s** |    1.07x |      6 ms |
-|                                  hash2 |   7.08s |        3.92s |        3.70s |    **3.48s** |     3.78s |    0.92x |      6 ms |
-|                               heapsort |   9.43s |       11.79s |        6.83s |        6.57s | **5.73s** |    1.15x |      3 ms |
-|                                  lists |   6.78s |        3.29s |        2.99s |    **2.78s** |     3.29s |    0.85x |      5 ms |
-|                             mandelbrot |   5.48s |        2.61s |    **2.52s** |        2.52s |     2.73s |    0.92x |      3 ms |
-|                                 matrix |  16.47s |        5.77s |        2.50s |    **2.49s** |     2.66s |    0.93x |      4 ms |
-|                            method-call |   3.25s |        2.93s |    **2.81s** |        3.17s |     3.23s |    0.87x |      3 ms |
-|                                  nbody |   7.43s |        2.25s |    **2.22s** |        2.44s |     2.30s |    0.97x |      4 ms |
-|              particles (struct locals) |  10.57s |    **1.66s** |        1.75s |        1.75s |     1.89s |    0.88x |      2 ms |
-|                                  sieve |  10.46s |        2.12s |        1.74s |    **1.73s** |     1.80s |    0.96x |      2 ms |
-|             smallpt (structs by value) |  13.60s |        5.40s |        4.42s |    **4.07s** |     4.32s |    0.94x |     10 ms |
-|                          spectral-norm |   8.44s |    **4.18s** |        4.18s |        4.18s |     4.38s |    0.95x |      4 ms |
-|                                 strcat |   5.26s |        4.33s |        4.62s |        4.62s | **1.18s** |    3.67x |      2 ms |
-|   minilua (Lua 5.1 running mandelbrot) |   3.58s |    **2.62s** |        2.70s |        2.79s |     2.79s |    0.94x |    200 ms |
-|                                  bzip2 |   2.55s |        1.44s |    **1.40s** |        1.41s |     1.64s |    0.85x |    133 ms |
-|               **19 benchmarks, total** | 128.95s |       66.73s |       55.66s |       53.67s | **52.24s** |   1.03x |    404 ms |
+|                                  array |   5.47s |        1.84s |        1.85s |    **0.51s** |     1.65s |    0.31x |      2 ms |
+|                           binary-trees |   2.49s |        2.22s |        1.91s |        1.85s | **1.72s** |    1.07x |      3 ms |
+|                                    fib |   2.62s |        1.52s |    **0.53s** |        0.58s |     0.82s |    0.64x |      1 ms |
+|                        funnkuch-reduce |   2.34s |    **2.01s** |        2.14s |        2.43s |     2.16s |    0.93x |      3 ms |
+|                                   hash |   4.54s |        4.20s |        3.95s |        3.90s | **3.63s** |    1.07x |      5 ms |
+|                                  hash2 |   7.04s |        3.82s |        3.66s |    **3.42s** |     3.73s |    0.92x |      5 ms |
+|                               heapsort |   8.81s |       10.11s |        6.15s |        5.89s | **5.41s** |    1.09x |      3 ms |
+|                                  lists |   6.90s |        3.30s |        2.99s |    **2.78s** |     3.28s |    0.85x |      4 ms |
+|                             mandelbrot |   5.48s |        2.61s |        2.52s |    **2.52s** |     2.72s |    0.93x |      2 ms |
+|                                 matrix |  16.46s |        5.78s |        2.50s |    **2.49s** |     2.57s |    0.97x |      3 ms |
+|                            method-call |   3.22s |        2.91s |    **2.79s** |        3.16s |     3.22s |    0.87x |      2 ms |
+|                                  nbody |   7.46s |        2.27s |    **2.24s** |        2.45s |     2.30s |    0.97x |      3 ms |
+|              particles (struct locals) |  10.55s |    **1.65s** |        1.75s |        1.74s |     1.88s |    0.88x |      2 ms |
+|                                  sieve |  10.41s |        2.11s |    **1.73s** |        1.74s |     1.80s |    0.96x |      1 ms |
+|             smallpt (structs by value) |  13.59s |        5.38s |        4.41s |    **4.07s** |     4.31s |    0.94x |      8 ms |
+|                          spectral-norm |   8.44s |    **4.17s** |        4.18s |        4.18s |     4.38s |    0.95x |      3 ms |
+|                                 strcat |   4.93s |        4.07s |        4.29s |        4.30s | **0.67s** |    6.08x |      2 ms |
+|   minilua (Lua 5.1 running mandelbrot) |   3.49s |    **2.65s** |        2.69s |        2.79s |     2.94s |    0.90x |    188 ms |
+|                                  bzip2 |   2.55s |        1.43s |    **1.38s** |        1.40s |     1.62s |    0.86x |    118 ms |
+|               **19 benchmarks, total** | 126.79s |       64.08s |       53.66s |       52.18s | **50.83s** |   1.03x |    356 ms |
 
-`strcat` appends a literal at a string's end, which C² does without a call: without it, C² would take 1.04 times `gcc -O3`'s total.  Where a program's code lands in memory moves its time, by up to 20%; `array`, `heapsort` and `nsieve` wait for memory, and vary more.
+`strcat` appends a literal at a string's end, which C² does without a call: without it, C² would take 1.05 times `gcc -O3`'s total.  Where a program's code lands in memory moves its time, by up to 20%; `array`, `heapsort` and `nsieve` wait for memory, and vary more.
 
 **Against C++.** C² isn't a C++ compiler, so these are pairs: a C++ program with `std::vector`, `std::string` and maps, for g++, and the same steps
 in C² with `array(T)`, `string` and `map(K, V)`, both in [tests/benchmarks-cpp](../tests/benchmarks-cpp).  Same machine and columns as above.
 
 |             Benchmark<br/>(C++ / C²) |     g++ | g++&nbsp;-O1 | g++&nbsp;-O2 | g++&nbsp;-O3 |        C² |   g++/C²  | compiling |
 |-------------------------------------:|--------:|-------------:|-------------:|-------------:|----------:|----------:|----------:|
-|                        ary3 (vector) |   6.07s |        0.96s |        0.96s |    **0.84s** |     0.96s |     0.88x |     25 ms |
-|           brainfuck (nested vectors) |   7.22s |        1.36s |        1.38s |    **1.09s** |     2.33s |     0.47x |     35 ms |
-|         hash (4M C strings in a map) |   5.45s |        4.36s |        4.37s |        4.38s | **2.06s** |     2.12x |     31 ms |
-|        hash2 (a map walked and read) |   5.55s |        2.41s |        2.45s |        2.45s | **1.72s** |     1.40x |     31 ms |
-|          moments (vector of doubles) |   1.29s |        0.41s |        0.39s |        0.40s | **0.31s** |     1.24x |     26 ms |
-|             nsieve (vector of bools) |  26.00s |        2.24s |        2.25s |    **2.20s** |     3.52s |     0.62x |     24 ms |
-|    primes (a trie of maps, an arena) |   1.83s |        0.35s |        0.33s |    **0.33s** |     0.49s |     0.67x |     55 ms |
-|                      strcat (string) |   1.34s |        1.02s |        0.99s |        0.98s | **0.75s** |     1.31x |     23 ms |
-|    wordfreq (strings in a map, sort) |   1.17s |        0.56s |    **0.54s** |        0.55s |     0.68s |     0.79x |     49 ms |
-|              **9 benchmarks, total** |  55.93s |       13.67s |       13.65s |       13.21s | **12.83s** |    1.03x |    299 ms |
+|                        ary3 (vector) |   6.01s |        0.95s |        0.95s |    **0.82s** |     0.95s |     0.87x |     23 ms |
+|           brainfuck (nested vectors) |   7.26s |        1.36s |        1.38s |    **1.09s** |     2.33s |     0.47x |     33 ms |
+|         hash (4M C strings in a map) |   4.93s |        4.07s |        4.06s |        3.98s | **1.75s** |     2.28x |     26 ms |
+|        hash2 (a map walked and read) |   5.75s |        2.40s |        2.44s |        2.44s | **1.63s** |     1.47x |     28 ms |
+|          moments (vector of doubles) |   1.17s |        0.32s |        0.29s |        0.29s | **0.26s** |     1.10x |     23 ms |
+|             nsieve (vector of bools) |  22.61s |        2.07s |        2.03s |    **2.01s** |     2.56s |     0.79x |     21 ms |
+|    primes (a trie of maps, an arena) |   1.67s |        0.30s |    **0.26s** |        0.26s |     0.42s |     0.62x |     50 ms |
+|                      strcat (string) |   1.04s |        0.70s |        0.70s |        0.70s | **0.66s** |     1.06x |     20 ms |
+|    wordfreq (strings in a map, sort) |   1.17s |        0.56s |    **0.54s** |        0.55s |     0.68s |     0.79x |     34 ms |
+|              **9 benchmarks, total** |  51.62s |       12.72s |       12.66s |       12.15s | **11.24s** |    1.08x |    259 ms |
 
-`hash` is all of the lead: without it, C² would take 1.22 times `g++ -O3`'s total.  `nsieve`'s `vector<bool>` is bits, C²'s `array(bool)` bytes.
+`hash` is all of the lead: without it, C² would take 1.16 times `g++ -O3`'s total.  `nsieve`'s `vector<bool>` is bits, C²'s `array(bool)` bytes.
 
 </details>
 
@@ -513,11 +513,11 @@ in order; a test whose `.expecterr` has an error is meant not to compile.  Our o
 |---|---|---|---|---|
 | `c2-tour` | 74 | 100% | 100% | the [tour/ demos](../tour/): each must compile and exit with 0 (the 3 SDL3 ones are skipped) |
 | `c2-book` | 114 | 100% | 100% | the [book's examples](LANGUAGE.md) and the [quick reference's](QUICKREF.md): each must print what it shows; and both documents through `c2 --each` |
-| `tests/c2` | 393 | 100% | 100% | C² features and runtime (`// shape:` lines: the code's size, its checks, its loops; `NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal; `pkg_local.py`: `c2 pkg` on a GitHub of files; `c2 --self-test`) |
-| `tests/c2-errors` | 173 | 100% | 100% | C² compile errors and warnings |
+| `tests/c2` | 408 | 100% | 100% | C² features and runtime (`// shape:` lines: the code's size, its checks, its loops; `NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal; `pkg_local.py`: `c2 pkg` on a GitHub of files; `c2 --self-test`) |
+| `tests/c2-errors` | 189 | 100% | 100% | C² compile errors and warnings |
 | `tests/c2-abi` | 548 checks (460 on Windows) | 100% | 100% | host ⇄ script calls, typed host symbols, `C2_load`, a script compiled ahead of time |
 | `tests/c2-reload` | 530 checks (524 on Windows and macOS) | 100% | 100% | hot reload and crash containment, in JIT, interpreter and lazy modes; threads |
-| `tests/c2-debug` | 13 | 100% | 100% | `-g` crash reports: the call stack printed must be the expected one |
+| `tests/c2-debug` | 20 | 100% | 100% | `-g` crash reports: the call stack printed must be the expected one |
 | `tests/andrewchambers_c` | 67 | 100% | 100% | |
 | `tests/lacc` | 266 | 100% | 100% | C89 to C11 and GCC's keywords; 8 skipped (`NAME.skip`): variable-length arrays past the first dimension, printf's `%p`, undefined conversions |
 | `tests/8cc` | 30 of 37 (25 on Windows) | 100% | 100% | each a `testmain()` with its own checks; 7 skipped (`NAME.skip`): GCC extensions c2 doesn't take, implicit int, x87's long double |
@@ -548,8 +548,7 @@ show it, in `tests/fuzz-failures/`.  `--csmith` and `--yarpgen` take [Csmith](ht
 - Not a security sandbox: a C² program can do whatever a C program can (files, memory, the network, native
   calls).  `C2_sandbox` guards scripts you control against mistakes, not hostile code.  Run only code you
   trust, packages included: an `#import "https://..."` downloads code that runs when the program does.
-- No `setjmp` / `longjmp` (`<setjmp.h>` gives the type only); `_Alignas` on a variable is ignored (struct
-  members only)
+- No `setjmp` / `longjmp` (`<setjmp.h>` gives the type only); `_Alignas` over 16 doesn't reach a `_Thread_local` or a VLA
 - Out-of-bounds indexes (arrays, not plain pointers), NULL pointers and, in C files, signed overflow are checked with `c2 -gg` only; stale containers with `-g`, partly
 
 </details>

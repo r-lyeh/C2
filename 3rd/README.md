@@ -30,7 +30,8 @@ Windows, mir-gen-aarch64.c takes more than 4095 bytes of arguments, its lazy gen
 shim keeps floating point arguments on Windows, and its dead-code passes keep
 volatile accesses.  The live analysis (mir-gen.c, mir-bitmap.h) leaves out of its sets the vars that never leave their block;
 register allocation and dead store elimination keep theirs by blocks of points and groups of locations.
-And mir.c's `_MIR_new_worker`: contexts that generate functions of one on several threads.  And the
+And `align_log2` of a `MIR_item`: its
+data starts at a multiple of 1 << it.  And mir.c's `_MIR_new_worker`: contexts that generate functions of one on several threads.  And the
 stub of a function made on its first call reaches its end when that's over 2 GB away (mir-x86_64.c; 128 MB, mir-aarch64.c).
 As patches for upstream, with tests (not the volatile one): mir-patches/ (see PR.md).  Keep them when updating unless upstream has
 the fix.  (The Windows lazy-generation stub and Apple's `va_start`, ours before, are upstream now.)  All of them, and what was sent upstream: PR.md.

@@ -1,0 +1,6 @@
+warnings_text.c2:4: warning: 'lose' can end here without returning a value
+warnings_text.c2:8: warning: 'win' can end here without returning a value
+warnings_text.c2:14: warning: '==' compares two addresses here, not two texts: strcmp(a, b) == 0, or string(a) == b
+warnings_text.c2:15: warning: '!=' compares two addresses here, not two texts: strcmp(a, b) != 0, or string(a) != b
+warnings_text.c2:16: warning: '==' compares two addresses here, not two texts: strcmp(a, b) == 0, or string(a) == b
+warnings_text.c2:16: warning: '==' compares two addresses here, not two texts: strcmp(a, b) == 0, or string(a) == b

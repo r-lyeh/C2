@@ -33,6 +33,11 @@ C2_delete(c2);
   symbol once for every script, which then uses it without repeating the prototype (and gets an error if
   it declares it differently); `C2_declare` adds the types they need.  `C2_add_symbol(c2, name, addr)`
   is the untyped form: the script declares the symbol itself.
+- `C2_set_options(c2, "-g -I 3rd -DLEVEL=3 -eager")` sets several things at once, with the `c2` command's
+  options: from a settings file, or the host's own command line.  Names with spaces go in quotes
+  (`-I "my dir"`).  It returns `""`, or what is wrong (`unknown option '-foo'`; those before it are set).  It has
+  `-g -gg -O0..-O3 -eager -lazy -jN -i -det -sandbox -rpmalloc -noruntime -v --stats --structs[=names]
+  --trace[=names] --profile[=seconds,names] -Idir -Dname[=value] -lname -load header.h,library`; each has a function too:
 - `C2_use_interpreter(c2, 1)` runs scripts with MIR's interpreter instead
 - `C2_set_opt_level()` tunes code generation
 - `C2_set_lazy()`  has a faster boot time but there is a penalty for each function on its first call.
@@ -125,6 +130,9 @@ C2_delete(c2);
   address (read or write it), `C2_local_text` its value as text (`"hp = 75"`), `C2_local_set(level, i,
   "120")` a new value for a number, char or bool.  The cost: a load and a branch per statement while no
   hook is set.  `tour/64_embedding.c` shows it all, run by `c2` itself.
+- A script that never ends: `C2_interrupt(thread)`, from another thread, has the hook called at the script's next statement, on the
+  script's thread, with `C2_HOOK_INTERRUPT`.  `thread` is what `C2_thread()` returned there.  In the hook, `C2_backtrace()` says where it is, and
+  `abort()` ends it: the `C2_guard` it was called through returns.  `C2_set_hook(hook, C2_HOOK_INTERRUPT, ud)`: only for this.
 - Lockstep and replays: `C2_set_deterministic(c2, 1)` (`c2 -det`) makes the next compiles give the same
   results on x86 and ARM, Windows, Linux and macOS: a division by 0 crashes everywhere, `INT_MIN / -1`
   wraps, a float to int conversion out of range is the same (NaN 0, else the nearest end).  Integers wrap
@@ -153,7 +161,8 @@ pointers.
   first: `"libs/SDL2"`).  Common header decorations (`__declspec`, `__attribute__`, `__cdecl`...) are
   ignored.  On Windows mind `long`: it is 64-bit in C², 32-bit in MSVC-built libraries.
   `C2_unload(c2, header)` drops it from the next compiles; the library is closed once a new program
-  replaced the current one.  The command line has `-load header.h,library`.  A script can bind a library
+  replaced the current one.  `header` NULL: the functions alone.  The
+  command line has `-load header.h,library`, and `-llibrary`.  A script can bind a library
   itself, LuaJIT's ffi style: `#include` the declarations, then `#import "SDL3"` (in .c2 files) or
   `#pragma comment(lib, "SDL3")` (MSVC's spelling, in .c files too): the same search as `C2_load`, plus
   the script's folder and c2's, or an exact file name (`"libSDL3.so.0"`).  `c2 -C` output links it as

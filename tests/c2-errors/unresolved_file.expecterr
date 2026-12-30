@@ -1,0 +1,2 @@
+error: cannot resolve external symbol 'adder_add'
+inc/adder.c is there: is it one of the program's files?

@@ -1,0 +1,61 @@
+struct a1 15 1
+ i 1
+ d 7
+struct a2 15 1
+ d 7
+struct a3 16 8
+ i 1
+ s 6
+ d 8
+struct a4 8 2
+ i 1
+ s 6
+struct a5 16 16
+struct a6 32 32
+struct a7 16 8
+ i 8
+struct a8 24 8
+ i 8
+ j 16
+struct a9 8 4
+ i 1
+struct a10 8 2
+ i 2
+struct a11 20 4
+ in 1
+ k 16
+struct a12 21 1
+ in 1
+ k 17
+struct a13 10 1
+ a 0:7 = -1
+ b 0:f8 1:ff 2:ff 3:ff 4:3 = -1
+ c 5
+ s 6:ff 7:1 = -1
+ d 7:fe 8:ff 9:1f = -1
+struct a14 8 1
+ a 1:1f = 31
+ b 1:e0 2:ff 3:ff 4:ff 5:ff 6:1f = 1099511627775
+ e 6:e0 7:f = 127
+struct a15 8 4
+ a 1:1f = -1
+ b 1:e0 2:ff 3:ff 4:ff 5:7 = -1
+ c 5:f8 6:f = -1
+struct a17 16 16
+union u1 5 1
+union u2 16 16
+t1 5 1
+t2 16 16
+t3 9 1
+struct a18 13 1
+ q 1
+ r 5
+ z 9
+struct a19 5 1
+ x 4:1f = -1
+struct a20 13 1
+ p 5
+struct a21 4 1
+ b 1:1 = 1
+ w 1:fe 2:3f = 8191
+ k 2:c0 3:1f = 127

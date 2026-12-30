@@ -1377,7 +1377,8 @@ static C2 *each_c2(C2 *cc) {
     n->opt_level = cc->opt_level, n->lazy = cc->lazy, n->jobs = cc->jobs, n->sandbox = cc->sandbox, n->rpmalloc = cc->rpmalloc, n->no_runtime = cc->no_runtime, n->rt_lean = cc->rt_lean;
     for (int i = 0; i < cc->ndefs; i++) C2_define(n, cc->defs[i][0], cc->defs[i][1]);
     for (int i = 0; i < cc->nincs; i++) C2_include_dir(n, cc->incs[i]);
-    for (int i = 0; i < cc->nlibs; i++) if (!cc->libs[i].unloaded && cc->libs[i].header) C2_load(n, cc->libs[i].header, cc->libs[i].path);
+    if (cc->structs_of) C2_set_structs(n, cc->structs_of);
+    for (int i = 0; i < cc->nlibs; i++) if (!cc->libs[i].unloaded) C2_load(n, cc->libs[i].header, cc->libs[i].path);
     return n;
 }
 typedef struct { C2 *c2; const char *arg0; } EachRun;
@@ -1598,7 +1599,7 @@ static int c2_main(int argc, char **argv) {
     C2_crash_handler(1);                               /* a crash says where (the function; with -g the line and the stack) */
     C2_set_lazy(cc, 1);                                /* the c2 tool: each function compiled at its first call */
     C2_runtime(cc, 2);                                 /* and the runtime's modules as the program uses them (not the REPL's) */
-    int help = 0, want_stats = 0, want_trace = 0, want_each = 0, twice = 0, safe = 0;   /* twice: --twice (tests: the runtime's snapshot) */
+    int help = 0, want_stats = 0, want_trace = 0, want_each = 0, twice = 0;   /* twice: --twice (tests: the runtime's snapshot) */
     const char *target = NULL;                         /* --target windows|macos|linux|all (c2 -C) */
     int want_rt = 0;                                   /* -b */
     int argi = 1;                                      /* (half the time to start a program; -eager: all first) */
@@ -1624,34 +1625,8 @@ static int c2_main(int argc, char **argv) {
         else if (!strcmp(a, "-b") || !strcmp(a, "--bootstrap") || !strcmp(a, "-Crt") || !strcmp(a, "-Cruntime"))   /* (-Crt: its old name) */
             want_rt = 1;                       /* c2_rt.c; with -C: in the output, one file to compile */
 #endif
-        else if (strcmp(a, "-i") == 0) C2_use_interpreter(cc, 1);
-        else if (a[0] == '-' && a[1] == 'O' && a[2] >= '0' && a[2] <= '3' && !a[3]) C2_set_opt_level(cc, a[2] - '0');
-        else if (strcmp(a, "-lazy") == 0) C2_set_lazy(cc, 1);
-        else if (strcmp(a, "-fopenmp") == 0) { }       /* (#pragma omp parallel for: always on) */
-        else if (strcmp(a, "-eager") == 0) C2_set_lazy(cc, 0);   /* every function compiled before main runs */
-        else if (strcmp(a, "-sandbox") == 0) C2_sandbox(cc, 1);
-        else if (a[0] == '-' && a[1] == 'j' && a[2] >= '0' && a[2] <= '9') C2_set_jobs(cc, atoi(a + 2));
-        else if (strcmp(a, "-rpmalloc") == 0) {
-            if (!C2_rpmalloc(cc, 1)) fprintf(stderr, "c2: warning: this c2 has no rpmalloc (build with -DC2_RPMALLOC and 3rd/c2-rpmalloc.c): the C library's malloc\n");
-        }
-        else if (strcmp(a, "-g") == 0) { if (!safe) C2_set_debug(cc, -1); }
-        else if (strcmp(a, "-gg") == 0) C2_set_debug(cc, -2), safe = 1;
-        else if (!strcmp(a, "--trace") || !strcmp(a, "-trace")) C2_set_trace(cc, "*"), want_trace |= 1;
-        else if (!strncmp(a, "--trace=", 8)) C2_set_trace(cc, a + 8), want_trace |= 1;
-        else if (!strcmp(a, "--profile") || !strcmp(a, "-profile") || !strcmp(a, "-p")) C2_set_profile(cc, "*", 10), want_trace |= 2;
-        else if (!strncmp(a, "--profile=", 10) || !strncmp(a, "-p=", 3)) {      /* seconds and names, with commas: 5,hero_* */
-            char names[1000] = "";
-            double seconds = 10;
-            for (const char *q = strchr(a, '=') + 1; *q; ) {
-                size_t k = strcspn(q, ",");
-                char *end;
-                double x = strtod(q, &end);
-                if (end == q + k && k) seconds = x;
-                else if (k && strlen(names) + k + 2 < sizeof names) sprintf(names + strlen(names), "%s%.*s", *names ? "," : "", (int)k, q);
-                q += k + (q[k] == ',');
-            }
-            C2_set_profile(cc, *names ? names : "*", seconds), want_trace |= 2;
-        }
+        else if (strcmp(a, "-rpmalloc") == 0 && !C2_rpmalloc(cc, 1))
+            fprintf(stderr, "c2: warning: this c2 has no rpmalloc (build with -DC2_RPMALLOC and 3rd/c2-rpmalloc.c): the C library's malloc\n");
         else if (!strcmp(a, "--stats") || !strcmp(a, "-stats")) want_stats |= 1;
         else if (!strcmp(a, "--stats-code")) want_stats |= 2;
         else if (!strcmp(a, "--stats-data")) want_stats |= 4;
@@ -1661,29 +1636,19 @@ static int c2_main(int argc, char **argv) {
             lit_lang = !strcmp(l, "c2") ? 2 : !strcmp(l, "c") ? 1 : -1;
             if (lit_lang < 0) { fprintf(stderr, "-x: c or c2\n"); return 1; }
         }
-        else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) C2_set_verbose(cc, 1);
-        else if (strcmp(a, "-det") == 0 || strcmp(a, "-deterministic") == 0) C2_set_deterministic(cc, 1);
-        else if (strcmp(a, "-noruntime") == 0) C2_runtime(cc, 0);
         else if (strcmp(a, "--twice") == 0) twice = 1;
-        else if (!strcmp(a, "--no-prelude") || !strcmp(a, "-noprelude")) repl_no_prelude = 1;   /* the REPL without ~/.prelude.c2 */   /* .c2 without the automatic #import "runtime" */
-        else if (strcmp(a, "-load") == 0 && argi + 1 < argc) {   /* -load header.h,library */
-            char spec[1100];
-            snprintf(spec, sizeof spec, "%s", argv[++argi]);
-            char *comma = strrchr(spec, ',');
-            if (!comma) { fprintf(stderr, "-load wants header.h,library\n"); return 1; }
-            *comma = '\0';
-            const char *err = C2_load(cc, spec, comma + 1);
-            if (*err) { fprintf(stderr, "%s\n", err); return 1; }
+        else if (!strcmp(a, "--no-prelude") || !strcmp(a, "-noprelude")) repl_no_prelude = 1;   /* the REPL without ~/.prelude.c2 */
+        else {                                         /* those of C2_set_options */
+            const char *err = "";
+            int k = c2_option(cc, argc, argv, &argi, &err);
+            if (k < 0) { fprintf(stderr, "%s\n", err); return 1; }
+            FILE *f = !k && a[0] == '-' && a[1] ? fopen(a, "rb") : NULL;
+            if (!k && a[0] == '-' && a[1] && !f) { fprintf(stderr, "c2: unknown option '%s' (c2 --help: all of them)\n", a); return 1; }
+            if (f) fclose(f);
+            if (!k) input = a;
         }
-        else if (strncmp(a, "-I", 2) == 0) C2_include_dir(cc, a[2] ? a + 2 : (argi + 1 < argc ? argv[++argi] : ""));
-        else if (strncmp(a, "-D", 2) == 0) {
-            const char *d = a[2] ? a + 2 : (argi + 1 < argc ? argv[++argi] : "");
-            char name[64];
-            const char *eq = strchr(d, '=');
-            snprintf(name, sizeof name, "%.*s", eq ? (int)(eq - d) : (int)strlen(d), d);
-            C2_define(cc, name, eq ? eq + 1 : "1");
-        } else input = a;
     }
+    want_trace = (cc->trace != NULL) | (cc->profile != NULL) << 1;
     int units_end = argi;                              /* c2 main.c2 util.c more.c2 [--] args: the program's */
     while (input && units_end < argc) {                /* other files, up to the first other argument */
         const char *a = argv[units_end];
@@ -1697,7 +1662,7 @@ static int c2_main(int argc, char **argv) {
     int units_skipped = units_end - argi;              /* (argv[0] stays the main file's name) */
     argi = units_end;
     if (!input && (help || mode)) {                    /* (no sources and nothing else asked: the REPL) */
-        fprintf(stderr, "usage: %s [-S | -T | -A | -E | -C | -i] [-Idir] [-Dname[=value]] [-load header.h,library] [file.c|file.c2|file.md [more.c|more.c2...] [--] [program arguments...]]\n"
+        fprintf(stderr, "usage: %s [-S | -T | -A | -E | -C | -i] [-Idir] [-Dname[=value]] [-load header.h,library] [-lname] [file.c|file.c2|file.md [more.c|more.c2...] [--] [program arguments...]]\n"
                         "  no file: a REPL (an interactive prompt)   --version prints c2 and its number\n  (none) JIT and run   -i interpret (no machine code generator)\n"
                         "  -C translate to C (compile it with c2_rt.c, the output of -b or --bootstrap)   -C -b the same, the runtime in it: one file\n"
                         "  --target windows|macos|linux  with -C: for that OS only (default: all three, each under its #if)\n"
@@ -1712,6 +1677,8 @@ static int c2_main(int argc, char **argv) {
                         "  -gg as -g, and check indexes: a[i] past the end of an array(T), or of an array of known length,\n"
                         "     stops; a NULL pointer is named; in .c files, a signed overflow or a bad shift stops\n"
                         "  -v, --verbose: errors show their line, the #include chain, and where a missing header was looked for\n"
+                        "  --structs: before main(), each struct and union as packed C on stdout, its gaps written as members: offsets, sizes, what\n"
+                        "           the gaps take; --structs='hero_*,Enemy': only those; --structs='**': the runtime's and the system's too\n"
                         "  --trace: each call of the program's functions as it happens, with its arguments, on stderr\n"
                         "           --trace='hero_*,main': only those; --trace='**': the runtime's too; --trace={}: structs' fields too\n"
                         "  -p, --profile: where the time goes: a table on stderr every 10 seconds and at the end (self, total, calls)\n"
@@ -1728,7 +1695,8 @@ static int c2_main(int argc, char **argv) {
                         "  c2 pkg dir | add | del | syn ...  packages: GitHub repositories tagged c2-package (pkg/), c2-package-dev (pkg/dev/)\n"
                         "  -det deterministic: the same results on every machine (math functions, division by 0, float to int; C2_set_deterministic)\n"
                         "  -S print MIR   -E preprocess   -T/-A run/print through the other MIR path\n"
-                        "  -load header.h,library  declarations from the header, functions from the library (no extension)\n", argv[0]);
+                        "  -load header.h,library  declarations from the header, functions from the library (no extension)\n"
+                        "  -lname  a library's functions (-lSDL3: SDL3.dll, libSDL3.so...): #pragma comment(lib, \"name\") without the pragma\n", argv[0]);
         return 1;
     }
 #ifdef NO_MIR
@@ -1780,7 +1748,14 @@ static int c2_main(int argc, char **argv) {
         FILE *part[3] = {tmpfile(), tmpfile(), tmpfile()};   /* by OS_ */
         if (!part[0] || !part[1] || !part[2]) { fprintf(stderr, "c2 -C: no temporary file\n"); return 1; }
         c_dest = part[HOST_OS];
-        if (compile_unit(cc, NULL, input, mode) != 0) return 1;
+        if (compile_unit(cc, NULL, input, mode) != 0) {
+            for (int i = units_end; i < argc && strcmp(argv[i], "--"); i++)   /* gcc's habit */
+                if (!strncmp(argv[i], "-l", 2) || !strncmp(argv[i], "-I", 2) || !strncmp(argv[i], "-D", 2)) {
+                    fprintf(stderr, "  (%s came after the file: that's an argument for the program. c2's own options go before it)\n", argv[i]);
+                    break;
+                }
+            return 1;
+        }
         int echo = diag_echo, cross_ok = 1;
         diag_echo = 0;                                 /* (its warnings were said once) */
         cross_sys_header[0] = 0;
@@ -1825,7 +1800,14 @@ static int c2_main(int argc, char **argv) {
             diag_echo = echo;
             C2_delete(w);
         }
-        if (compile_unit(cc, NULL, input, mode) != 0) return 1;
+        if (compile_unit(cc, NULL, input, mode) != 0) {
+            for (int i = units_end; i < argc && strcmp(argv[i], "--"); i++)   /* gcc's habit */
+                if (!strncmp(argv[i], "-l", 2) || !strncmp(argv[i], "-I", 2) || !strncmp(argv[i], "-D", 2)) {
+                    fprintf(stderr, "  (%s came after the file: that's an argument for the program. c2's own options go before it)\n", argv[i]);
+                    break;
+                }
+            return 1;
+        }
     }
     if (want_stats && cc->stats) {                     /* --stats...: printed when the program ends (exit() too) */
         if (want_stats & 1) stats_text = str_dup(cc->stats);
@@ -1843,8 +1825,13 @@ static int c2_main(int argc, char **argv) {
     if (mode == 0 || mode == 'T') {
         if (!C2_get(cc, "main")) { fprintf(stderr, "error: no main function\n"); return 1; }
         if (units_skipped) argv[argi - 1] = (char *)input;
+        if (*C2_structs(cc)) fputs(C2_structs(cc), stdout), fflush(stdout);
         ret = C2_run_main(cc, argc - argi + 1, argv + argi - 1);
         c2_run.exit_code = ret, c2_run.returned = 1;
+#ifndef NO_MIR
+        host_atexit_run(cc->ctx);                      /* as a native program ends: its code and data stay until the process does, */
+#endif
+        return ret;                                    /* since a library's thread may still be calling it (SDL's audio) */
     }
     C2_delete(cc);
     return ret;   /* in run modes: main()'s result, like c2m -eg */

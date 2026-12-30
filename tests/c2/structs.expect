@@ -1,0 +1,206 @@
+// 17 structs and unions: offset, size
+#pragma pack(push, 1)
+
+typedef struct {                            // structs.c:6: 12 bytes, aligned to 4
+    float x;                                //     0     4
+    float y;                                //     4     4
+    float z;                                //     8     4
+} vec3;
+
+struct item {                               // structs.c:8: 24 bytes, aligned to 8; gaps: 1
+    char name[13];                          //     0    13
+    char _gap0[1];                          //    13     1  <- gap
+    short n;                                //    14     2
+    double weight;                          //    16     8
+};
+
+struct hero {                               // structs.c:9: 168 bytes, aligned to 8; gaps: 27
+    char alive;                             //     0     1
+    char _gap0[7];                          //     1     7  <- gap
+    double hp;                              //     8     8
+    vec3 pos;                               //    16    12
+    unsigned char level;                    //    28     1
+    char _gap1[3];                          //    29     3  <- gap
+    struct item bag[2];                     //    32    48  (gaps inside: 2)
+    int k;                                  //    80     4  kind
+    unsigned int a : 3;                     //    84.0 3 bits
+    unsigned int b : 5;                     //    84.3 5 bits
+    char _gap2[3];                          //    85     3  <- gap
+    unsigned int c : 9;                     //    88.0 9 bits
+    long long big : 40;                     //    89.1 40 bits
+    unsigned char : 7;                      //    94.1 7 bits of gap
+    char tail;                              //    95     1
+    int (*cb)(const char *s, struct hero *h); //    96     8
+    struct {                                //   104    16
+        char q;                             //   104     1
+        char _gap3[3];                      //   105     3  <- gap
+        int w;                              //   108     4
+    } in[2];
+    struct {                                //   120     8
+        char q;                             //     0     1
+        char _gap4[3];                      //     1     3  <- gap
+        int w;                              //     4     4
+    } *pin;
+    union {                                 //   128    16
+        char uc;                            //   128     1
+        double d;                           //   128     8
+        struct {                            //   128    16
+            short s;                        //   128     2
+            char _gap5[6];                  //   130     6  <- gap
+            void *p;                        //   136     8
+        };
+    };
+    const char *const *names;               //   144     8
+    struct hero *next;                      //   152     8
+    int (*rows)[4];                         //   160     8
+};
+
+union u {                                   // structs.c:26: 8 bytes, aligned to 4; gaps: 3
+    char five[5];                           //     0     5
+    int i;                                  //     0     4
+    char _gap0[8];                          //     0     8  <- gap: the last 3
+};
+
+struct flex {                               // structs.c:27: 8 bytes, aligned to 8; gaps: 3
+    int n;                                  //     0     4
+    char c;                                 //     4     1
+    char _gap0[3];                          //     5     3  <- gap
+    double data[];                          //     8     0
+};
+
+struct empty1 {                             // structs.c:28: 2 bytes, aligned to 1
+    char a;                                 //     0     1
+    char b;                                 //     1     1
+};
+
+struct pk {                                 // structs.c:30: 8 bytes, aligned to 2; gaps: 2
+    char a;                                 //     0     1
+    char _gap0[1];                          //     1     1  <- gap
+    int b;                                  //     2     4
+    char c;                                 //     6     1
+    char _gap1[1];                          //     7     1  <- gap
+};
+
+struct al {                                 // structs.c:32: 32 bytes, aligned to 16; gaps: 27
+    char a;                                 //     0     1
+    char _gap0[15];                         //     1    15  <- gap
+    int v;                                  //    16     4
+    char _gap1[12];                         //    20    12  <- gap
+};
+
+struct tight {                              // structs.c:33: 16 bytes, aligned to 8
+    double d;                               //     0     8
+    int a;                                  //     8     4
+    int b;                                  //    12     4
+};
+
+struct b1 {                                 // structs.c:35: 16 bytes, aligned to 4; gaps: 6
+    int a : 1;                              //     0.0 1 bit
+    unsigned char : 7;                      //     0.1 7 bits of gap
+    char c;                                 //     1     1
+    char _gap0[2];                          //     2     2  <- gap
+    unsigned int b : 31;                    //     4.0 31 bits
+    unsigned char : 1;                      //     7.7 1 bit of gap
+    short s : 5;                            //     8.0 5 bits
+    unsigned char : 3;                      //     8.5 3 bits of gap
+    char _gap1[1];                          //     9     1  <- gap
+    short t : 12;                           //    10.0 12 bits
+    unsigned char : 4;                      //    11.4 4 bits of gap
+    char d;                                 //    12     1
+    char _gap2[3];                          //    13     3  <- gap
+};
+
+struct b2 {                                 // structs.c:36: 16 bytes, aligned to 8; gaps: 6
+    _Bool f : 1;                            //     0.0 1 bit
+    _Bool g : 1;                            //     0.1 1 bit
+    unsigned long long x : 33;              //     0.2 33 bits
+    unsigned char : 5;                      //     4.3 5 bits of gap
+    char _gap0[3];                          //     5     3  <- gap
+    unsigned long long y : 31;              //     8.0 31 bits
+    unsigned char : 1;                      //    11.7 1 bit of gap
+    unsigned char z : 7;                    //    12.0 7 bits
+    unsigned char : 1;                      //    12.7 1 bit of gap
+    char _gap1[3];                          //    13     3  <- gap
+};
+
+struct b3 {                                 // structs.c:37: 16 bytes, aligned to 8; gaps: 5
+    char c;                                 //     0     1
+    unsigned char : 4;                      //     1.0 4 bits of gap
+    int q : 3;                              //     1.4 3 bits
+    unsigned char : 1;                      //     1.7 1 bit of gap
+    char _gap0[2];                          //     2     2  <- gap
+    char r : 2;                             //     4.0 2 bits
+    unsigned char : 6;                      //     4.2 6 bits of gap
+    char _gap1[3];                          //     5     3  <- gap
+    long long w : 60;                       //     8.0 60 bits
+    unsigned char : 4;                      //    15.4 4 bits of gap
+};
+
+struct b4 {                                 // structs.c:38: 12 bytes, aligned to 4; gaps: 3
+    unsigned short a : 9;                   //     0.0 9 bits
+    unsigned char : 7;                      //     1.1 7 bits of gap
+    unsigned short b : 9;                   //     2.0 9 bits
+    unsigned char : 7;                      //     3.1 7 bits of gap
+    unsigned char e;                        //     4     1
+    unsigned int h : 24;                    //     5.0 24 bits
+    unsigned int g : 8;                     //     8.0 8 bits
+    char _gap0[3];                          //     9     3  <- gap
+};
+
+union b5 {                                  // structs.c:39: 4 bytes, aligned to 4; gaps: 1
+    int i : 5;                              //     0.0 5 bits
+    char c[3];                              //     0     3
+    char _gap0[4];                          //     0     4  <- gap: the last 1
+};
+
+struct b6 {                                 // structs.c:40: 32 bytes, aligned to 8; gaps: 10
+    struct b1 in;                           //     0    16  (gaps inside: 6)
+    char x;                                 //    16     1
+    char _gap0[3];                          //    17     3  <- gap
+    union b5 u;                             //    20     4  (gaps inside: 1)
+    long long l;                            //    24     8
+};
+
+struct n1 {                                 // structs.c:41: 64 bytes, aligned to 8; gaps: 40 (largest alignment first: 56 bytes)
+    char a;                                 //     0     1
+    char _gap0[7];                          //     1     7  <- gap
+    struct {                                //     8    48
+        char b;                             //     8     1
+        char _gap1[7];                      //     9     7  <- gap
+        struct {                            //    16    16
+            short c;                        //    16     2
+            char _gap2[6];                  //    18     6  <- gap
+            double d;                       //    24     8
+        } deep;
+    } mid[2];
+    char e;                                 //    56     1
+    char _gap3[7];                          //    57     7  <- gap
+};
+
+struct n2 {                                 // structs.c:42: 64 bytes, aligned to 8; gaps: 9 (largest alignment first: 56 bytes)
+    char a;                                 //     0     1
+    char _gap0[7];                          //     1     7  <- gap
+    struct n1 *p;                           //     8     8
+    void (*f)(struct n1 *, int);            //    16     8
+    const volatile int *const q;            //    24     8
+    short s[5][3];                          //    32    30
+    char _gap1[2];                          //    62     2  <- gap
+};
+
+#pragma pack(pop)
+// 14 of 17 with gaps, the most first:
+//      40 of    64  n1
+//      27 of   168  hero
+//      27 of    32  al
+//      10 of    32  b6
+//       9 of    64  n2
+//       6 of    16  b1
+//       6 of    16  b2
+//       5 of    16  b3
+//       3 of     8  u
+//       3 of     8  flex
+//       3 of    12  b4
+//       2 of     8  pk
+//       1 of    24  item
+//       1 of     4  b5
+main

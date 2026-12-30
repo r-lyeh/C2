@@ -1,0 +1,4 @@
+script crashed (SIGSEGV, a bad memory access); call stack, innermost first:
+) at null_libc.c2:3
+  main() at null_libc.c2:4
+  reading address 0x10: a NULL pointer
