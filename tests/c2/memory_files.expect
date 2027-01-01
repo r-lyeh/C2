@@ -1,0 +1,6 @@
+2 7 42 hey
+7
+8
+api/types.h:1: error: ';' expected
+a.c:1: error: cannot open include file "shared.h": not next to it, in the -I folders nor the system's
+320

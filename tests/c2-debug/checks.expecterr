@@ -1,0 +1,5 @@
+checks.c:12: -2147483627 + -1073741818 doesn't fit in 32 bits (signed overflow)
+script crashed (SIGABRT, abort()); call stack, innermost first:
+, i = 1, n = 1073741824, big = 3) at checks.c:12
+      table = [...], sum = -2147483627
+  main() at checks.c:21

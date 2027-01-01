@@ -89,6 +89,27 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   and overloads: (L) for 10%, not now.  The functions: each compile generates the same ~55 again (a
   hello world's, for a host: the heap, maps, reflect_global), but their code depends on the program
   (throws, overloads, counters' names): MIR's side, last.
+- **A new `-O0`: our IR straight to machine code, without MIR** (L) *(MR: his plan; annotated Jan/2027, not now)*.  The default stays `-O2`.  Today's `-O0` goes:
+  it and `-O1` are nearly the same, so `-O1` takes its place as it is.  Each level then has its job: `-O0` starts soonest (hot reload,
+  while editing), `-O1` the middle, `-O2` runs fastest.  The idea is from [Zeus](https://github.com/zeuslang/zeus) (a C11 compiler and JIT in C, MIT).
+
+  | | sqlite starts | nbody | fib | sieve |
+  |---|---|---|---|---|
+  | `-O0` today | 0.94 s | 0.57 s | 0.36 s | 0.40 s |
+  | `-O1` today | 1.09 s | 0.40 s | 0.37 s | 0.37 s |
+  | `-O2` | 1.49 s | 0.24 s | 0.21 s | 0.19 s |
+  | the new `-O0`, estimated | 0.48 s | up to 1.7 times today's `-O0` | | |
+
+  - Measured with a prototype (branch `quick-experiment`, experiments/quick.h: x86-64, System V, each value in its stack slot, no structs by
+    value): the code of all of sqlite's 2,700 functions in 5 ms, where MIR's `-O0` takes 530 (building 12, linking 136, code 380).  The rest is
+    preprocessing (180) and parsing (290).  Three functions run, all right: 1.1 to 1.7 times slower than MIR's `-O0`, 2 to 4.3 than `-O2`.
+  - A function that it can't do goes to MIR, as today, and each calls the other: so every step works and can ship.
+  - Steps: 1. x86-64, Windows and Linux, no structs by value; stop there if sqlite doesn't start under 0.55 s.  2. Structs by value, varargs,
+    `-g`, crash reports, hot reload (`C2_get`, freeing).  3. ARM64; until then `-O0` is today's there.
+  - For: nobody's default changes; two code makers that must agree, for the fuzzers.  Against: slow code; bigger frames, so less recursion; a
+    small script gains nothing (hello world: 14 ms, all of it reading and parsing); 600 to 800 lines a processor, a guess; a mode more to test.
+  - After it, maybe: every program starts with this code, and the functions called often are made again at `-O2` on another thread and
+    swapped in (MIR's calls go through a thunk already).
 - **Names interned** (M): each identifier once, lookups by pointer; no linear scans (Dec/2026: `tfn_find`
   was one, 4.4M `strcmp` in one compile).  Dec/2026, measured first: the lexer's keywords and attribute
   words, and `snprintf("%s")` name copies, were most of it: fixed without interning (-9% a host's
@@ -164,7 +185,8 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   - **A parse API** (L): the syntax tree with positions (C² compiles in one pass: a second representation).
   - **Editor support** (M-L): a header for clangd spelling the extensions as macros, then a language
     server (diagnostics first).
-- **A debugger in VS Code** (L) *(MR: TODO, designed Dec/2026, not begun)*.  The engine is there (`C2_set_hook`,
+- **A debugger in VS Code** (L) *(MR: TODO, designed Dec/2026, not begun)*.  Postponed Jan/2027 *(MR)*: `c2 -vscode`, then launch.json, then
+  F5 is simpler than it was, but still manual and several steps.  To find: one step, or none.  The engine is there (`C2_set_hook`,
   `C2_breakpoint`, `C2_frame`, `C2_local`: breakpoints, stepping, the stack, locals).  The design:
   - VS Code <- stdin/stdout -> `c2 -dap` (a relay, which VS Code starts) <- a localhost socket -> the script or
     game (the server, in c2.h).  Both ends are c2: no Python, no Node.  The Debug Adapter Protocol, so Vim,
@@ -363,9 +385,6 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
   an array size.  Doubtful *(MR)*: attributes also go after a declarator, before the `;`, so
   `int a[2][hp];` reads as an attribute, or as a second dimension once a `constexpr int hp` is
   declared some lines above, and the meaning changes with no error.  Probably not worth it as it is.
-- **`_Alignas` on a variable** (S-M): honoured for struct members only; a global or a local
-  `_Alignas(4096) char pool[4096];` gets the usual 16 (MIR's data items take no alignment: a bigger
-  item and the symbol at its aligned offset, or a MIR change).  Found Dec/2026.
 - **Tuples, the rest** (S) *(MR)*: tuples done (Dec/2026).  Left: a tuple literal as a container's
   argument (`xs.push((1, "a"))`: the container macros don't say what they want; `((int, string)){1, "a"}`
   today); `r.1.0` on a tuple in a tuple written without spaces is lexed as one number when the pieces
@@ -437,11 +456,19 @@ threads; the self-test at build time; tests of the code's shape; now: our own IR
 - **`C2_load`, the rest**: headers needing more compiler extensions (inline asm, `__builtin_*`, MSVC
   intrinsics), `long` in MSVC-built libraries (32-bit there: a per-library size and a warning), and
   scoping a plain `.h`'s macros (`windows.h`).
-- **A pointer's name in `--trace`, from the host** (S): `me=Player#1` and not an address: a function of the host's that names it (from game2).
-- **`-g`, faster still** (M): it's 3.5 times the MIR instructions.  What a frame says of each variable (name, kind, where) could be a table made once, not
-  stores at each declaration.  Debug for some files only: nobody wants a library's call stack (a pragma, or a folder for the host) (from game2).
-- **`[[yield]]`, the rest** (S-M): a value passed in, `int got = yield v;` and `c.send(7)`; what a coroutine left in
-  the middle (`break`) owned in its own variables is lost with its stack: its `defer`s and destructors don't run.
+- **`else` after a declaration** (S) *(MR: to let it sink, Jan/2027)*: what to do when it fails, next to the call; below that line it's known to be good.
+
+  ```c
+  char *dir = getenv("APPDATA") else return false;
+  FILE *f = fopen(path, "r") else { puts("no file"); return false; }
+  defer fclose(f);
+  ```
+
+  From a language that writes `with dir = ... else return false;` (Swift: `guard let`; Zig: `orelse`).  No new word: a declaration followed by
+  `else` is an error today.  The test is `if (x)`'s, so pointers, numbers and `bool`.  The `else` has to leave: `return`, `break`, `continue`, `throw`, a
+  `[[noreturn]]` call, or a block that ends so; anything else is an error.  Open: a 0 that's a good answer (`int n = count() else return;`
+  leaves), as with `if (n)`; and it saves only one line, `if (!dir) return false;`: the gain is in reading.
+- **A value passed into a `yield`** (S-M), postponed Jan/2027 *(MR: not convinced by the syntax)*: `int answer = yield 2;` and `c.send(1)`.
 - **`[[pure]]`, the rest** (S-M): writes through a pointer parameter, calls through function pointers;
   then use it: the same pure call twice computed once, hoisted out of loops, `__attribute__((pure))` in
   `-C` output.

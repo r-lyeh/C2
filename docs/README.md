@@ -513,11 +513,11 @@ in order; a test whose `.expecterr` has an error is meant not to compile.  Our o
 |---|---|---|---|---|
 | `c2-tour` | 74 | 100% | 100% | the [tour/ demos](../tour/): each must compile and exit with 0 (the 3 SDL3 ones are skipped) |
 | `c2-book` | 114 | 100% | 100% | the [book's examples](LANGUAGE.md) and the [quick reference's](QUICKREF.md): each must print what it shows; and both documents through `c2 --each` |
-| `tests/c2` | 408 | 100% | 100% | C² features and runtime (`// shape:` lines: the code's size, its checks, its loops; `NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal; `pkg_local.py`: `c2 pkg` on a GitHub of files; `c2 --self-test`) |
-| `tests/c2-errors` | 189 | 100% | 100% | C² compile errors and warnings |
+| `tests/c2` | 410 | 100% | 100% | C² features and runtime (`// shape:` lines: the code's size, its checks, its loops; `NAME.repl`: typed at `c2`'s prompt; `repl_tty.py`: its keys at a terminal; `pkg_local.py`: `c2 pkg` on a GitHub of files; `c2 --self-test`) |
+| `tests/c2-errors` | 190 | 100% | 100% | C² compile errors and warnings |
 | `tests/c2-abi` | 548 checks (460 on Windows) | 100% | 100% | host ⇄ script calls, typed host symbols, `C2_load`, a script compiled ahead of time |
 | `tests/c2-reload` | 530 checks (524 on Windows and macOS) | 100% | 100% | hot reload and crash containment, in JIT, interpreter and lazy modes; threads |
-| `tests/c2-debug` | 20 | 100% | 100% | `-g` crash reports: the call stack printed must be the expected one |
+| `tests/c2-debug` | 25 | 100% | 100% | `-g` crash reports: the call stack printed must be the expected one |
 | `tests/andrewchambers_c` | 67 | 100% | 100% | |
 | `tests/lacc` | 266 | 100% | 100% | C89 to C11 and GCC's keywords; 8 skipped (`NAME.skip`): variable-length arrays past the first dimension, printf's `%p`, undefined conversions |
 | `tests/8cc` | 30 of 37 (25 on Windows) | 100% | 100% | each a `testmain()` with its own checks; 7 skipped (`NAME.skip`): GCC extensions c2 doesn't take, implicit int, x87's long double |

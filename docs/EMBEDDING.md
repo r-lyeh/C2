@@ -86,6 +86,9 @@ C2_delete(c2);
   the C library.  Size classes with a free list each, 1 MiB chunks, blocks over 64 KiB in chunks of
   their own; no lock (one thread).  Any number of instances can have one: each gets its own `malloc` and
   company, small functions made for it with its arena built in.
+- Files that aren't on disk: `C2_set_file(c2, "engine.h", text)`, and a script's `#include "engine.h"`, `#import "ui"` (`"ui.c2"`), or
+  `C2_compile_file(c2, "levels/1.c2")`, reads `text`. Before compiling; `NULL` takes it away. For a header with the host's own
+  functions, or scripts inside a pak. What's in memory comes before what's on disk, except the C library's `<stdio.h>` and the like.
 - A program in several files: `C2_add_file(c2, "util.c")` (or a `.c2`), before compiling, adds a file
   to the next compiles of that `C2`.  Each is a translation unit of its own, as with a C compiler and a
   linker: its `static` names and its types are its own, its other functions and globals the program's.
@@ -118,8 +121,8 @@ C2_delete(c2);
   and ones whose types can't be written as a declaration are left out.
 - Errors as records: `C2_diagnostics(c2, &n)` gives the last compile's messages as `{file, line, column,
   severity, message}` (2 error, 1 warning, 0 note), for an editor's gutter; the same text as
-  `C2_errors`.  The column is where the token being read was on that line (the preprocessor doesn't keep
-  columns), 0 when it isn't found there.
+  `C2_errors`.  The column: the name the message is about, or the token where the compiler stopped; 0 when it isn't known (a line
+  with macros).  `c2 --json` prints them.
 - A debugger for running scripts, as Lua's debug hooks (`lua_sethook`, `lua_getstack`, `lua_getlocal`,
   `lua_setlocal`), on scripts compiled with `C2_set_debug(c2, 1)`: `C2_set_hook(hook, mask, ud)` calls `hook(event,
   ud)` on `C2_HOOK_LINE` (every statement), `C2_HOOK_CALL` / `C2_HOOK_RETURN`, or `C2_HOOK_BREAK` (a
@@ -141,11 +144,14 @@ C2_delete(c2);
   so a script's own `sin` replaces it.
 - `C2_set_trace(c2, "hero_*,main")`: the next compiles' calls of those functions print a line each on stderr, with their arguments (`"*"`: the
   program's own, `"**"`: the runtime's too, `NULL`: none, the default).  `c2 --trace`; see LANGUAGE.md.
+- `C2_set_trace_name(f)`: what those lines call a pointer to a struct, `hit(me=Player#1, by=3)` and not its address:
+  `int f(char *out, int size, const char *type, void *pointer)` writes the name and returns 1, or 0.
 - `C2_set_profile(c2, "*", 10)`: where the time goes in the next compiles' functions: a table on stderr every 10 seconds (0: no) and when
   `C2_run_main` or the process ends.  `c2 --profile`; see LANGUAGE.md.
 - Debugging: `C2_set_debug(c2, -1)` (or 1, with a debugger: `C2_set_hook`, whose code takes twice as long to make) makes the next compiles keep a script call stack (a store per
-  statement and a few per call, variables kept in memory, at most `-O1`: up to twice as slow on
-  call-heavy code; see LANGUAGE.md); crash reports show each frame's parameters and variables.  `C2_backtrace()` returns it, innermost
+  statement and a few per call, and each change of a variable stored: two or three times as slow on
+  tiny calls and loops, typical code much less; see LANGUAGE.md); crash reports show each frame's parameters and variables.  `C2_set_debug_files(c2, "scripts/*")`: for those
+  files only (`"!3rd/*"`: all but those), and the rest runs at full speed.  `C2_backtrace()` returns it, innermost
   first (`  update() at game.c2:42`), say from a host function a script called; `C2_crash_handler(1)`
   prints it when the program crashes (a bad pointer, a division by zero, `abort()`...), then lets it crash
   as before.  Without `-g` it still names the function (that of the last compile), or says the crash was

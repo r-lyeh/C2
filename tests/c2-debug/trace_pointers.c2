@@ -1,0 +1,22 @@
+// flags: --trace
+// (c2 -C: skipped: it traces what runs here)
+// __on_trace_name: what a pointer to a struct is called in the trace; what it calls isn't traced
+struct player { int id, hp; player *target; };
+struct crate { int w; };
+player all[3] = {{0, 9}, {1, 8}, {2, 7}};
+int index_of(const player *p) { return p >= all && p < all + 3 ? (int)(p - all) : -1; }
+int __on_trace_name(char *out, int size, const char *type, void *p) {
+    int i = !strcmp(type, "player") ? index_of(p) : -1;
+    return i >= 0 && snprintf(out, size, "%s#%d", type, i);
+}
+void hit(player *me, const player *by, int n) { me->hp -= n; me->target = (player *)by; }
+void open(crate *c, player *who) { c->w++; }
+int main() {
+    crate box;
+    hit(&all[1], &all[2], 3);
+    hit(&all[0], NULL, 1);
+    open(&box, &all[0]);
+    player alone = {5, 5};
+    hit(&alone, &all[1], 1);
+    printf("%d\n", index_of(&all[2]));
+}

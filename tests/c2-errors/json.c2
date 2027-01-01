@@ -1,0 +1,8 @@
+// flags: --json -v
+// c2 --json: an error, and the warnings, each a line of JSON, with its column: the name at fault, or the token where it stopped  (c2 -C: skipped: test.py doesn't give it --json)
+struct hero { int hp; };
+int heal(hero *h, int by) {
+	if (h->hp = 3) /* a comment */ h->hp += bye;     // "quoted"
+    return h->hp
+}
+int main() { hero ada = {1}; return heel(&ada, 2); }

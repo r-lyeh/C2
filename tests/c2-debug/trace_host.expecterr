@@ -1,0 +1,2 @@
+ heal(who=Player#1, by=5)  script.c:2
+ heal(who=0x

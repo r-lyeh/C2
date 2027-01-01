@@ -8,6 +8,12 @@ struct node { int value; node *left, *right; };
 void walk(node *n) { if (n) { walk(n->left); yield n->value; walk(n->right); } }   // a helper: yields for whoever called it
 int in_order(node *root) [[yield]] { walk(root); }
 
+string lines(string text) [[yield]] {                                               // a text, line by line
+    array(string) all = text.split("\n");
+    defer puts("(done)");                                                          // left early too: break, return, throw; and `all` is freed
+    for (string line : all) yield line;
+}
+
 void guard(string name, int steps) [[yield]] { for (int i : 0..steps) { printf("%s:%d ", name.data(), i); yield; } }
 
 int main() {
@@ -21,6 +27,11 @@ int main() {
     int v;
     while (it(&v)) printf("%d ", v);
     puts("");
+
+    for (string s : lines("roses\nviolets\n#end\nnever read\n")) {
+        if (s.match("#end*")) break;
+        puts(s.data());
+    }
 
     auto ada = guard("Ada", 2), bo = guard("Bo", 3);                               // no values: true while it paused
     while (ada() | bo()) puts("");                                                 // `|`, not `||`: both take a step

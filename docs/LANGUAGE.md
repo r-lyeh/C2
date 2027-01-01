@@ -138,6 +138,16 @@ A `.c2` file also has warnings for what is most likely a slip:
 | `'==' compares two addresses here, not two texts` | `if (name == "Ada")` with a `char *`; with a `string` it compares the text |
 | `'f' can end here without returning a value` | `int f(int k) { if (k) return 1; }`; a function that never returns is `[[noreturn]]` |
 
+For an editor or a script, `c2 --json game.c2` gives the same as JSON, one message a line, on stderr:
+
+```text
+{"file":"game.c2","line":31,"column":9,"severity":"error","message":"there is no function 'visble' (did you mean 'visible'?)"}
+```
+
+`severity` is `error`, `warning` or `note`. `column` is in bytes, from 1, and is left out when it isn't known (a line with macros);
+a message without a place has no `file` nor `line`. What goes under a message (`c2 -v`'s lines, a hint) is in `"notes":["..."]`.
+A program that compiles then runs as ever; to only check one, add `-S` and throw its output away.
+
 ### Literate programs
 
 A Markdown (`.md`) or text (`.txt`) file runs too: `c2 tutorial.md` compiles its ```` ```c ```` and
@@ -2850,7 +2860,7 @@ Output:
 | `yield v;` | gives `v` and pauses |
 | `yield;` | pauses, in a `void` one |
 | `return;` | ends it, as its last `}` does |
-| `for (int x : f(...))` | each value; `break` is fine: the coroutine is freed |
+| `for (int x : f(...))` | each value; `break` is fine: the coroutine cleans up and is freed |
 | `auto c = f(...);` then `c(&x)` | the next value, into `x`: true, or false once it ended |
 | `auto p = f(...);` then `p()` | the same for a `void` one: true if it paused, false once it ended |
 
@@ -2910,8 +2920,34 @@ Output:
 There the value's type is checked as it runs, and `walk()` called outside a coroutine stops with a message that says so.
 
 A coroutine is a `closure(bool(int *))` (chapter 5), or `closure(bool())` with no values: that's its type in a struct, a
-parameter or an array, `array(closure(bool())) guards;`. Copies share the one coroutine. When one is left in the middle,
-its memory is freed but its `defer`s don't run, and what its variables owned then (a `string`, an array) is lost.
+parameter or an array, `array(closure(bool())) guards;`. Copies share the one coroutine.
+
+One that is left in the middle, by a `break`, a `return` or a `throw` in the loop, cleans up after itself: from the `yield` where it
+paused, its `defer`s run, what its variables own is freed, and the same in the functions it's in:
+
+```c2
+string lines(const char *path) [[yield]] {
+    FILE *f = fopen(path, "r");
+    defer { fclose(f); puts("closed"); }
+    char buf[256];
+    while (fgets(buf, sizeof buf, f)) yield buf;
+}
+int main() {
+    FILE *f = fopen("lines.tmp", "w"); fputs("one\ntwo\n#end\nfour\n", f); fclose(f);
+    for (string s : lines("lines.tmp")) {
+        if (s.match("#end*")) break;
+        printf("%s", s.data());
+    }
+    remove("lines.tmp");
+}
+```
+```text
+one
+two
+closed
+```
+
+No `catch` stops it on its way, and its `finally`s run. A `defer` that yields itself is as far as it gets.
 `yield` is a word of `.c2` files only, and there it's still free for a name of your own.
 
 ### By hand: `co_create`
@@ -2942,7 +2978,7 @@ frame 3 drawn
 ```
 
 What the coroutine needs can come along in a closure (chapter 5), instead of through a `void *`. The coroutine keeps its
-own copy, until `co_free`:
+own copy, until `co_free`, which runs a paused one's `defer`s first:
 
 ```c
 #import "runtime"
@@ -3613,23 +3649,30 @@ A host turns it on with `C2_set_debug(c2, 2)`.
 Each frame shows its parameters, and below them the local variables in scope, with their values when
 the program crashed: numbers, `true`/`false`, characters, pointers (`NULL` when null). Structs and
 arrays show as `{...}` and `[...]`, and a pointer's target is never read (the report must not crash
-in turn). A variable whose initializer is the line that crashed shows whatever was in its memory.
+in turn). A variable whose initializer is what crashed isn't there yet.
 
 (The `b` that `show(s, 1)` printed is lost: the crash came before standard output was flushed.)
 A crash inside a coroutine shows the coroutine's frames, then `(a coroutine, resumed from:)` and the
 frames that resumed it. The same report comes from a bad pointer (`SIGSEGV`) or a division by zero
 (`SIGFPE`, where the processor traps it: x86 does, ARM doesn't).
 
-How it works, and what it costs: each function keeps a small frame (its name, its file, its current
-line, where its variables are) linked into a chain, each statement stores its line there, and the
-crash handler walks the chain. For the values to be there, `-g` keeps every variable in memory instead
-of in a register, and compiles with at most `-O1` so that no store is dropped: about twice as slow for
-a program made of tiny calls (`fib`), much less for typical code. Without `-g` nothing is kept and
+How it works, and what it costs: each function keeps a small frame (24 bytes and 8 for each variable) linked into a chain,
+each statement stores where it is there, and the crash handler walks the chain. For the values to be there, each change of a
+variable is stored too. So a program made of tiny calls and loops takes two or three times as long, and typical code much less. Without `-g` nothing is kept and
 nothing is paid.
+
+With big libraries, leave them out: `-g=` takes the files it's for, so the rest runs at full speed and isn't in the call stack.
+
+| write | which files |
+|---|---|
+| `-g='scripts/*,main.c2'` | those (`*`: any text; a name alone: in any folder) |
+| `-g='!3rd/*,!sqlite3.c'` | all but those |
+
+`-gg=` is the same for its checks. A crash in a file left out says so, under the call stack: `in lib_sum (defined at 3rd/lib.h:2)`.
 
 From a program that embeds C²:
 
-- `C2_set_debug(c2, 1)` makes the next compiles keep the call stack.
+- `C2_set_debug(c2, 1)` makes the next compiles keep the call stack; `C2_set_debug_files(c2, "scripts/*")`, for those files only.
 - `C2_backtrace()` returns it as text, innermost first (`  update() at game.c2:42`, one line per frame),
   say from a host function that a script called and that found something wrong.
 - `C2_crash_handler(1)` (the `c2` tool always has it) prints it to stderr when the program crashes (a bad memory access, a division
@@ -3701,6 +3744,26 @@ The quotes keep the shell from reading the `*`. The same call, with the same arg
 many more. A
 second thread's lines say `T2`. A tail call (`return gcd(b, a % b);`) is a jump, so it stays at the same depth. A function
 of the C library has no line. A host has `C2_set_trace(c2, "hero_*")`. Without `--trace` a program pays nothing.
+
+An address says little. Define `__on_trace_name`, and the trace calls your structs by their names, `hit(me=player#1, by=3)`:
+
+```c2
+struct player { int id, hp; };
+player all[4];
+int __on_trace_name(char *out, int size, const char *type, void *p) {     // 0: no name for this one, its address
+    for (int i = 0; i < 4; i++)
+        if (p == &all[i]) return snprintf(out, size, "%s#%d", type, i);
+    return 0;
+}
+void hit(player *me, int by) { me->hp -= by; }
+int main() { hit(&all[1], 3); printf("%d\n", all[1].hp); }
+```
+```text
+-3
+```
+
+`p` is whatever was passed, a freed pointer too: compare it before you read it. What this function calls isn't traced. A host
+names them with `C2_set_trace_name(f)`.
 
 ### Where the time goes: `--profile`
 

@@ -26,6 +26,7 @@ int __c2_co_status(void *c);
 void *__c2_co_arg(void *c, void (*fn)(void *));                     // what c gives fn, if that's what it runs
 void *__c2_co_running(void);
 void __c2_co_destroy(void *c);
+void __c2_co_leave(void *c);                                        // its defers and destructors, from where it paused
 
 // a coroutine that will run fn(arg); NULL if out of memory.  It starts at the first co_resume.
 [[export]] co *co_create(void (*fn)(void *arg), void *arg = NULL, size_t stack = 0) {
@@ -42,9 +43,10 @@ void __c2_co_destroy(void *c);
 // one that runs a closure (runtime/closure.c2) keeps a copy of it, freed with the coroutine
 struct co_owned_ { void (*run)(co_owned_ *o); void (*drop)(co_owned_ *o); };
 void co_run_owned_(void *p) { co_owned_ *o = p; o->run(o); }
-// frees c and its stack (a suspended one is dropped where it was)
+// frees c and its stack.  A suspended one leaves from where it was first: its defers and destructors run
 [[export]] void co_free(co *c) {
     co_owned_ *o = __c2_co_arg(c, co_run_owned_);
+    __c2_co_leave(c);
     __c2_co_destroy(c);
     if (o) o->drop(o);
 }

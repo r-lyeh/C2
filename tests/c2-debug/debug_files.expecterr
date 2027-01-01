@@ -1,0 +1,6 @@
+script crashed (SIGSEGV, a bad memory access); call stack, innermost first:
+  mine(v = 0x10) at debug_files.c:5
+      n = 3
+  main() at debug_files.c:10
+      list = [...]
+  in lib_sum (defined at inc/left_out.h:2), a file that -g leaves out here

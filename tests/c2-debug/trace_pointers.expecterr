@@ -1,0 +1,5 @@
+ ms   hit(me=player#1, by=player#2, n=3)  trace_pointers.c2:12
+ ms   hit(me=player#0, by=NULL, n=1)  trace_pointers.c2:12
+, who=player#0)  trace_pointers.c2:13
+, by=player#1, n=1)  trace_pointers.c2:12
+ ms   index_of(p=player#2)  trace_pointers.c2:7

@@ -86,8 +86,8 @@
 extern "C" {
 #endif
 
-#define C2_BUILD "108"                  /* this C²: 1.0.8 (c2 --version, and a program's __C2C__) */
-#define C2_STATE ""                      /* before a release, which build it is ("-dev3": c2 --version prints 1.0.8-dev3); the release's: "" */
+#define C2_BUILD "109"                  /* this C²: 1.0.9 (c2 --version, and a program's __C2C__) */
+#define C2_STATE "-dev2"                 /* before a release, which build it is (c2 --version: 1.0.9-dev2); the release's: "" */
 typedef struct C2 C2;
 
 C2 *C2_new(void);
@@ -110,6 +110,11 @@ void C2_set_fetch(C2 *c2, C2_fetch_fn fetch, void *user);
 /* another file of the program (a .c or a .c2), compiled with the next ones as a separate translation
    unit would be: its names are the program's, its static ones its own (`c2 main.c2 util.c`) */
 void C2_add_file(C2 *c2, const char *path);
+/* a file that isn't on disk: the next compiles' #include "name" and <name>, #import "name" (name: "ui.c2"), C2_add_file(c2, name) and
+   C2_compile_file(c2, name) read text, before looking on disk.  For a host's own header, or scripts in a pak:
+       C2_set_file(c2, "engine.h", "void draw(int sprite, float x, float y);");
+   name may have folders, "api/engine.h": what it includes is looked for next to it, in memory too.  text is copied; NULL: no longer there */
+void C2_set_file(C2 *c2, const char *name, const char *text);
 
 /* a host function or variable the script can use by name (declare it in the script, e.g.
    `void draw_sprite(int id, float x, float y);` or `extern int score;`).  Host symbols are
@@ -289,6 +294,10 @@ void C2_safe_reload(C2 *c2, int on);
    -1 and -2: as 1 and 2, for programs no debugger will run (C2_set_hook, below, doesn't see them): half the machine code to
    make, so a big one starts in half the time.  `c2 -g` and `-gg` are these. */
 void C2_set_debug(C2 *c2, int on);
+/* which files C2_set_debug is for: "game*,main.c2", and a ! before those that it isn't: "!ufbx.c,!stb_*" is all but those.  The functions
+   of the others have no frame in the call stack (nor locals, hooks and checks), and run as fast as without -g.  A name alone is a file's in
+   any folder, "ui*" a folder's too; *: any text; NULL: every file.  `c2 -g=game*,main.c2`, `-gg=...`.  For the next compiles. */
+void C2_set_debug_files(C2 *c2, const char *files);
 
 /* every call, as it happens: the next compiles' functions print a line on stderr as they start, with their arguments'
    values, indented by who called whom: "     0.127 ms    hero_hit(h=0x7ffe10, by=3)  game.c2:8".  names: which ones, with
@@ -296,6 +305,11 @@ void C2_set_debug(C2 *c2, int on);
    default), and then a program has nothing of this in it.  The same call again and again, with the same arguments, is
    three lines, then how many more.  "{}" among the names: a struct's fields too, and those a pointer to one points at.  `c2 --trace`, `c2 --trace=names`. */
 void C2_set_trace(C2 *c2, const char *names);
+/* what a pointer to a struct is called in those lines: me=Player#1, not me=0x7ffe10.  name writes it in out (up to size bytes) and
+   returns 1, or 0: the address.  type: the struct's name, "player".  pointer: whatever the script passed, one to freed memory too, so
+   look it up before reading it.  On the script's thread; for the whole process, NULL: none.  A program without a host names
+   its own: int __on_trace_name(char *out, int size, const char *type, void *pointer). */
+void C2_set_trace_name(int (*name)(char *out, int size, const char *type, void *pointer));
 /* where the time goes: the next compiles' functions say when they start and end, a thread looks every half a
    millisecond at which are running, and a table goes to stderr every so many seconds (of those seconds; 0: no) and
    when C2_run_main or the process ends (of all of it): self (in the function, and in what isn't profiled that it calls,
@@ -756,7 +770,7 @@ static void c2_tbufs_free(void) {
    program while a suspended coroutine's stack still returns into it.
    */
 #define C2_CORO_SRC(P, TLS) \
-typedef struct c2_co { mco_coro *co; void (*fn)(void *); void *arg; struct c2_co *next, *prev; void *dbg; int tries; } c2_co; \
+typedef struct c2_co { mco_coro *co; void (*fn)(void *); void *arg; struct c2_co *next, *prev; void *dbg; int tries, begun, leaving; } c2_co; \
 static TLS c2_co c2_co_list;                   /* (a ring: linked at its first use) */ \
 static void c2_co_entry(mco_coro *co) { c2_co *c = (c2_co *)mco_get_user_data(co); c->fn(c->arg); } \
 static void *P##co_create(void (*fn)(void *), void *arg, size_t stack) { \
@@ -776,6 +790,7 @@ static int P##co_resume(void *h) { \
     void *dbg = P##dbg_top;                  /* (C2_set_debug: each coroutine has its own call stack) */ \
     if (P##resume_depth < 64) P##resume_from[P##resume_depth] = dbg;   /* and C2_backtrace goes on there */ \
     P##resume_depth++; \
+    c->begun = 1; \
     P##dbg_top = c->dbg; \
     int tries = P##try_depth; \
     P##try_depth += c->tries; \
@@ -786,7 +801,14 @@ static int P##co_resume(void *h) { \
     P##dbg_top = dbg; \
     return mco_status(c->co) == MCO_SUSPENDED; \
 } \
-static void P##co_yield(void) { mco_coro *co = mco_running(); if (co) mco_yield(co); } \
+static void P##co_left(void); \
+static void P##co_yield(void) { \
+    mco_coro *co = mco_running(); \
+    if (!co) return; \
+    mco_yield(co); \
+    c2_co *c = (c2_co *)mco_get_user_data(co); \
+    if (c->leaving == 1) c->leaving = 2, P##co_left(); \
+} \
 static void *P##co_arg(void *h, void (*fn)(void *)) { c2_co *c = (c2_co *)h; return c && c->fn == fn ? c->arg : NULL; } \
 static int P##co_status(void *h) { return h ? (int)mco_status(((c2_co *)h)->co) : 0; } \
 static void *P##co_running(void) { mco_coro *co = mco_running(); return co ? mco_get_user_data(co) : NULL; } \
@@ -802,6 +824,22 @@ static int P##co_suspended(void) { \
     for (c2_co *c = c2_co_list.next; c && c != &c2_co_list; c = c->next) n += mco_status(c->co) != MCO_DEAD; \
     return n; \
 }
+/* one that is freed where it paused: it goes on once more, and there its yield throws what nothing catches, so the defers and
+   the destructors of every function it's in run.  (One that yields again in a defer, or whose yield has no check after it, is left
+   there, as is one that never began) */
+#define C2_LEAVING (INT_MIN + 1)
+#define C2_CO_LEAVE_SRC(P, SET) \
+static void P##co_left(void) { SET(C2_LEAVING); } \
+static void P##co_leave(void *h) { \
+    c2_co *c = (c2_co *)h; \
+    if (!c || !c->begun || c->leaving || P##exiting || mco_status(c->co) != MCO_SUSPENDED) return; \
+    int was = P##throwing;                             /* (a throw going on here waits) */ \
+    if (was) SET(0); \
+    c->leaving = 1; \
+    P##co_resume(h); \
+    if (P##throwing == C2_LEAVING) SET(0); \
+    if (was) SET(was); \
+}
 static C2_TLS void *host_dbg_top;   /* C2_set_debug: the innermost script frame (C2Frame), NULL outside scripts */
 static C2_TLS int host_dbg_hook;    /* C2_set_hook: scripts call host_dbg_event when this isn't 0 */
 static void host_dbg_event(long long event);
@@ -810,6 +848,7 @@ static long long host_prof_in(void *function);         /* C2_set_profile */
 static void host_prof_out(long long depth);
 static void host_trace_out(long long depth);
 static int trace_co_resume(void *h);
+static void trace_co_leave(void *h);
 static void trace_co_yield(void);
 static int host_stacktrace(char *out, int size, int num, int skip);
 static void host_abort(void);
@@ -855,6 +894,17 @@ static void host_safe_fail(long long kind, long long a, long long b, const char 
     else fprintf(stderr, "%s: %lld %c %lld doesn't fit in %d bits (signed overflow)\n", at, a, k, b, w);
     abort();
 }
+/* the function's check that failed, by its number.  table: {kind, its name, its place} (kind 0: an index; offsets), then the texts */
+static C2_TLS int host_null_said;                      /* a NULL pointer: its name was given, and this is its crash */
+static void host_safe_at(const char *table, long long which, long long a, long long b) {
+    int e[3];
+    memcpy(e, table + 12 * which, sizeof e);
+    if (!e[0]) host_index_fail(a, b, table + e[1], table + e[2]);
+    host_safe_fail(e[0], a, b, table + e[1], table + e[2]);
+    const char *volatile null = NULL;                  /* (near 0: as without -gg, now that it's said whose) */
+    host_null_said = 1;
+    (void)*(const volatile char *)null;
+}
 /* runtime/debug.c2's debugging() and breakpoint(): is a debugger attached; stop in it (only when one is) */
 #ifdef _WIN32
 #define C2_DEBUGGER_SRC(P) \
@@ -896,11 +946,11 @@ static C2_TLS int host_resume_depth;
    the -C runtime's. */
 #define C2_TRY_SRC(P, TLS, SET) \
 static TLS int P##throwing, P##exiting; \
-/* try { ... } catch (int code) { ... }: 0 it starts, 1 it is left, 2 the catch: what was thrown (0: a sandboxed exit(), \
-   which nothing catches) */ \
+/* try { ... } catch (int code) { ... }: 0 it starts, 1 it is left, 2 the catch: what was thrown (0: a sandboxed exit(), or \
+   a coroutine that is left, which nothing catches) */ \
 static int P##try_op(int op) { \
     if (op < 2) { P##try_depth += op ? -1 : 1; return 0; } \
-    if (P##exiting) return 0; \
+    if (P##exiting || P##throwing == C2_LEAVING) return 0; \
     int code = P##throwing; \
     SET(0); \
     return code; \
@@ -914,7 +964,7 @@ static int P##try(void (*fn)(void *), void *arg) { \
     P##try_depth--; \
     P##dbg_top = dbg; \
     int code = P##throwing; \
-    if (!P##exiting) SET(0);   /* (a sandboxed exit() goes on, to the host) */ \
+    if (!P##exiting && code != C2_LEAVING) SET(0);   /* (a sandboxed exit() goes on, to the host; C2_CO_LEAVE_SRC) */ \
     return code; \
 } \
 static void P##throw(int code) { \
@@ -1460,6 +1510,7 @@ static C2_TLS int host_exit_code;   /* C2_sandbox: exit(code) */
 #define MINICORO_IMPL
 #include "3rd/minicoro.h"
 C2_CORO_SRC(host_, C2_TLS)
+C2_CO_LEAVE_SRC(host_, C2_HOST_SET)
 /* the host's: a guard page at the bottom of each coroutine stack (overflowing it is a crash, not a
    corrupted heap), and bigger stacks for interpreted programs (MIR's interpreter: kilobytes a call) */
 #ifndef _WIN32
@@ -1884,6 +1935,14 @@ struct ProcessState {
     int nops, cap_ops;
     char *ir_strs;                                     /* (text mode: the items' names they refer to) */
     int nstrs, cap_strs;
+    struct DbgVar *dbg_var;                            /* -g: the function's variables and places, for its table (see dbg_table) */
+    struct DbgPos *dbg_pos;
+    char *dbg_names;
+    int ndbg_var, ndbg_pos, ndbg_names, cap_dbg_var, cap_dbg_pos, cap_dbg_names;
+    int dbg_frame, dbg_info;                           /* its frame's register (-1: none), and the one that takes the table's address */
+    struct SafeExit *safe_exit;                        /* -gg: the function's checks: where each goes when it fails (see safe_exits_out) */
+    char *safe_text;
+    int nsafe_exit, nsafe_text, cap_safe_exit, cap_safe_text;
 };
 static C2_TLS struct ProcessState *proc_tls;                    /* (this thread's: c2_thread_state) */
 #define proc (*proc_tls)
@@ -1895,6 +1954,7 @@ static C2_TLS struct ProcessState *proc_tls;                    /* (this thread'
 static C2_TLS char *diag_buf;
 static C2_TLS size_t diag_len, diag_cap;
 static C2_TLS int diag_echo, diag_mute, warn_mute;   /* warn_mute: an unrolled body's copies */
+static C2_TLS int diag_json;             /* c2 --json: they're echoed as JSON, when the compile ends */
 /* the REPL (c2 without sources): its earlier inputs come as "<session>", the new one as "<repl>"; their
    globals persist across the recompiles, and the earlier ones' initializers don't run again */
 static C2_TLS int repl_on;
@@ -1912,7 +1972,7 @@ static C2_TLS jmp_buf *err_jmp;
 static C2_TLS char (*diag_tok_tls)[256][64];   /* (this thread's: c2_thread_state) */
 #define diag_tok (*diag_tok_tls)   /* C2_diagnostics: the token being read when each message came (its column) */
 static C2_TLS int ndiag_tok;
-static const char *diag_token(void);
+static void diag_place(char out[64]);
 static void diag(const char *fmt, ...) {
     char msg[2048];
     va_list a;
@@ -1933,7 +1993,7 @@ static void diag(const char *fmt, ...) {
     memcpy(diag_buf + diag_len, msg, n + 1);
     diag_len += n;
     for (const char *l = msg; *l && ndiag_tok < 256; ) {   /* one per line of the message */
-        snprintf(diag_tok[ndiag_tok++], sizeof diag_tok[0], "%.63s", diag_token());
+        diag_place(diag_tok[ndiag_tok++]);
         l = strchr(l, '\n');
         if (!l || !*++l) break;
     }
@@ -3122,7 +3182,64 @@ static void next_token_raw(void) {
     cs.src++;
 }
 
-static const char *diag_token(void) { return cs.current_token.type == TOKEN_EOF ? "" : cs.current_token.text; }
+/* where the token being read is, for a message's column: how many characters that aren't blanks are before it on its line, and their
+   hash.  The source's line has the same ones, unless it has a macro or a comment */
+typedef struct { int line, before, last; unsigned hash; } DiagAt;   /* last: the message is for the line before: at its end */
+
+static unsigned diag_hash(unsigned h, char c) { return (h ^ (unsigned char)c) * 16777619u; }
+static void diag_place(char out[64]) {
+    DiagAt at = {cs.cur_line, -1, 0, 2166136261u};
+    const char *e = cs.src, *l;
+    memset(out, 0, 64);
+    if (e && unit_text_lo && e > unit_text_lo && e <= unit_text_hi && cs.current_token.type != TOKEN_EOF) {
+        while (e > unit_text_lo && isspace((unsigned char)e[-1])) e--;
+        for (l = e; l > unit_text_lo && l[-1] != '\n'; l--) { }
+        for (at.before = 0; l < e; ) {                 /* token by token: blanks are between them */
+            const char *t = l;
+            if (*l == ' ') { l++; continue; }
+            if (*l == '"' || *l == '\'') { char q = *l++; while (l < e && *l != q) l += *l == '\\' ? 2 : 1; if (l < e) l++; }
+            else while (l < e && *l != ' ' && *l != '"' && *l != '\'') l++;
+            if (l >= e) break;
+            for (; t < l; t++) if (*t != ' ') at.before++, at.hash = diag_hash(at.hash, *t);
+        }
+        at.last = !at.before && cs.cur_line == cs.prev_tok_line;
+    }
+    else if (cs.current_token.type == TOKEN_EOF) at.last = cs.cur_line == cs.prev_tok_line;
+    memcpy(out, &at, sizeof at);
+}
+static int diag_column(const char *line, const char *message, const char *place, int at_line) {   /* 1-based; 0: not found */
+    DiagAt at;
+    memcpy(&at, place, sizeof at);
+    size_t len = strcspn(line, "\r\n");
+    int col = 0;                                       /* the token's; or what the message names, just before it */
+    if (at.line == at_line && at.last) {
+        while (len && isspace((unsigned char)line[len - 1])) len--;
+        return (int)len + 1;
+    }
+    if (at.line == at_line && at.before >= 0) {
+        unsigned h = 2166136261u;
+        int k = 0;
+        for (size_t i = 0; i < len; i++) {
+            if (isspace((unsigned char)line[i])) continue;
+            if (line[i] == '/' && line[i + 1] == '*') { for (i += 2; i < len && !(line[i] == '*' && line[i + 1] == '/'); i++) { } i++; continue; }
+            if (k == at.before) { if (h == at.hash) col = (int)i + 1; break; }
+            k++, h = diag_hash(h, line[i]);
+        }
+    }
+    for (const char *q = message; (q = strpbrk(q, "'\"")) != NULL; ) {   /* else what the message names: 'hlf' */
+        const char *e = strchr(q + 1, *q);
+        if (!e) break;
+        size_t n = (size_t)(e - q - 1);
+        int word = n && (isalnum((unsigned char)q[1]) || q[1] == '_');
+        int named = 0;
+        for (size_t i = 0; word && i + n <= len && (!col || !named || (int)i < col); i++)
+            if (!memcmp(line + i, q + 1, n) && (!i || !(isalnum((unsigned char)line[i - 1]) || line[i - 1] == '_')) &&
+                !(isalnum((unsigned char)line[i + n]) || line[i + n] == '_')) { named = (int)i + 1; if (!col) break; }
+        if (named && (!col || named <= col)) return named;
+        q = e + 1;
+    }
+    return col;
+}
 static void expect(TokenType type) {
     static const char *names[] = {
         [TOKEN_LPAREN] = "'('", [TOKEN_RPAREN] = "')'", [TOKEN_LBRACE] = "'{'", [TOKEN_RBRACE] = "'}'",
@@ -5249,7 +5366,38 @@ static char *dir_of(const char *path) {
     return d;
 }
 
+typedef struct MemFile { char *name, *text; } MemFile;
+static C2_TLS const MemFile *mem_files;                       /* C2_set_file's, of the C2 that compiles */
+static C2_TLS int nmem_files;
+static void mem_name(const char *name, char *out, size_t n) {   /* ./ and a/../ out, \\ as / */
+    size_t k = 0;
+    while (*name) {
+        size_t w = strcspn(name, "/\\");
+        if (w == 2 && !strncmp(name, "..", 2) && k && !(k >= 3 && !strncmp(out + k - 3, "../", 3))) {
+            for (k--; k && out[k - 1] != '/'; k--) { }
+        } else if ((w || !k) && !(w == 1 && *name == '.') && k + w + 2 < n) {
+            memcpy(out + k, name, w), k += w;
+            if (name[w]) out[k++] = '/';
+        }
+        name += w + (name[w] != 0);
+    }
+    out[k] = 0;
+}
+static const char *mem_file(const char *path) {        /* its text, or NULL */
+    char name[1200];
+    if (!nmem_files) return NULL;
+    mem_name(path, name, sizeof name);
+    for (int i = 0; i < nmem_files; i++) if (!strcmp(mem_files[i].name, name)) return mem_files[i].text;
+    return NULL;
+}
 static char *read_file_n(const char *path, size_t *size) {   /* NUL-terminated; *size = bytes read */
+    const char *mem = mem_file(path);
+    if (mem) {
+        size_t n = strlen(mem);
+        char *c = malloc(n + 1);
+        if (size) *size = n;
+        return memcpy(c, mem, n + 1);
+    }
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
@@ -5274,6 +5422,7 @@ static char *find_file(PPTok *dir, const char *name, int quoted, char *path, siz
         str_copy(path, pathsz, name);
         return read_file_n(path, size);
     }
+    if (mem_file(name)) { str_copy(path, pathsz, name); return read_file_n(path, size); }
     if (quoted) {
         char *d = dir_of(prep.pp_files[prep.pp_file_phys[dir->file]]);   /* (next to the file itself, as C compilers do, */
         snprintf(path, pathsz, "%s%s", d, name);           /* not to the name a #line gave it) */
@@ -6525,6 +6674,8 @@ static int ends_with(const char *s, const char *suffix);
 static C2_TLS int safe_on;   /* -gg (C2_set_debug 2): indexes checked */
 static C2_TLS const char *prof_names;                  /* C2_set_profile */
 static C2_TLS const char *trace_names;                 /* C2_set_trace; NULL: no */
+static C2_TLS const char *dbg_files;                   /* C2_set_debug_files; NULL: every file */
+static int crash_partly;                               /* (and so a crash may be in a function without -g) */
 static C2_TLS int dbg_on, sandbox_on, hostfn_on, running_on, c_lines_on;   /* (set per compile: below) */
 static int snap_restore_key(const char *key, size_t n);
 static char *proc_snap_text(void);
@@ -7031,7 +7182,14 @@ static void emit_watched(Insn code, const Opnd *ops, int n) {
  * function can run in between.  An instruction: its code and operands; a label; a register's
  * declaration (text mode's `local`, in the prologue). */
 enum { IR_INSN, IR_LABEL, IR_LOCAL, IR_GONE };
-enum { C2_DBG_VARS = 24, C2_DBG_FRAME = 40 + 24 * C2_DBG_VARS };   /* (-g's frame: dbg_enter) */
+/* -g.  A function's frame, on its stack: {prev, table, place, then 8 bytes a variable}.  The table is made once, as constant data:
+   the function's name and file, its variables, and its places, a line with the variables in scope there.  So running, a
+   statement stores one number, and a variable nothing: its value is in the frame, or, for an array, a struct and one whose
+   address is taken, its address, stored at entry.  The table, in 4 byte words: {variables, places, func, file} (offsets), a variable
+   {name's offset, up, kind}, a place {line, innermost variable}; then the names */
+enum { C2_DBG_HEAD = 24 };
+typedef struct DbgVar { int name, up, kind; } DbgVar;  /* up: the one before it in scope (+ 1; 0: none).  kind: size, category << 8, a parameter 1 << 16, */
+typedef struct DbgPos { int line, scope; } DbgPos;     /* in the frame itself 1 << 17 */
 static C2_TLS int ir_nparams, ir_params[16];          /* the function being compiled: its parameters' registers, in order */
 static C2_TLS int ir_opt = 2;                         /* the optimization level: passes at -O1 and up, more at -O2 */
 typedef struct IrOp {
@@ -8390,18 +8548,18 @@ static uint64_t ir_slot_reads(const IrIns *in, const int *cand, int *wr) {   /* 
 static void ir_dbg_regs(void) {
     enum { MAXV = 64 };
     IrIns *b = proc.ir_body;
-    int n = proc.nbody, nregs = bk.nregs, nl = bk.nlabels, nc = 0, dbg = -1, dbg_at = 0, npro0 = proc.npro;
-    if (n < 4 || nregs <= 0) return;
+    int n = proc.nbody, nregs = bk.nregs, nl = bk.nlabels, nc = 0, dbg = proc.dbg_frame, dbg_at = -1, npro0 = proc.npro;
+    if (n < 4 || nregs <= 0 || dbg < 0) return;
     int *cand = (int *)cc_calloc((size_t)nregs + 1, sizeof(int));   /* a slot's register: its number + 1, or -1: no */
-    struct { int slot, reg, size, fl, mt, off; } v[MAXV];   /* (fl: floating; mt: as it's read, or -1) */
+    struct { int slot, reg, size, fl, mt, off, var; } v[MAXV];   /* (fl: floating; mt: as it's read, or -1; var: its place in the frame, or -1) */
     for (int k = 0; k < proc.npro + n; k++) {
         const IrIns *in = k < proc.npro ? &proc.ir_pro[k] : &b[k - proc.npro];
         if (in->kind != IR_INSN || in->code != I_ALLOCA) continue;
         const IrOp *q = &proc.ir_ops[in->op];
-        if (!strncmp(proc.regs[q[0].r].name, "_dbg", 4) && q[1].k == OK_INT && q[1].u.i == C2_DBG_FRAME) { dbg = q[0].r, dbg_at = k; continue; }
-        if (nc < MAXV && q[1].k == OK_INT && q[1].u.i <= 16 && !cand[q[0].r]) v[nc].slot = q[0].r, v[nc].size = 0, v[nc].mt = -1, cand[q[0].r] = ++nc;
+        if (q[0].r == dbg) { dbg_at = k; continue; }
+        if (nc < MAXV && q[1].k == OK_INT && q[1].u.i <= 16 && !cand[q[0].r]) v[nc].slot = q[0].r, v[nc].size = 0, v[nc].mt = -1, v[nc].var = -1, cand[q[0].r] = ++nc;
     }
-    if (dbg < 0) return;
+    if (dbg_at < 0) return;
     for (int k = 0; k < n; k++) {                      /* the frame's stores, and its link: nothing here reads them back, */
         IrOp *q = b[k].kind == IR_INSN && b[k].code == I_MOV ? &proc.ir_ops[b[k].op] : NULL;   /* a crash report does: MIR keeps them */
         if (q && q[0].k == OK_MEM && (q[0].r == dbg || (q[1].k == OK_REG && q[1].r == dbg))) q[0].vol = 2;
@@ -8415,7 +8573,8 @@ static void ir_dbg_regs(void) {
             if ((q[j].k == OK_REG || q[j].k == OK_MEM) && q[j].r >= 0 && q[j].r < nregs && cand[q[j].r] > 0) {
                 int *c = &cand[q[j].r], i = *c - 1;
                 if (q[j].k == OK_REG) {
-                    if (!(j == 1 && in->code == I_MOV && q[0].k == OK_MEM && q[0].r == dbg && !q[0].ix)) *c = -1;
+                    if (!(j == 1 && in->code == I_MOV && q[0].k == OK_MEM && q[0].r == dbg && !q[0].ix) || v[i].var >= 0) *c = -1;
+                    else v[i].var = (q[0].disp - C2_DBG_HEAD) / 8;
                     continue;
                 }
                 int mt = q[j].mt, fl = mt == MT_F || mt == MT_D;
@@ -8467,8 +8626,11 @@ static void ir_dbg_regs(void) {
     }
     if (more > 20000 + 4 * n) return;                  /* (a huge function: as it was) */
     for (int i = 0; i < nc; i++) if (cand[v[i].slot] > 0) v[i].reg = new_temp(!v[i].fl ? RK_I : v[i].mt == MT_F ? RK_F : RK_D);
-    int size = C2_DBG_FRAME, at = new_temp(RK_I);
-    for (int i = 0; i < nc; i++) if (cand[v[i].slot] > 0) v[i].off = size, size += 8;
+    int size = C2_DBG_HEAD + 8 * proc.ndbg_var;
+    for (int i = 0; i < nc; i++) if (cand[v[i].slot] > 0) {
+        if (v[i].var >= 0) v[i].off = C2_DBG_HEAD + 8 * v[i].var, proc.dbg_var[v[i].var].kind |= 1 << 17;   /* (the value, where its address would be) */
+        else v[i].off = size, size += 8;
+    }
     size = (size + 15) & ~15;
     IrIns fr = dbg_at < npro0 ? proc.ir_pro[dbg_at] : proc.ir_body[dbg_at - npro0];
     proc.ir_ops[fr.op + 1].u.i = size;
@@ -8484,14 +8646,7 @@ static void ir_dbg_regs(void) {
             if (in.kind != IR_INSN) { nb[m++] = in; continue; }
             IrOp *q = &proc.ir_ops[in.op];
             if (in.code == I_ALLOCA && (q[0].r == dbg || cand[q[0].r] > 0)) continue;
-            if (in.code == I_MOV && q[0].k == OK_MEM && q[0].r == dbg && q[1].k == OK_REG && q[1].r < nregs && cand[q[1].r] > 0) {   /* its address, for the frame */
-                IrOp o[3] = {ir_reg(at), ir_reg(dbg)};
-                o[2].k = OK_INT, o[2].u.i = v[cand[q[1].r] - 1].off;
-                nb[m++] = ir_make(I_ADD, 3, o);
-                proc.ir_ops[in.op + 1] = ir_reg(at);
-                nb[m++] = in;
-                continue;
-            }
+            if (in.code == I_MOV && q[0].k == OK_MEM && q[0].r == dbg && q[1].k == OK_REG && q[1].r < nregs && cand[q[1].r] > 0) continue;   /* (its address) */
             ir_slot_reads(&in, cand, &wr);
             for (int j = wr >= 0; j < in.n; j++) {
                 int i = ir_slot_of(&q[j], cand);
@@ -8519,6 +8674,68 @@ static void ir_dbg_regs(void) {
         *to = (IrIns *)ir_grow(*to, part ? &proc.cap_body : &proc.cap_pro, m, sizeof **to);
         memcpy(*to, nb, (size_t)m * sizeof *nb);
         *(part ? &proc.nbody : &proc.npro) = m;
+    }
+}
+/* -g, before the passes: the frame's size, now that its variables are known, and their addresses stored at entry (a goto or a
+   case can skip a declaration) */
+static void ir_dbg_frame(void) {
+    int n = proc.nbody, m = 0, late = 0, at = -1;
+    if (proc.dbg_frame < 0) return;
+    unsigned char *slot = (unsigned char *)cc_calloc((size_t)bk.nregs + 1, 1);
+    for (int k = 0; k < proc.npro; k++)
+        if (proc.ir_pro[k].kind == IR_INSN && proc.ir_pro[k].code == I_ALLOCA) {
+            IrOp *q = &proc.ir_ops[proc.ir_pro[k].op];
+            slot[q[0].r] = 1;
+            if (q[0].r == proc.dbg_frame) q[1].u.i = (C2_DBG_HEAD + 8 * proc.ndbg_var + 15) & ~15;
+        }
+    IrIns *b = proc.ir_body, *nb = (IrIns *)cc_malloc((size_t)(n + 1) * sizeof *nb), *up = (IrIns *)cc_malloc((size_t)(proc.ndbg_var + 1) * sizeof *up);
+    for (int k = 0; k < n; k++) {
+        const IrOp *q = b[k].kind == IR_INSN && b[k].code == I_MOV ? &proc.ir_ops[b[k].op] : NULL;
+        if (q && q[0].k == OK_MEM && q[0].r == proc.dbg_frame) {
+            if (q[0].disp >= C2_DBG_HEAD && q[1].k == OK_REG && slot[q[1].r] && at >= 0 && late < proc.ndbg_var) { up[late++] = b[k]; continue; }
+            if (q[0].disp == 8 && at < 0) at = m + 1;
+        }
+        nb[m++] = b[k];
+    }
+    if (!late) return;
+    memcpy(b, nb, (size_t)at * sizeof *nb), memcpy(b + at, up, (size_t)late * sizeof *up);
+    memcpy(b + at + late, nb + at, (size_t)(m - at) * sizeof *nb);
+}
+/* -g, after ir_dbg_regs: a place stored again, or one that nothing can crash in before the next is stored, goes; then the table */
+static const char *be_string(const char *str, int len);
+static void ir_dbg_table(void) {
+    int dbg = proc.dbg_frame, last = -1, held = -1, m = 0;
+    if (dbg < 0) return;
+    IrIns *b = proc.ir_body;
+    for (int k = 0; ir_opt && k < proc.nbody; k++) {
+        if (b[k].kind == IR_LABEL) { last = held = -1; continue; }
+        if (b[k].kind != IR_INSN) continue;
+        int c = b[k].code;
+        const IrOp *q = &proc.ir_ops[b[k].op];
+        if (c == I_MOV && q[0].k == OK_MEM && q[0].r == dbg && q[0].disp == 16) {
+            if (q[1].u.i == last) { b[k].kind = IR_GONE; continue; }
+            if (held >= 0) b[held].kind = IR_GONE;
+            held = k, last = (int)q[1].u.i;
+            continue;
+        }
+        int calm = c < I_VA_START && c != I_DIV && c != I_UDIV && c != I_MOD && c != I_UMOD && c != I_DIVS && c != I_UDIVS && c != I_MODS && c != I_UMODS;
+        for (int j = 0; calm && j < b[k].n; j++) if (q[j].k == OK_MEM && q[j].r != dbg) calm = 0;
+        if (!calm) held = -1;
+    }
+    for (int k = 0; k < proc.nbody; k++) if (b[k].kind != IR_GONE) b[m++] = b[k];
+    proc.nbody = m;
+    int nv = proc.ndbg_var, np = proc.ndbg_pos, names = 16 + 12 * nv + 8 * np, len = names + proc.ndbg_names;
+    char *t = (char *)cc_malloc((size_t)len + 1);
+    int head[4] = {nv, np, names, names + (int)strlen(proc.dbg_names) + 1};
+    memcpy(t, head, 16);
+    for (int i = 0; i < nv; i++) { DbgVar v = proc.dbg_var[i]; v.name += names; memcpy(t + 16 + 12 * i, &v, 12); }
+    if (np) memcpy(t + 16 + 12 * nv, proc.dbg_pos, (size_t)np * 8);
+    memcpy(t + names, proc.dbg_names, (size_t)proc.ndbg_names);
+    Opnd o = REF(be_string(t, len));
+    for (int k = 0; k < proc.nbody; k++) {
+        if (b[k].kind != IR_INSN || b[k].code != I_MOV) continue;
+        IrOp *q = &proc.ir_ops[b[k].op];
+        if (q[0].k == OK_REG && q[0].r == proc.dbg_info && q[1].k == OK_INT) { ir_op_put(&q[1], &o); break; }
     }
 }
 /* ---- structs by value: v * k + w on a struct of three doubles is two calls, each copying its structs to the
@@ -12628,7 +12845,11 @@ static void ir_many_slots(void) {
 }
 
 static void ir_flush(void) {                           /* the function's end: its code out, prologue first */
-    if (ir_opt && dbg_on) IR_DO(ir_dbg_regs());
+    if (dbg_on) {
+        IR_DO(ir_dbg_frame());
+        if (ir_opt) IR_DO(ir_dbg_regs());
+        ir_dbg_table();
+    }
 #ifndef NO_MIR
     if (dbg_on && bk.cur_fn && proc.nbody > 2500) bk.cur_fn->u.func->max_opt = 1 + 1;   /* (a huge one: MIR's -O2 takes longer than it saves) */
 #endif
@@ -12802,6 +13023,7 @@ typedef struct {
     int nunwind;                                       /* (the shared ways out made since: gone with their code) */
     int tls_reg, tls_at[3];                            /* (tls_slot's, made since: gone with their code) */
     int ntlv;                                          /* (tlv_addr's, the same) */
+    int nsafe_exit;                                    /* (-gg's checks, the same) */
     int ngout;                                         /* (forward gotos, the same; those before: as gdef) */
     GotoOut *gout;
 } EmitMark;
@@ -12823,6 +13045,7 @@ static EmitMark emit_mark(void) {
     m.nfree = bk.nfree_slots, m.free_slots = m.nfree ? free_slots_kept() : NULL;
     m.tls_reg = bk.tls_reg, memcpy(m.tls_at, bk.tls_at, sizeof m.tls_at);
     m.ntlv = bk.ntlv;
+    m.nsafe_exit = proc.nsafe_exit;
     m.ngout = goto_outs(&m.gout);
     if (bk.nglabels) {
         m.gdef = cc_malloc((size_t)bk.nglabels);
@@ -12837,6 +13060,7 @@ static void emit_rollback(EmitMark m) {
     free_slots_back(m.free_slots, m.nfree);
     bk.tls_reg = m.tls_reg, memcpy(bk.tls_at, m.tls_at, sizeof m.tls_at);
     bk.ntlv = m.ntlv;
+    if (!bk.type_only) proc.nsafe_exit = m.nsafe_exit;
     goto_outs_back(m.gout, m.ngout);
     if (bk.nglabels >= m.ngl) {
         bk.nglabels = m.ngl;
@@ -13376,7 +13600,7 @@ static void leave_scope(void) {
     while (sym.nvla_scopes > 0 && sym.vla_scopes[sym.nvla_scopes - 1].depth == sym.scope_depth)
         EMIT(BEND, R(sym.vla_scopes[--sym.nvla_scopes].save_reg));
     int live = -1;                                     /* -g: the frame forgets this block's variables */
-    while (sym.nvars > 0 && c2_vars[sym.nvars - 1].depth == sym.scope_depth) { if (c2_vars[sym.nvars - 1].dbg) live = c2_vars[sym.nvars - 1].dbg - 1; VARS_DOWN(sym.nvars - 1); }
+    while (sym.nvars > 0 && c2_vars[sym.nvars - 1].depth == sym.scope_depth) { if (c2_vars[sym.nvars - 1].dbg) live = proc.dbg_var[c2_vars[sym.nvars - 1].dbg - 1].up; VARS_DOWN(sym.nvars - 1); }
     if (live >= 0) dbg_vars_end(live);
     hide_structs(sym.scope_depth);                     /* struct tags declared in this block */
     typedefs_end(sym.scope_depth);
@@ -14200,6 +14424,8 @@ static void be_func_begin(Func *f) {
     regs_reset(0);
     bk.nlabels = bk.temp_counter = 0;
     proc.npro = proc.nbody = proc.nops = proc.nstrs = 0;   /* (our own IR: a new function) */
+    proc.ndbg_var = proc.ndbg_pos = proc.ndbg_names = 0, proc.dbg_frame = -1;
+    proc.nsafe_exit = proc.nsafe_text = 0;
     ir_nparams = 0;
     bk.tls_reg = 0, memset(bk.tls_at, 0, sizeof bk.tls_at);
     bk.ntlv = 0;
@@ -14283,6 +14509,7 @@ typedef struct { int recv, reg; char macro[48]; Type ty; } LoopMemo;   /* a for'
 struct ParseState {
     int pure_on;
     int unwind_on;   /* try/throw (see unwind_check) */
+    int yields_on;   /* ...and a coroutine that is left (C2_CO_LEAVE_SRC): through pointers too, a closure is one */
     int no_unwind_check;
     int in_defer;
     int list_buf, list_cap;   /* (container_init's: array_buf's place for the list's items) */
@@ -14997,6 +15224,9 @@ static void zero_mem(int base, int disp, int size) {
 
 /* assignment; init = 1 for initialisation (const objects may be initialised) */
 /* sandbox_on (declared above): C2_sandbox, exit() and abort() unwind like a throw */
+static int yield_call(const char *n) {                 /* calls after which a coroutine that is left goes back (C2_CO_LEAVE_SRC) */
+    return !strcmp(n, "co_yield") || !strcmp(n, "__c2_co_yield") || !strcmp(n, "__c2_yield_");
+}
 static int sandbox_unwinds(const char *n) {          /* calls after which a sandboxed program checks __c2_throwing */
     static const char *names[] = {"exit", "_exit", "_Exit", "quick_exit", "abort", "try", "__c2_try", "co_resume", "__c2_co_resume", NULL};
     if (!sandbox_on) return 0;
@@ -15415,6 +15645,59 @@ static int fold_int(TokenType op, long long a, long long b, Type t, long long *r
 }
 
 static int safe_ub(void) { return safe_on && !prs.acc_op_now && !c2_ext && !det_on && sym.cur_func && !bk.type_only && find_func("__c2_safe_fail"); }   /* C's undefined arithmetic: C² (and -det) defines it */
+typedef struct SafeExit { int label, kind, name, at, scale; Opnd a, b; } SafeExit;   /* scale: of a (an index, in items) */
+static int safe_text(const char *t, int from) {        /* its place in the texts, there already or not; from: where to look */
+    int n = (int)strlen(t) + 1, at = from;
+    for (; at < proc.nsafe_text; at += (int)strlen(proc.safe_text + at) + 1) if (!strcmp(proc.safe_text + at, t)) return at;
+    proc.safe_text = (char *)ir_grow(proc.safe_text, &proc.cap_safe_text, at + n, 1);
+    memcpy(proc.safe_text + at, t, (size_t)n);
+    proc.nsafe_text += n;
+    return at;
+}
+/* where a check jumps when it fails: a label at the function's end, that says which one it was */
+static int safe_exit(int kind, int w, Opnd a, int scale, Opnd b, const char *name) {
+    char at[1100], what[NAMESZ + 4];
+    here_text(at, sizeof at);
+    if (name && *name) snprintf(what, sizeof what, "'%.*s'", NAMESZ - 1, demangle(name));
+    else strcpy(what, !kind ? "the array" : kind == 'c' ? "the function pointer" : "the pointer");
+    proc.safe_exit = (SafeExit *)ir_grow(proc.safe_exit, &proc.cap_safe_exit, proc.nsafe_exit + 1, sizeof *proc.safe_exit);
+    SafeExit *e = &proc.safe_exit[proc.nsafe_exit];
+    e->kind = w << 8 | kind, e->a = a, e->b = b, e->scale = scale;
+    e->name = safe_text(what, 0);
+    int last = proc.nsafe_exit ? proc.safe_exit[proc.nsafe_exit - 1].at : 0;
+    e->at = safe_text(at, last < proc.nsafe_text ? last : 0);
+    proc.nsafe_exit++;
+    return e->label = new_label();
+}
+static void safe_exits_out(void) {                     /* the function's end: what its checks go to, and the one call */
+    int n = proc.nsafe_exit;
+    Func *f = n ? find_func("__c2_safe_at") : NULL;
+    if (!f) return;
+    int k = new_temp(RK_I), a = new_temp(RK_I), b = new_temp(RK_I), t = new_temp(RK_I), l = new_label();
+    char *table = (char *)cc_malloc((size_t)(12 * n + proc.nsafe_text));
+    for (int i = 0; i < n; i++) {
+        SafeExit e = proc.safe_exit[i];
+        int row[3] = {e.kind, 12 * n + e.name, 12 * n + e.at};
+        memcpy(table + 12 * i, row, 12);
+        place_label(e.label);
+        if (e.scale != 1 && e.a.k != OK_INT) EMIT(MUL, R(a), e.a, IMM(e.scale));
+        else EMIT(MOV, R(a), e.a.k == OK_INT ? IMM(e.a.i * e.scale) : e.a);
+        EMIT(MOV, R(b), e.b);
+        EMIT(MOV, R(k), IMM(i));
+        if (i < n - 1) EMIT(JMP, LBL(l));
+    }
+    memcpy(table + 12 * n, proc.safe_text, (size_t)proc.nsafe_text);
+    place_label(l);
+    EMIT(MOV, R(t), REF(be_string(table, 12 * n + proc.nsafe_text)));
+    Val args[4] = {rv_reg(t, ptr_to(mk_type(TY_CHAR))), rv_reg(k, long_type()), rv_reg(a, long_type()), rv_reg(b, long_type())};
+    int pure = prs.pure_on;
+    prs.pure_on = 0, prs.no_unwind_check++;
+    gen_call(f, args, 4);
+    prs.pure_on = pure, prs.no_unwind_check--;
+    proc.nsafe_exit = proc.nsafe_text = 0;
+    for (int i = proc.nbody - 1; i >= 0; i--)          /* (it doesn't come back.  MIR wants a ret last: one like the function's) */
+        if (proc.ir_body[i].kind == IR_INSN && proc.ir_body[i].code == I_RET) { IrIns ret = proc.ir_body[i]; *ir_add(0, IR_INSN) = ret; break; }
+}
 static void safe_fail(int kind, int w, Opnd a, Opnd b, const char *name) {   /* the report's call, where it goes wrong */
     char at[1100], what[NAMESZ + 4];
     here_text(at, sizeof at);
@@ -15434,21 +15717,20 @@ static void safe_fail(int kind, int w, Opnd a, Opnd b, const char *name) {   /* 
 static void null_check(int p, Opnd ix, int esz, int kind, const char *name) {   /* -gg: p (then p[ix], or a member at ix) */
     if (!safe_on || !sym.cur_func || bk.type_only || !find_func("__c2_safe_fail")) return;
     if (name && *name && borrowed_name(name)) name = NULL;
-    int l = new_label();
+    if (kind == 'n') { EMIT(BF, LBL(safe_exit(kind, 0, ix, esz, IMM(0), name)), R(p)); last_cmp.valid = 0; return; }
+    int l = new_label();                               /* ('c': and then it is called, and crashes there) */
     EMIT(BT, LBL(l), R(p));
-    Opnd off = ix;
-    if (esz != 1 && ix.k == OK_INT) off = IMM(ix.i * esz);
-    else if (esz != 1) { int t = new_temp(RK_I); EMIT(MUL, R(t), ix, IMM(esz)); off = R(t); }
-    safe_fail(kind, 0, off, IMM(0), name);
+    safe_fail(kind, 0, ix, IMM(0), name);
     place_label(l);
     last_cmp.valid = 0;
 }
 /* a op b (their type ct, signed) into t, stopping when it doesn't fit */
 static Val safe_arith(TokenType op, Val a, Val b, Type ct) {
-    int w32 = is_int32(ct), l = new_label(), t = new_temp(RK_I), c = new_temp(RK_I);
+    int w32 = is_int32(ct), ask64 = !w32 && op == TOKEN_ASTERISK, l = ask64 ? new_label() : -1, t = new_temp(RK_I), c = new_temp(RK_I);
     int x = to_reg(clean32(a)), y = to_reg(clean32(b)), k = op == TOKEN_PLUS ? '+' : op == TOKEN_MINUS ? '-' : '*';
     EMIT_OP(op == TOKEN_PLUS ? I_ADD : op == TOKEN_MINUS ? I_SUB : I_MUL, R(t), R(x), R(y));
-    if (w32) { EMIT(EXT32, R(c), R(t)); EMIT(BEQ, LBL(l), R(c), R(t)); }   /* (32 bits: exact in 64) */
+    if (!ask64) l = safe_exit(k, w32 ? 32 : 64, R(x), 1, R(y), NULL);
+    if (w32) { EMIT(EXT32, R(c), R(t)); EMIT(BNE, LBL(l), R(c), R(t)); }   /* (32 bits: exact in 64) */
     else if (op == TOKEN_ASTERISK) {                   /* 64: both small, or ask (host_safe_fail) */
         int ask = new_label();
         EMIT(EXT32, R(c), R(x));
@@ -15461,10 +15743,9 @@ static Val safe_arith(TokenType op, Val a, Val b, Type ct) {
         EMIT(XOR, R(c), R(x), R(op == TOKEN_PLUS ? t : y));
         EMIT(XOR, R(d), R(op == TOKEN_PLUS ? y : x), R(t));
         EMIT(AND, R(c), R(c), R(d));
-        EMIT(BGE, LBL(l), R(c), IMM(0));
+        EMIT(BLT, LBL(l), R(c), IMM(0));
     }
-    safe_fail(k, w32 ? 32 : 64, R(x), R(y), NULL);
-    place_label(l);
+    if (ask64) { safe_fail(k, 64, R(x), R(y), NULL); place_label(l); }
     last_cmp.valid = 0;
     return rv_reg(t, ct);
 }
@@ -15566,11 +15847,9 @@ static Val shift(TokenType op, Val a, Val b) {
         return rv_op(IMM(trunc_const(r, t)), t);
     }
     if (safe_ub() && !(b.op.k == OK_INT && b.op.i >= 0 && b.op.i < 8 * size_of(t))) {
-        int l = new_label(), n = to_reg(clean32(b)), w = 8 * size_of(t);
+        int n = to_reg(clean32(b)), w = 8 * size_of(t);
         b = rv_reg(n, b.ty);
-        EMIT(UBLT, LBL(l), R(n), IMM(w));
-        safe_fail(op == TOKEN_SHL ? '<' : '>', w, IMM(0), R(n), NULL);
-        place_label(l);
+        EMIT(UBGE, LBL(safe_exit(op == TOKEN_SHL ? '<' : '>', w, IMM(0), 1, R(n), NULL)), R(n), IMM(w));
         last_cmp.valid = 0;
     }
     int r = new_temp(RK_I);
@@ -21118,23 +21397,9 @@ static Val postfix_ops(Val v);
 /* -gg: a[i] with i outside 0..n-1 stops, saying so (past: &a[n], one past the end, is fine to name).  What has
    a length: an array(T), by its count; a C array, by its type (a variable-length one's register) */
 static void index_check(Val idx, Opnd n, int past, const char *name, long long back) {   /* (back: a[-3], as written) */
-    Func *f = find_func("__c2_index_fail");
-    if (!f || (idx.op.k == OK_INT && n.k == OK_INT && idx.op.i >= 0 && idx.op.i < n.i + past)) return;
-    int l = new_label(), i = to_reg(idx);
-    if (past) EMIT(UBLE, LBL(l), R(i), n); else EMIT(UBLT, LBL(l), R(i), n);
-    char at[1100], what[NAMESZ + 4];
-    here_text(at, sizeof at);
-    if (name && *name) snprintf(what, sizeof what, "'%.*s'", NAMESZ - 1, demangle(name)); else strcpy(what, "the array");
-    int rn = new_temp(RK_I), ra = new_temp(RK_I), rl = new_temp(RK_I);
-    EMIT(MOV, R(rl), n);
-    EMIT(MOV, R(rn), REF(be_string(what, (int)strlen(what))));
-    EMIT(MOV, R(ra), REF(be_string(at, (int)strlen(at))));
-    Val args[4] = {back ? rv_op(IMM(back), long_type()) : rv_reg(i, long_type()), rv_reg(rl, long_type()), rv_reg(rn, ptr_to(mk_type(TY_CHAR))), rv_reg(ra, ptr_to(mk_type(TY_CHAR)))};
-    int pure = prs.pure_on;
-    prs.pure_on = 0, prs.no_unwind_check++;
-    gen_call(f, args, 4);
-    prs.pure_on = pure, prs.no_unwind_check--;
-    place_label(l);
+    if (!find_func("__c2_safe_at") || (idx.op.k == OK_INT && n.k == OK_INT && idx.op.i >= 0 && idx.op.i < n.i + past)) return;
+    int i = to_reg(idx), l = safe_exit(0, 0, back ? IMM(back) : R(i), 1, n, name);
+    if (past) EMIT(UBGT, LBL(l), R(i), n); else EMIT(UBGE, LBL(l), R(i), n);
     last_cmp.valid = 0;
 }
 static void array_read_check(int b, const char *name) {
@@ -21543,12 +21808,10 @@ static APART Val parse_prefixed(void) {
         if (v.op.k == OK_DBL) return rv_op(DIMM(-v.op.d), t);
         RegKind rk = reg_kind(t);
         if (rk == RK_I && !t.uns && safe_ub()) {       /* -gg, C: -INT_MIN */
-            int l = new_label(), x = to_reg(clean32(v)), lo = new_temp(RK_I);
+            int x = to_reg(clean32(v)), lo = new_temp(RK_I);
             v = rv_reg(x, t);
             EMIT(MOV, R(lo), IMM(is_int32(t) ? (long long)INT_MIN : LLONG_MIN));
-            EMIT(BNE, LBL(l), R(x), R(lo));
-            safe_fail('~', 8 * size_of(t), R(x), IMM(0), NULL);
-            place_label(l);
+            EMIT(BEQ, LBL(safe_exit('~', 8 * size_of(t), R(x), 1, IMM(0), NULL)), R(x), R(lo));
             last_cmp.valid = 0;
         }
         int r = new_temp(rk);
@@ -24740,7 +25003,7 @@ static void parse_try_catch(void) {                          /* current token: t
     Val code = try_op(2);
     int cr = new_temp(RK_I);
     EMIT(MOV, R(cr), code.op);
-    if (sandbox_on) {                                  /* an exit() goes on, to the host */
+    if (sandbox_on || prs.yields_on) {                 /* an exit() goes on, to the host; a coroutine that is left, to its end */
         int l_caught = new_label();
         EMIT(BT, LBL(l_caught), R(cr));
         prs.no_unwind_check++;
@@ -25016,6 +25279,21 @@ static int trace_match(const char *w, size_t wn, const char *name) {   /* w: wit
     if (*w == '*') { do if (trace_match(w + 1, wn - 1, name)) return 1; while (*name++); return 0; }
     return *w == *name && trace_match(w + 1, wn - 1, name + 1);
 }
+/* C2_set_debug_files: is this file (a path, or its end, or a name alone) one of them? */
+static int dbg_file_wanted(const char *files, const char *file) {
+    char path[1100];
+    int on = *files == '!';
+    str_copy(path, sizeof path, file);
+    for (char *c = path; *c; c++) if (*c == '\\') *c = '/';
+    for (const char *w = files; *w; ) {
+        size_t n = strcspn(w, ","), no = *w == '!';
+        if (n >= 2 + no && !strncmp(w + no, "./", 2)) no += 2;
+        for (const char *p = path; p; p = strchr(p, '/') ? strchr(p, '/') + 1 : NULL)
+            if (n > no && trace_match(w + no, n - no, p)) { on = *w != '!'; break; }
+        w += n + (w[n] == ',');
+    }
+    return on;
+}
 static const char *trace_name(void) {                  /* as written: a nested function's __n3_x is x, a closure is "closure" */
     const char *n = demangle(sym.cur_func->name), *p = n + 3;
     if (strncmp(n, "__n", 3) || !isdigit((unsigned char)*p)) return n;
@@ -25043,7 +25321,7 @@ static int trace_wanted(const char *names, const char *n) {   /* n: its trace_na
     return 0;
 }
 /* as host_trace_in reads it: "name\002file:line\002", then for each argument its kind (as dbg_var's, + '0'; s: a string; t: text), size and
-   name: "14by\001"; its value, or where a struct is, in values[i].  With {} among the names, a struct's, or one's that a pointer
+   name: "14by\001" (a pointer to a struct: "48me\004player\001"); its value, or where a struct is, in values[i].  With {} among the names, a struct's, or one's that a pointer
    points at, has its fields after its name: \003, then kind, size, "offset,length:name\003" */
 static int trace_kind(Type ty, int *size) {            /* 0: not shown */
     Type t = unconst(ty);
@@ -25053,6 +25331,13 @@ static int trace_kind(Type ty, int *size) {            /* 0: not shown */
               is_bool(t) ? 5 : t.base == TY_CHAR && !t.uns ? 6 : is_integer(t) ? (t.uns ? 2 : 1) : 0;
     *size = cat == 7 || cat == 8 || str ? 0 : size_of(t);
     return *size > 8 ? 0 : cat;
+}
+static const char *trace_type(Type ty, int cat) {      /* a pointer to a struct: "\004player" */
+    static C2_TLS char out[140];
+    Type t = unconst(ty);
+    if (cat != 4 || !is_pointer(t) || is_array(t) || !is_struct_val(elem_of(t))) return "";
+    snprintf(out, sizeof out, "\004%.130s", clean_type_name(unconst(elem_of(t))));
+    return out;
 }
 static int trace_fields(Buf *b, int si, int at, int n, const char *in, int deep) {   /* in: "pos.", of a struct inside */
     Struct *s = &TBL(structs, si);
@@ -25068,7 +25353,7 @@ static int trace_fields(Buf *b, int si, int at, int n, const char *in, int deep)
             continue;
         }
         if (cat == 8 && same_type(unconst(elem_of(m->ty)), mk_type(TY_CHAR))) cat = 'c' - '0', len = size_of(m->ty);   /* char name[32] */
-        buf_emit(b, "%s%c%d%d,%d:%s%s\003", n++ ? "" : "\003", '0' + cat, size, at + m->off, len, in, m->name);
+        buf_emit(b, "%s%c%d%d,%d:%s%s%s\003", n++ ? "" : "\003", '0' + cat, size, at + m->off, len, in, m->name, trace_type(m->ty, cat));
     }
     return n;
 }
@@ -25089,7 +25374,7 @@ static void trace_enter(int again) {                   /* again: its own tail ca
         if (!size) EMIT(MOV, MEM(MT_I64, 8 * n, slot), R(v->reg));
         else { Val x = rvalue(var_val(v)); store_ex(lv_mem(slot, 8 * n, t), x, 1); }
         n++;
-        buf_emit(&b, "%c%d%s", '0' + cat, size, v->name);
+        buf_emit(&b, "%c%d%s%s", '0' + cat, size, v->name, trace_type(v->ty, cat));
         Type of = is_pointer(t) && !is_array(t) ? elem_of(t) : t;
         if ((cat == 7 || cat == 4) && is_struct_val(of) && TBL(structs, of.sidx).complete && strstr(trace_names, "{}")) trace_fields(&b, of.sidx, 0, 0, "", 0);
         buf_emit(&b, "\001");
@@ -25133,54 +25418,61 @@ static void trace_leave(int reg, const char *name) {
 }
 
 /* C2_set_debug: a call stack the host can print (C2_backtrace, crash handler).  Each function keeps a
-   frame {prev, function, file, line} in its stack slot, linked from __c2_dbg_top on entry and unlinked
-   at every return; each statement stores its line.  So a crash report says where every frame was. */
-#define DBG_VARS C2_DBG_VARS                           /* a frame shows up to this many variables at once */
-#define DBG_FRAME C2_DBG_FRAME                         /* prev, func, file, line, live; {name, kind, addr}... */
+   frame in its stack slot (see C2_DBG_HEAD), linked from __c2_dbg_top on entry and unlinked at every
+   return; each statement stores its place.  So a crash report says where every frame was. */
 static int dbg_keep_vars(void) { return dbg_on && sym.cur_func != NULL; }
 static void dbg_event(int ev);
-static void dbg_var(Var *v, int param) {               /* -g: the frame learns where v is */
+static int dbg_name(const char *name) {
+    int n = (int)strlen(name) + 1, at = proc.ndbg_names;
+    proc.dbg_names = (char *)ir_grow(proc.dbg_names, &proc.cap_dbg_names, at + n, 1);
+    memcpy(proc.dbg_names + at, name, (size_t)n);
+    proc.ndbg_names += n;
+    return at;
+}
+static int dbg_place(void) {                           /* this line, with the variables in scope: its number in the table */
+    DbgPos *p = proc.ndbg_pos ? &proc.dbg_pos[proc.ndbg_pos - 1] : NULL;
+    if (p && p->line == cs.cur_line && p->scope == prs.dbg_live) return proc.ndbg_pos - 1;
+    proc.dbg_pos = (DbgPos *)ir_grow(proc.dbg_pos, &proc.cap_dbg_pos, proc.ndbg_pos + 1, sizeof *proc.dbg_pos);
+    p = &proc.dbg_pos[proc.ndbg_pos];
+    p->line = cs.cur_line, p->scope = prs.dbg_live;
+    return proc.ndbg_pos++;
+}
+static void dbg_var(Var *v, int param) {               /* -g: where v is, for the function's table */
     v->dbg = 0;
     if (!strncmp(v->name, "__omp_", 6)) return;        /* (a parallel loop's own) */
-    if (prs.dbg_slot < 0 || !v->is_mem || v->global >= 0 || !v->name[0] || prs.dbg_live >= DBG_VARS) return;
+    if (prs.dbg_slot < 0 || !v->is_mem || v->global >= 0 || !v->name[0] || bk.type_only) return;
     Type t = v->ty;
     int cat = is_array(t) ? 8 : is_struct_val(t) ? 7 : is_pointer(t) || is_func(t) ? 4 : is_float(t) || is_double(t) ? 3 :
               is_bool(t) ? 5 : t.base == TY_CHAR && !t.uns ? 6 : is_integer(t) ? (t.uns ? 2 : 1) : 0;
     if (!cat) return;
-    int ix = prs.dbg_live++, off = 40 + 24 * ix, r = new_temp(RK_I);
-    EMIT(MOV, R(r), REF(be_string(v->name, (int)strlen(v->name))));
-    EMIT(MOV, MEM(MT_I64, off, prs.dbg_slot), R(r));
-    EMIT(MOV, MEM(MT_I64, off + 8, prs.dbg_slot), IMM((long long)(cat << 8 | (cat >= 7 ? 0 : size_of(t))) | (param ? 1 << 16 : 0)));
-    EMIT(MOV, MEM(MT_I64, off + 16, prs.dbg_slot), R(v->reg));
-    EMIT(MOV, MEM(MT_I64, 32, prs.dbg_slot), IMM(prs.dbg_live));
-    v->dbg = ix + 1;
+    proc.dbg_var = (DbgVar *)ir_grow(proc.dbg_var, &proc.cap_dbg_var, proc.ndbg_var + 1, sizeof *proc.dbg_var);
+    DbgVar *d = &proc.dbg_var[proc.ndbg_var++];
+    if (!param && proc.ndbg_pos && proc.dbg_pos[proc.ndbg_pos - 1].scope != prs.dbg_live && proc.dbg_pos[proc.ndbg_pos - 1].line == cs.cur_line)
+        EMIT(MOV, MEM(MT_I32, 16, prs.dbg_slot), IMM(dbg_place()));   /* int a = 1, b = f(a): a */
+    d->name = dbg_name(v->name), d->up = prs.dbg_live, d->kind = cat << 8 | (cat >= 7 ? 0 : size_of(t)) | (param ? 1 << 16 : 0);
+    EMIT(MOV, MEM(MT_I64, C2_DBG_HEAD + 8 * (proc.ndbg_var - 1), prs.dbg_slot), R(v->reg));
+    v->dbg = prs.dbg_live = proc.ndbg_var;             /* (in scope from the next statement on: its place says so) */
 }
-static void dbg_vars_end(int live) {                   /* a block ended: its variables are gone */
-    if (prs.dbg_slot < 0 || !sym.cur_func) return;
-    prs.dbg_live = live;
-    EMIT(MOV, MEM(MT_I64, 32, prs.dbg_slot), IMM(live));
-}
+static void dbg_vars_end(int live) { prs.dbg_live = live; }   /* a block ended: its variables are gone */
 static void dbg_enter(void) {
     Global *g = find_global("__c2_dbg_top");
     if (!g) return;
     ensure_global_storage(g);
-    prs.dbg_slot = new_slot("_dbg", DBG_FRAME);
+    prs.dbg_slot = new_slot("_dbg", C2_DBG_HEAD);      /* (ir_dbg_frame: its size) */
     prs.dbg_live = 0;
-    const char *strs[2] = {demangle(sym.cur_func->name), cs.cur_file};
-    int a = tls_slot(0), t = new_temp(RK_I);
+    if (!bk.type_only) proc.dbg_frame = prs.dbg_slot, proc.ndbg_var = proc.ndbg_pos = proc.ndbg_names = 0;
+    dbg_name(demangle(sym.cur_func->name)), dbg_name(cs.cur_file);
+    int a = tls_slot(0), t = new_temp(RK_I), info = new_temp(RK_I);
     if (a < 0) { a = new_temp(RK_I); EMIT(MOV, R(a), REF(g->name)); }
     EMIT(MOV, R(t), MEM(MT_I64, 0, a));
     EMIT(MOV, MEM(MT_I64, 0, prs.dbg_slot), R(t));
-    for (int i = 0; i < 2; i++) {
-        int r = new_temp(RK_I);
-        EMIT(MOV, R(r), REF(be_string(strs[i], (int)strlen(strs[i]))));
-        EMIT(MOV, MEM(MT_I64, 8 + 8 * i, prs.dbg_slot), R(r));
-    }
-    EMIT(MOV, MEM(MT_I64, 24, prs.dbg_slot), IMM(cs.cur_line));
-    EMIT(MOV, MEM(MT_I64, 32, prs.dbg_slot), IMM(0));
-    EMIT(MOV, MEM(MT_I64, 0, a), R(prs.dbg_slot));
+    proc.dbg_info = info;
+    EMIT(MOV, R(info), IMM(0));                        /* (ir_dbg_table: the table) */
+    EMIT(MOV, MEM(MT_I64, 8, prs.dbg_slot), R(info));
     for (int i = 0; i < sym.nvars; i++)                    /* the parameters, as they are now */
         if (c2_vars[i].depth == sym.scope_depth && c2_vars[i].global < 0) dbg_var(&c2_vars[i], 1);
+    EMIT(MOV, MEM(MT_I32, 16, prs.dbg_slot), IMM(dbg_place()));
+    EMIT(MOV, MEM(MT_I64, 0, a), R(prs.dbg_slot));
     dbg_event(2);                                      /* C2_HOOK_CALL */
 }
 /* C2_set_hook: with -g, each statement, entry and exit checks __c2_dbg_hook (a load and a branch) and,
@@ -25214,7 +25506,7 @@ static void dbg_leave(void) {
 }
 static void dbg_line(void) {
     if (prs.dbg_slot >= 0 && sym.cur_func) {
-        EMIT(MOV, MEM(MT_I64, 24, prs.dbg_slot), IMM(cs.cur_line));
+        EMIT(MOV, MEM(MT_I32, 16, prs.dbg_slot), IMM(dbg_place()));
         dbg_event(1);                                  /* C2_HOOK_LINE */
     }
 }
@@ -28242,9 +28534,9 @@ static void throw_graph_solve(void) {
     }
 }
 static int call_may_throw(const char *fname, int is_import) {
-    if (!fname || !strcmp(fname, "(function pointer)")) return prs.t_escaped;
+    if (!fname || !strcmp(fname, "(function pointer)")) return prs.t_escaped || prs.yields_on;
     const char *n = demangle(fname);
-    if (!strcmp(n, "__c2_throw") || !strcmp(n, "throw") || !strcmp(n, "__c2_omp_run") || sandbox_unwinds(n)) return 1;
+    if (!strcmp(n, "__c2_throw") || !strcmp(n, "throw") || !strcmp(n, "__c2_omp_run") || yield_call(n) || sandbox_unwinds(n)) return 1;
     if (!strncmp(n, "__c2_trace_", 11) || !strncmp(n, "__c2_prof_", 10)) return 0;
 
     int may = tfn_may(n);
@@ -28349,12 +28641,17 @@ static void prescan_definitions_part(int part) {   /* call with the first token 
         if (tt == TOKEN_IDENT && last_tt != TOKEN_VOID && ((c2_ext && !strcmp(cs.current_token.text, "throw")) ||
             (sandbox_on && sandbox_unwinds(cs.current_token.text))) &&
             peek_token().type == TOKEN_LPAREN) prs.unwind_on = 1;    /* a throw(...) call: calls check for it */
+        if (tt == TOKEN_IDENT && c2_ext && depth > 0 && (!strcmp(cs.current_token.text, "yield") ||   /* a yield: a coroutine freed there */
+            (!strcmp(cs.current_token.text, "co_yield") && peek_token().type == TOKEN_LPAREN))) {      /* leaves as a throw does */
+            prs.unwind_on = prs.yields_on = 1;
+            if (cur_tfn >= 0) tfns[cur_tfn].throws = 1;
+        }
         if (depth > 0 && cur_tfn >= 0 && c2_ext) {     /* in a function's body: the call graph */
             TokenType nt = peek_token().type;
             ThrowFn *f = &tfns[cur_tfn];
             if (tt == TOKEN_IDENT && nt == TOKEN_LPAREN) {
                 const char *c = cs.current_token.text;
-                if (!strcmp(c, "throw") || !strcmp(c, "__c2_throw") || sandbox_unwinds(c)) f->throws = 1;
+                if (!strcmp(c, "throw") || !strcmp(c, "__c2_throw") || yield_call(c) || sandbox_unwinds(c)) f->throws = 1;
                 else {
                     ROOM_KEPT(tcallee, prs.ntcallee);
                     snprintf(tcallee[prs.ntcallee++], NAMESZ + 1, "%s%s", last_tt == TOKEN_DOT || last_tt == TOKEN_ARROW ? "." : "", c);
@@ -28754,7 +29051,10 @@ static void define_function_(Func *f) {
     BodyAt was = again.body;
     str_copy(again.body.name, sizeof again.body.name, f->name);
     again.body.file = cs.cur_file_id, again.body.line = cs.cur_line;
+    int dbg = dbg_on, safe = safe_on;
+    if ((dbg || safe) && dbg_files && !dbg_file_wanted(dbg_files, cs.cur_file)) dbg_on = safe_on = 0;   /* (as without -g) */
     define_body(f);
+    dbg_on = dbg, safe_on = safe;
     again.body = was;
 }
 static void define_body(Func *f) {
@@ -28871,6 +29171,7 @@ static void define_body(Func *f) {
         if (!bk.glabels[i].defined) { cs.cur_line = bk.glabels[i].line; error("label '%s' used but not defined", bk.glabels[i].name); }
     emit_return(NULL);                                 /* falling off the end (runs the body's defers) */
     if (sym.nvla_gotos) { vla_goto_stubs(); emit_return(NULL); }   /* (MIR wants a ret last: it joins the others to it) */
+    safe_exits_out();                                  /* (after all that can have a check) */
     prs.ndefers = 0;
     prs.tail_label = -1;
     ir_self.acc = prs.acc_reg;
@@ -28947,6 +29248,7 @@ static void emit_global_init(Global *g) {
     bk.ntemps = 0;                                         /* (its temporaries live on, as it runs once: const char *g = f().data(); and are
                                                           never the next function's) */
     emit_ops(0, I_RET, NULL, 0);
+    safe_exits_out();
     be_func_end();
     sym.scope_depth = 0;
     sym.cur_func = NULL;
@@ -29836,9 +30138,13 @@ C2_STR(C2_CORO_SRC(c2_w___c2_, C2_RT_TLS)) "\n"
 "static void *c2_w___c2_co_arg(void *h, void (*fn)(void *)) { (void)h, (void)fn; return NULL; }\n"
 "static void *c2_w___c2_co_running(void) { return 0; }\n"
 "static void c2_w___c2_co_destroy(void *h) { (void)h; }\n"
+"static void c2_w___c2_co_leave(void *h) { (void)h; }\n"
 "#endif\n"
 "static int c2_w___c2_throwing_any;\nstatic void c2_w___c2_set_throwing(int v);\n"
 C2_STR(C2_TRY_SRC(c2_w___c2_, C2_RT_TLS, C2_C_SET)) "\n"
+"#ifdef C2_HAVE_MINICORO\n"
+C2_STR(C2_CO_LEAVE_SRC(c2_w___c2_, C2_C_SET)) "\n"
+"#endif\n"
 "static void c2_w___c2_set_throwing(int v) {   /* (how many threads have a throw going: what a program checks) */\n"
 "    if (!c2_w___c2_throwing != !v) c2_w___c2_atomic(v ? 3 : 4, &c2_w___c2_throwing_any, 1, 0, 4);\n"
 "    c2_w___c2_throwing = v;\n}\n"
@@ -30119,6 +30425,7 @@ static const char *c_runtime_table =
 "        {\"__c2_co_status\", (void *)c2_w___c2_co_status},\n"
 "        {\"__c2_co_running\", (void *)c2_w___c2_co_running},\n"
 "        {\"__c2_co_destroy\", (void *)c2_w___c2_co_destroy},\n"
+"        {\"__c2_co_leave\", (void *)c2_w___c2_co_leave},\n"
 "        {\"__c2_try\", (void *)c2_w___c2_try},\n"
 "        {\"__c2_try_op\", (void *)c2_w___c2_try_op},\n"
 "        {\"__c2_try_hold\", (void *)c2_w___c2_try_hold},\n"
@@ -30268,7 +30575,7 @@ static const char *c_runtime_table =
 "    abort();\n"
 "}\n";
 static const char *c_wrapped[] = {"__c2_host_allocator", "__c2_usable_size", "__c2_assert_fail", "__c2_mb_cur_max", "__c2_stacktrace", "__c2_debugging", "__c2_trap", "__c2_environ", "__c2_arith_overflow", "__c2_safe_fail", "__c2_d2i", "__c2_div_zero", "__c2_atomic", "__c2_tlv", "__c2_omp_run", "__c2_omp_lock", "__c2_threads", "mbrtoc8", "mbrtoc16", "mbrtoc32", "c8rtomb", "c16rtomb", "c32rtomb", "thrd_create", "thrd_current", "thrd_equal", "thrd_join", "thrd_detach", "thrd_exit", "thrd_sleep", "thrd_yield", "mtx_init", "mtx_lock", "mtx_trylock", "mtx_timedlock", "mtx_unlock", "mtx_destroy", "cnd_init", "cnd_signal", "cnd_broadcast", "cnd_wait", "cnd_timedwait", "cnd_destroy", "tss_create", "tss_get", "tss_set", "tss_delete", "call_once", "__c2_clocks_per_sec",
-    "__c2_co_create", "__c2_co_resume", "__c2_co_yield", "__c2_co_status", "__c2_co_running", "__c2_co_destroy", "__c2_co_arg", "__c2_try", "__c2_try_op", "__c2_try_hold", "__c2_throw", "__c2_throwing", "__c2_tls", "__c2_throwing_any", "__c2_throwing_now", "__c2_errno", "__c2_huge_val", "__c2_huge_valf", "__c2_memset", "__c2_nanf", "__c2_signbit", "__c2_stderr", "__c2_stdin", "__c2_stdout", "atol", "clock", "dlclose", "dlerror", "dlopen", "dlsym", "fseek", "ftell", "getc", "imaxabs", "labs", "ldiv", "lrint", "lrintf", "lround", "lroundf", "nexttoward", "nexttowardf", "putc", "scalbln", "scalblnf", "strdup", "strtoimax", "strtol", "strtold", "strtoul", "strtoumax", "time", "timespec_get"};
+    "__c2_co_create", "__c2_co_resume", "__c2_co_yield", "__c2_co_status", "__c2_co_running", "__c2_co_destroy", "__c2_co_leave", "__c2_co_arg", "__c2_try", "__c2_try_op", "__c2_try_hold", "__c2_throw", "__c2_throwing", "__c2_tls", "__c2_throwing_any", "__c2_throwing_now", "__c2_errno", "__c2_huge_val", "__c2_huge_valf", "__c2_memset", "__c2_nanf", "__c2_signbit", "__c2_stderr", "__c2_stdin", "__c2_stdout", "atol", "clock", "dlclose", "dlerror", "dlopen", "dlsym", "fseek", "ftell", "getc", "imaxabs", "labs", "ldiv", "lrint", "lrintf", "lround", "lroundf", "nexttoward", "nexttowardf", "putc", "scalbln", "scalblnf", "strdup", "strtoimax", "strtol", "strtold", "strtoul", "strtoumax", "time", "timespec_get"};
 static int c_is_wrapped(const char *n) {
     for (size_t i = 0; i < sizeof c_wrapped / sizeof c_wrapped[0]; i++) if (!strcmp(c_wrapped[i], n)) return 1;
     return 0;
@@ -31156,7 +31463,7 @@ static void *builtin_symbol(const char *name) {
         F(fopen), F(fclose), F(fflush), F(fread), F(fwrite), F(fgets), F(fputs), F(fputc), F(fgetc),
         F(feof), F(remove), F(rename), W(putc, fputc), W(getc, fgetc), W(__c2_assert_fail, host_assert_fail), W(fseek, host_fseek), W(ftell, host_ftell),
         W(__c2_stdin, host_stdin), W(__c2_stdout, host_stdout), W(__c2_stderr, host_stderr),
-        W(__c2_dbg_top, &host_dbg_top), W(__c2_dbg_hook, &host_dbg_hook), W(__c2_dbg_event, host_dbg_event), W(__c2_prof_in, host_prof_in), W(__c2_prof_out, host_prof_out), W(__c2_trace_in, host_trace_in), W(__c2_trace_out, host_trace_out), W(__c2_d2i, host_d2i), W(__c2_div_zero, host_div_zero), W(__c2_index_fail, host_index_fail), W(__c2_safe_fail, host_safe_fail), W(__c2_atomic, host_atomic), W(__c2_tlv, host_tlv), W(__c2_omp_run, host_omp_run), W(__c2_omp_lock, host_omp_lock), W(__c2_threads, &host_threads),
+        W(__c2_safe_at, host_safe_at), W(__c2_dbg_top, &host_dbg_top), W(__c2_dbg_hook, &host_dbg_hook), W(__c2_dbg_event, host_dbg_event), W(__c2_prof_in, host_prof_in), W(__c2_prof_out, host_prof_out), W(__c2_trace_in, host_trace_in), W(__c2_trace_out, host_trace_out), W(__c2_d2i, host_d2i), W(__c2_div_zero, host_div_zero), W(__c2_index_fail, host_index_fail), W(__c2_safe_fail, host_safe_fail), W(__c2_atomic, host_atomic), W(__c2_tlv, host_tlv), W(__c2_omp_run, host_omp_run), W(__c2_omp_lock, host_omp_lock), W(__c2_threads, &host_threads),
         W(mbrtoc8, host_mbrtoc8), W(mbrtoc16, host_mbrtoc16), W(mbrtoc32, host_mbrtoc32), W(c8rtomb, host_c8rtomb), W(c16rtomb, host_c16rtomb), W(c32rtomb, host_c32rtomb),
         W(thrd_create, host_thrd_create), W(thrd_current, host_thrd_current), W(thrd_equal, host_thrd_equal), W(thrd_join, host_thrd_join), W(thrd_detach, host_thrd_detach), W(thrd_exit, host_thrd_exit), W(thrd_sleep, host_thrd_sleep), W(thrd_yield, host_thrd_yield), W(mtx_init, host_mtx_init), W(mtx_lock, host_mtx_lock), W(mtx_trylock, host_mtx_trylock), W(mtx_timedlock, host_mtx_timedlock), W(mtx_unlock, host_mtx_unlock),
         W(mtx_destroy, host_mtx_destroy), W(cnd_init, host_cnd_init), W(cnd_signal, host_cnd_signal), W(cnd_broadcast, host_cnd_broadcast), W(cnd_wait, host_cnd_wait), W(cnd_timedwait, host_cnd_timedwait), W(cnd_destroy, host_cnd_destroy), W(tss_create, host_tss_create), W(tss_get, host_tss_get), W(tss_set, host_tss_set), W(tss_delete, host_tss_delete), W(call_once, host_call_once),
@@ -31172,7 +31479,7 @@ static void *builtin_symbol(const char *name) {
         W(__c2_huge_val, host_huge_val), W(__c2_huge_valf, host_huge_valf), W(__c2_nanf, host_nanf),
 #ifndef C2_NO_CORO
         W(__c2_co_create, host_co_create_g), W(__c2_co_resume, trace_co_resume), W(__c2_co_yield, trace_co_yield),
-        W(__c2_co_status, host_co_status), W(__c2_co_arg, host_co_arg), W(__c2_try_op, host_try_op), W(__c2_try_hold, host_try_hold), W(__c2_co_running, host_co_running), W(__c2_co_destroy, host_co_destroy_g),
+        W(__c2_co_status, host_co_status), W(__c2_co_arg, host_co_arg), W(__c2_try_op, host_try_op), W(__c2_try_hold, host_try_hold), W(__c2_co_running, host_co_running), W(__c2_co_destroy, host_co_destroy_g), W(__c2_co_leave, trace_co_leave),
 #endif
         W(__c2_try, host_try), W(__c2_throw, host_throw), W(__c2_throwing, &host_throwing), W(__c2_tls, host_tls),
         W(__c2_throwing_any, &host_throwing_any), W(__c2_throwing_now, host_throwing_now),
@@ -31180,11 +31487,11 @@ static void *builtin_symbol(const char *name) {
         W(__c2_environ, host_environ),
         /* C² itself, for a script that embeds C² (tour: a host program run by c2) */
         F(C2_new), F(C2_delete), F(C2_compile), F(C2_compile_file), F(C2_get), F(C2_errors), F(C2_diagnostics),
-        F(C2_add_function), F(C2_add_variable), F(C2_add_symbol), F(C2_declare), F(C2_set_debug), F(C2_set_trace), F(C2_set_profile), F(C2_set_deterministic), F(C2_set_verbose), F(C2_backtrace),
+        F(C2_add_function), F(C2_add_variable), F(C2_add_symbol), F(C2_declare), F(C2_set_debug), F(C2_set_debug_files), F(C2_set_trace), F(C2_set_trace_name), F(C2_set_profile), F(C2_set_deterministic), F(C2_set_verbose), F(C2_backtrace),
         F(C2_guard), F(C2_faulted), F(C2_set_arena), F(C2_set_allocator), F(C2_set_jobs), F(C2_rpmalloc), F(C2_arena_used), F(C2_arena_stats), F(C2_stats), F(C2_stats_code), F(C2_signature), F(C2_stats_data), F(C2_structs), F(C2_set_structs), F(C2_list_functions), F(C2_functions),
         F(C2_set_hook), F(C2_thread), F(C2_interrupt), F(C2_breakpoint), F(C2_depth), F(C2_frame), F(C2_local), F(C2_local_text), F(C2_local_set),
         F(C2_include_dir), F(C2_add_file), F(C2_crash_handler), F(C2_define), F(C2_load), F(C2_reflected), F(C2_run_main), F(C2_runtime),
-        F(C2_safe_reload), F(C2_self_test), F(C2_set_fetch), F(C2_set_lazy), F(C2_set_options), F(C2_set_opt_level), F(C2_set_stats), F(C2_thread_end), F(C2_unload), F(C2_use_interpreter),
+        F(C2_safe_reload), F(C2_self_test), F(C2_set_fetch), F(C2_set_file), F(C2_set_lazy), F(C2_set_options), F(C2_set_opt_level), F(C2_set_stats), F(C2_thread_end), F(C2_unload), F(C2_use_interpreter),
         F(C2_sandbox), F(C2_exited), F(C2_keep_previous), F(C2_get_previous), F(C2_release_previous),
         F(isalpha), F(isdigit), F(isalnum), F(isspace), F(isupper), F(islower), F(isxdigit), F(ispunct),
         F(toupper), F(tolower),
@@ -31265,6 +31572,7 @@ struct C2 {
     int interp;                 /* run with MIR's interpreter instead of generating machine code */
     int debug;                  /* C2_set_debug: keep a call stack for C2_backtrace */
     int deterministic;          /* C2_set_deterministic: the same results on every machine */
+    char *debug_files;          /* C2_set_debug_files */
     char *trace;                /* C2_set_trace: whose calls are printed */
     char *profile;              /* C2_set_profile: whose time is counted */
     int verbose;                /* C2_set_verbose: errors with their line, #include chain, folders looked in */
@@ -31275,6 +31583,7 @@ struct C2 {
     int no_runtime;             /* C2_runtime(c2, 0): .c2 scripts without the automatic #import "runtime" */
     int rt_lean;                /* C2_runtime(c2, 2): its modules on demand (see rt_scan) */
     unsigned int rt_want;       /* (the modules the compile going on is asked for) */
+    MemFile *mem; int nmem, memcap;   /* C2_set_file's */
     C2_fetch_fn fetch;          /* C2_set_fetch: #import "https://..." */
     void *fetch_user;
     int safe_reload;            /* C2_safe_reload: functions count themselves in and out; no reload while one runs */
@@ -31349,6 +31658,27 @@ void C2_define(C2 *cc, const char *name, const char *value) {
     cc->defs[cc->ndefs++][1] = str_dup(value ? value : "1");
 }
 
+void C2_set_file(C2 *cc, const char *name, const char *text) {
+    char n[1200];
+    int i = 0;
+    if (!cc || !name || !*name) return;
+    mem_name(name, n, sizeof n);
+    while (i < cc->nmem && strcmp(cc->mem[i].name, n)) i++;
+    if (i < cc->nmem) {
+        (free)(cc->mem[i].text);
+        if (!text) { (free)(cc->mem[i].name), cc->mem[i] = cc->mem[--cc->nmem]; return; }
+    } else {
+        if (!text) return;
+        if (cc->nmem == cc->memcap) {
+            int cap = cc->memcap ? 2 * cc->memcap : 8;
+            MemFile *m = (MemFile *)(realloc)(cc->mem, (size_t)cap * sizeof *m);
+            if (!m) return;
+            cc->mem = m, cc->memcap = cap;
+        }
+        cc->mem[cc->nmem++].name = strcpy((char *)(malloc)(strlen(n) + 1), n);
+    }
+    cc->mem[i].text = strcpy((char *)(malloc)(strlen(text) + 1), text);
+}
 void C2_set_fetch(C2 *cc, C2_fetch_fn fetch, void *user) { cc->fetch = fetch; cc->fetch_user = user; }
 static const char *fetch_url(const char *url) { return compiling && compiling->fetch ? compiling->fetch(compiling->fetch_user, url) : NULL; }
 
@@ -31849,12 +32179,33 @@ void C2_arena_stats(C2 *cc, size_t *used, size_t *peak, size_t *mapped, size_t *
 void C2_runtime(C2 *cc, int on) { cc->no_runtime = !on; cc->rt_lean = on == 2; }
 void C2_safe_reload(C2 *cc, int on) { cc->safe_reload = on; }
 void C2_set_debug(C2 *cc, int on) { cc->debug = on; }
+void C2_set_debug_files(C2 *cc, const char *files) { free(cc->debug_files); cc->debug_files = files && *files ? strdup(files) : NULL; }
 void C2_set_deterministic(C2 *cc, int on) { cc->deterministic = on; }
 void C2_set_verbose(C2 *cc, int on) { cc->verbose = on; }
 void C2_set_trace(C2 *cc, const char *names) { free(cc->trace); cc->trace = names && *names ? strdup(strcmp(names, "{}") ? names : "*,{}") : NULL; }
 
 typedef struct { const char *name; int64_t kind; const void *at; } C2FrameVar;   /* kind: category << 8 | size */
-typedef struct C2Frame { struct C2Frame *prev; const char *func, *file; int64_t line, live; C2FrameVar var[]; } C2Frame;
+typedef struct C2Frame { struct C2Frame *prev; const unsigned char *table; int place; } C2Frame;   /* (see C2_DBG_HEAD) */
+static int frame_word(const C2Frame *f, int at) { int v; memcpy(&v, f->table + at, 4); return v; }
+static const char *frame_func(const C2Frame *f) { return (const char *)f->table + frame_word(f, 8); }
+static const char *frame_file(const C2Frame *f) { return (const char *)f->table + frame_word(f, 12); }
+static int frame_place(const C2Frame *f, int what) { return frame_word(f, 16 + 12 * frame_word(f, 0) + 8 * f->place + 4 * what); }   /* 0: its line; 1: its scope */
+static int frame_line(const C2Frame *f) { return frame_place(f, 0); }
+static int frame_live(const C2Frame *f) {              /* how many variables are in scope */
+    int n = 0;
+    for (int v = frame_place(f, 1); v; v = frame_word(f, 16 + 12 * (v - 1) + 4)) n++;
+    return n;
+}
+static int frame_var(const C2Frame *f, int i, C2FrameVar *out) {   /* the i-th: in the order they're declared */
+    int v = frame_place(f, 1), n = frame_live(f);
+    if (i < 0 || i >= n) return 0;
+    for (n -= i + 1; n > 0; n--) v = frame_word(f, 16 + 12 * (v - 1) + 4);
+    int at = 16 + 12 * (v - 1), kind = frame_word(f, at + 8);
+    const char *in = (const char *)f + C2_DBG_HEAD + 8 * (v - 1);
+    out->name = (const char *)f->table + frame_word(f, at), out->kind = kind, out->at = in;
+    if (!(kind >> 17 & 1)) memcpy(&out->at, in, sizeof out->at);
+    return 1;
+}
 
 static int frame_value(char *out, size_t n, const C2FrameVar *v) {   /* "name = value" */
     int cat = (int)(v->kind >> 8 & 0xff), size = (int)(v->kind & 0xff);
@@ -31946,8 +32297,33 @@ static void trace_text(TraceLine *b, const char *s, size_t n) {
     trace_add(b, cut || (k == 40 && k < n) ? "\"..." : "\"");
 }
 /* name=value; at: where the value is, or for a struct and a string, and length bytes of text, the thing itself */
+static int (*trace_name_host)(char *out, int size, const char *type, void *p);   /* C2_set_trace_name */
+static int (*trace_name_own)(char *out, int size, const char *type, void *p);    /* the program's __on_trace_name */
+static C2_TLS int trace_naming;                        /* in one of them: what it calls isn't traced */
+void C2_set_trace_name(int (*name)(char *out, int size, const char *type, void *pointer)) { trace_name_host = name; }
+static int trace_named(TraceLine *b, const char *name, int n, void *p) {   /* name: "me\004player"; does somebody call it something? */
+    const char *t = (const char *)memchr(name, 4, (size_t)n);
+    if (!t || (uintptr_t)p < 65536 || (!trace_name_host && !trace_name_own)) return 0;
+    char out[100] = "", type[140];
+    snprintf(type, sizeof type, "%.*s", (int)(name + n - t) - 1, t + 1);
+    trace_naming++;
+    int ok = trace_name_host ? trace_name_host(out, (int)sizeof out, type, p) : 0;
+    if (!ok && trace_name_own) ok = trace_name_own(out, (int)sizeof out, type, p);
+    trace_naming--;
+    out[sizeof out - 1] = '\0';
+    if (!ok || !*out) return 0;
+    for (char *c = out; *c; c++) if ((unsigned char)*c < 32) *c = ' ';
+    trace_add(b, "%.*s=%s", (int)(t - name), name, out);
+    return 1;
+}
 static void trace_value(TraceLine *b, const char *name, int n, int kind, int size, char *at, int length) {
     char *q;
+    if (kind == '4') {
+        memcpy(&q, at, sizeof q);
+        if (trace_named(b, name, n, q)) return;
+        const char *t = (const char *)memchr(name, 4, (size_t)n);
+        if (t) n = (int)(t - name);
+    }
     if (kind == 't') memcpy(&q, at, sizeof q), trace_add(b, "%.*s=", n, name), trace_text(b, q, SIZE_MAX);
     else if (kind == 'c') trace_add(b, "%.*s=", n, name), trace_text(b, at, (size_t)length);
     else if (kind == 's') {                            /* runtime/string.c2's: 23 bytes here, or elsewhere */
@@ -31970,6 +32346,7 @@ static long long host_trace_in(const char *what, void *values) {
         if (host_trace.id == 1) { trace_start = now_ms(); atexit(trace_more); }
     }
     int depth = host_trace.depth++;
+    if (trace_naming) return depth - host_trace.base;
     double ms = now_ms() - trace_start;
     TraceLine b;
     b.len = 0;
@@ -31983,7 +32360,8 @@ static long long host_trace_in(const char *what, void *values) {
         memcpy(&q, v, sizeof q);
         if (i) trace_add(&b, ", ");
         if (w < k && (uintptr_t)q >= 65536) {          /* its fields */
-            trace_add(&b, "%.*s={", (int)w - 2, p + 2);
+            if (p[0] == '4' && trace_named(&b, p + 2, (int)w - 2, q)) trace_add(&b, "{");
+            else trace_add(&b, "%.*s={", (int)strcspn(p + 2, "\001\003\004"), p + 2);
             for (const char *f = p + w + 1; f < p + k; ) {
                 char *e;
                 long off = strtol(f + 2, &e, 10), len = strtol(e + 1, &e, 10);
@@ -32146,17 +32524,19 @@ void C2_set_profile(C2 *cc, const char *names, double seconds) {
     if (!prof.lock) free(cc->profile), cc->profile = NULL;
 }
 #ifndef C2_NO_CORO
-static int trace_co_resume(void *h) {
+static int trace_co(void *h, int leave) {
     int depth = host_trace.depth, base = host_trace.base;
     ProfThread *t = prof_me;
     int pdepth = t ? t->depth : 0, pbase = t ? t->base : 0;
     host_trace.base = depth;
     if (t) t->base = pdepth;
-    int on = host_co_resume(h);
+    int on = leave ? (host_co_leave(h), 0) : host_co_resume(h);
     host_trace.depth = depth, host_trace.base = base;
     if (t) t->depth = pdepth, t->base = pbase;
     return on;
 }
+static int trace_co_resume(void *h) { return trace_co(h, 0); }
+static void trace_co_leave(void *h) { trace_co(h, 1); }
 static void trace_co_yield(void) {
     int in = host_trace.depth - host_trace.base;
     ProfThread *t = prof_me;
@@ -32183,7 +32563,7 @@ static int host_stacktrace(char *out, int size, int num, int skip) {
         while (!f && co > 0) f = (C2Frame *)host_resume_from[--co];
         if (!f) break;
         if (skip > 0) { skip--; continue; }
-        snprintf(lines[n], sizeof lines[n], "%s() at %s:%lld", f->func, f->file, (long long)f->line);
+        snprintf(lines[n], sizeof lines[n], "%s() at %s:%d", frame_func(f), frame_file(f), frame_line(f));
         fr[n] = lines[n];
         n++;
     }
@@ -32214,17 +32594,18 @@ const char *C2_backtrace(void) {
         if (depth == 64) { snprintf(out + n, (size_t)16384 - n, "  ...\n"); break; }
         char args[512] = "", locals[512] = "";
         size_t na = 0, nl = 0;
-        for (int v = 0; v < f->live && v < 24; v++) {   /* (-g frames: their variables, as they are now) */
+        C2FrameVar fv;
+        for (int v = 0; v < 24 && frame_var(f, v, &fv); v++) {   /* (their variables, as they are now) */
             char one[160];
-            frame_value(one, sizeof one, &f->var[v]);
-            int param = (int)(f->var[v].kind >> 16 & 1);
+            frame_value(one, sizeof one, &fv);
+            int param = (int)(fv.kind >> 16 & 1);
             char *b = param ? args : locals;
             size_t *bn = param ? &na : &nl;
             int k = snprintf(b + *bn, sizeof args - *bn, "%s%s", *bn ? ", " : "", one);
             if (k > 0) *bn += (size_t)k < sizeof args - *bn ? (size_t)k : sizeof args - *bn - 1;
         }
-        int k = snprintf(out + n, (size_t)16384 - n, "%s  %s(%s) at %s:%lld\n%s%s%s", note ? note : "", f->func, args, f->file,
-                         (long long)f->line, nl ? "      " : "", locals, nl ? "\n" : "");
+        int k = snprintf(out + n, (size_t)16384 - n, "%s  %s(%s) at %s:%d\n%s%s%s", note ? note : "", frame_func(f), args, frame_file(f),
+                         frame_line(f), nl ? "      " : "", locals, nl ? "\n" : "");
         if (k < 0) break;
         n += (size_t)k < (size_t)16384 - n ? (size_t)k : (size_t)16384 - n - 1;
     }
@@ -32272,10 +32653,10 @@ static void host_dbg_event(long long event) {
     }
     if (ev == C2_HOOK_LINE && !(host_hook_mask & C2_HOOK_LINE)) {   /* only breakpoints asked: check here */
         C2Frame *f = (C2Frame *)host_dbg_top;
-        if (!(host_hook_mask & C2_HOOK_BREAK) || !f || !bp_matches(f->file, (int)f->line)) return;
+        if (!(host_hook_mask & C2_HOOK_BREAK) || !f || !bp_matches(frame_file(f), frame_line(f))) return;
         ev = C2_HOOK_BREAK;
     } else if (ev == C2_HOOK_LINE && (host_hook_mask & C2_HOOK_BREAK) && host_dbg_top &&
-               bp_matches(((C2Frame *)host_dbg_top)->file, (int)((C2Frame *)host_dbg_top)->line)) ev = C2_HOOK_BREAK;
+               bp_matches(frame_file((C2Frame *)host_dbg_top), frame_line((C2Frame *)host_dbg_top))) ev = C2_HOOK_BREAK;
     else if (!(host_hook_mask & ev)) return;
     host_hook_fn(ev, host_hook_ud);
 }
@@ -32303,14 +32684,14 @@ int C2_depth(void) { int n = 0; while (frame_at(n)) n++; return n; }
 int C2_frame(int level, C2FrameInfo *out) {
     C2Frame *f = frame_at(level);
     if (!f) return 0;
-    if (out) { out->func = f->func; out->file = f->file; out->line = (int)f->line; out->nlocals = (int)f->live; }
+    if (out) { out->func = frame_func(f); out->file = frame_file(f); out->line = frame_line(f); out->nlocals = frame_live(f); }
     return 1;
 }
 int C2_local(int level, int i, C2Local *out) {
     C2Frame *f = frame_at(level);
-    if (!f || i < 0 || i >= f->live) return 0;
+    C2FrameVar fv, *v = &fv;
+    if (!f || !frame_var(f, i, v)) return 0;
     if (out) {
-        C2FrameVar *v = &f->var[i];
         out->name = v->name;
         out->kind = (int)(v->kind >> 8 & 0xff);
         out->size = (int)(v->kind & 0xff);
@@ -32322,14 +32703,15 @@ int C2_local(int level, int i, C2Local *out) {
 const char *C2_local_text(int level, int i) {          /* "hp = 75", as the crash reports show it */
     static C2_TLS char out[512];
     C2Frame *f = frame_at(level);
-    if (!f || i < 0 || i >= f->live) return "";
-    frame_value(out, sizeof out, &f->var[i]);
+    C2FrameVar v;
+    if (!f || !frame_var(f, i, &v)) return "";
+    frame_value(out, sizeof out, &v);
     return out;
 }
 int C2_local_set(int level, int i, const char *text) {  /* a number (or true/false) into a scalar local */
     C2Frame *f = frame_at(level);
-    if (!f || i < 0 || i >= f->live || !text) return 0;
-    C2FrameVar *v = &f->var[i];
+    C2FrameVar fv, *v = &fv;
+    if (!f || !text || !frame_var(f, i, v)) return 0;
     int cat = (int)(v->kind >> 8 & 0xff), size = (int)(v->kind & 0xff);
     void *p = (void *)v->at;
     char *end;
@@ -32424,14 +32806,14 @@ static void crash_fns_drop(int ending) {               /* this thread's */
         if (crash_all == proc.crash_fns) crash_all_set(NULL, 0, NULL);
         crash_fns_free(proc.crash_fns, proc.ncrash_fns);
     }
-    proc.crash_fns = NULL, proc.ncrash_fns = 0, crash_hook = NULL;
+    proc.crash_fns = NULL, proc.ncrash_fns = 0, crash_hook = NULL, trace_name_own = NULL;
     C2_STORE(&crash_lock, 0);
 }
 static void crash_ctx_gone(MIR_context_t c) {          /* a program is released: its functions aren't anywhere */
     crash_lock_take();
     if (crash_ctx == c) {
         if (proc_tls && proc.crash_fns == crash_all) crash_fns_free(proc.crash_fns, proc.ncrash_fns), proc.crash_fns = NULL, proc.ncrash_fns = 0;
-        crash_all_set(NULL, 0, NULL);
+        crash_all_set(NULL, 0, NULL), trace_name_own = NULL;
     }
     C2_STORE(&crash_lock, 0);
 }
@@ -32448,6 +32830,8 @@ static void crash_functions(MIR_module_t m) {          /* the last compile's: ke
         CrashFn *c = &proc.crash_fns[proc.ncrash_fns++];
         c->it = it, c->name = crash_dup(name);
         c->file = f && f->def_file ? crash_dup(f->def_file) : NULL, c->line = f ? f->def_line : 0;
+        if (!strcmp(name, "__on_trace_name") && f && f->defined && f->np == 4)
+            trace_name_own = (int (*)(char *, int, const char *, void *))it->addr;
         if (!strcmp(name, "__on_crash") && f && f->defined && f->np == 3)
             crash_hook = (void (*)(const char *, const char *, int))it->addr;
     }
@@ -32547,8 +32931,30 @@ static int crash_callers(void) {
 #endif
     return n;
 }
+/* the program's function that has this address, or NULL */
+static const CrashFn *crash_fn_at(uintptr_t pc) {
+#ifndef NO_MIR
+    const CrashFn *f = NULL;
+    uintptr_t best = 0, high = 0;
+    for (int i = 0; i < ncrash_all; i++) {
+        uintptr_t at = (uintptr_t)((MIR_item_t)crash_all[i].it)->u.func->machine_code;
+        if (at > high) high = at;
+        if (at && at <= pc && at > best) best = at, f = &crash_all[i];
+    }
+    return f && pc <= high + 65536 && strncmp(f->name, "__c2_", 5) ? f : NULL;
+#else
+    (void)pc;
+    return NULL;
+#endif
+}
 /* everything else that's known of a crash, a line each */
 static void crash_more(int in_program) {
+    if (host_null_said && in_program) { host_null_said = 0; return; }
+    if (in_program && crash_partly && host_dbg_top) {
+        const CrashFn *f = crash_fn_at((uintptr_t)crash_pc);
+        if (f && strcmp(demangle(f->name), frame_func((C2Frame *)host_dbg_top)))
+            fprintf(stderr, "  in %s (defined at %s:%d), a file that -g leaves out here\n", demangle(f->name), f->file ? f->file : "?", f->line);
+    }
     char mod[128], fname[200];
     long off = 0;
     if (crash_has_addr) {
@@ -34931,6 +35337,8 @@ static void build_diagnostics(C2 *cc, const char *main_path, const char *main_so
     if (!cc->diags || !cc->diag_text) return;
     strcpy(cc->diag_text, diag_buf);
     char *cached_file = NULL, *cached_text = NULL;   /* (the last file read, for the columns) */
+    const char *last_text = NULL, *last_at = NULL;
+    int last_line = 0;
     int k = 0;
     for (char *l = cc->diag_text; *l; k++) {
         char *end = strchr(l, '\n');
@@ -34956,8 +35364,7 @@ static void build_diagnostics(C2 *cc, const char *main_path, const char *main_so
             break;
         }
         if (!strncmp(l, "error: ", 7) && !d->file[0]) d->message = l + 7;
-        const char *tok = k < ndiag_tok ? diag_tok[k] : "";
-        if (d->file[0] && d->line > 0 && tok[0]) {     /* the column: the token on that line */
+        if (d->file[0] && d->line > 0 && k < ndiag_tok) {
             const char *text = NULL;
             if (main_path && main_source && !strcmp(d->file, main_path)) text = main_source;
             else {
@@ -34965,17 +35372,16 @@ static void build_diagnostics(C2 *cc, const char *main_path, const char *main_so
                     (free)(cached_file); cc_free(cached_text);   /* (read_text_file: the compiler's memory) */
                     cached_file = (char *)(malloc)(strlen(d->file) + 1);
                     if (cached_file) strcpy(cached_file, d->file);
-                    cached_text = read_text_file(d->file);
+                    cached_text = read_text_file(d->file), last_text = NULL;
                 }
                 text = cached_text;
             }
-            for (int ln = 1; text && *text && ln < d->line; text++) if (*text == '\n') ln++;
-            if (text && *text) {
-                const char *eol = strchr(text, '\n');
-                size_t tl = strlen(tok), len = eol ? (size_t)(eol - text) : strlen(text);
-                for (size_t i = 0; i + tl <= len; i++)
-                    if (!memcmp(text + i, tok, tl)) { d->column = (int)i + 1; break; }
-            }
+            const char *from = text;
+            int ln = 1;
+            if (text && text == last_text && d->line >= last_line) text = last_at, ln = last_line;   /* (on from the last message's) */
+            for (; text && *text && ln < d->line; ln++) { const char *e = strchr(text, '\n'); if (!e) text += strlen(text); else text = e + 1; }
+            last_text = from, last_at = text, last_line = ln;
+            if (text && *text) d->column = diag_column(text, d->message, diag_tok[k], d->line);
         }
         if (!end) break;
         l = end + 1;
@@ -35678,16 +36084,44 @@ static void again_take(void) {                         /* all the attempts' mess
     (free)(again.tok);
     again.log = NULL, again.len = 0, again.tok = NULL, again.tok_n = 0;
 }
+/* c2 --json: a message a line, {"file":"game.c2","line":3,"column":9,"severity":"error","message":"...","notes":["..."]}: notes, the
+   lines under it; no file: one without a place */
+static void json_put(FILE *f, const char *s) {
+    fputc('"', f);
+    for (; *s; s++)
+        if (*s == '"' || *s == '\\') fprintf(f, "\\%c", *s);
+        else if ((unsigned char)*s < 32) fprintf(f, "\\u%04x", *s);
+        else fputc(*s, f);
+    fputc('"', f);
+}
+static void json_message(FILE *f, const C2Diagnostic *d, int n) {   /* d[0], and its notes after it */
+    static const char *const kind[] = {"note", "warning", "error"};
+    fputc('{', f);
+    if (d->file[0]) fputs("\"file\":", f), json_put(f, d->file), fprintf(f, ",\"line\":%d,", d->line);
+    if (d->column > 0) fprintf(f, "\"column\":%d,", d->column);
+    fprintf(f, "\"severity\":\"%s\",\"message\":", kind[d->severity]);
+    json_put(f, d->message);
+    for (int i = 1; i < n; i++) fputs(i == 1 ? ",\"notes\":[" : ",", f), json_put(f, d[i].message + strspn(d[i].message, " "));
+    fputs(n > 1 ? "]}\n" : "}\n", f);
+}
+static void json_diagnostics(C2 *cc) {
+    for (int i = 0, n; i < cc->ndiags; i += n) {
+        for (n = 1; i + n < cc->ndiags && !cc->diags[i + n].file[0] && cc->diags[i + n].message[0] == ' '; n++) { }
+        json_message(stderr, &cc->diags[i], n);
+    }
+}
 static int compile_unit(C2 *cc, const char *volatile source, const char *path, int mode) {
     c2_thread_state();
     crash_in_compile = 1, crash_unit = path;          /* (a crash from here: c2's own, till the program runs) */
     int echo = diag_echo, r;
     cc->rt_want = 0;                                   /* (the runtime on demand: see rt_scan) */
+    mem_files = cc->mem, nmem_files = cc->nmem;
     diag_echo = 0;                                     /* (its messages: at the end) */
     again.n = 0, again.t0 = now_ms(), again.len = 0, again.tok_n = 0;
     (free)(again.log), again.log = NULL;
     while ((r = compile_unit_(cc, source, path, mode)) == -2) {}
-    if (echo && diag_buf && diag_len) { fflush(stdout); fputs(diag_buf, stderr); }
+    if (echo && diag_buf && diag_len) { fflush(stdout); if (diag_json) json_diagnostics(cc); else fputs(diag_buf, stderr); }
+    nmem_files = 0;
     diag_echo = echo;
     crash_in_compile = 0;
     stack_floor = NULL;                                /* (a later parse elsewhere, another thread: its own) */
@@ -35725,6 +36159,7 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
     lit_c2 = 0;
     compiling = cc;
     ir_opt = cc->opt_level;
+    dbg_files = cc->debug_files, crash_partly = dbg_files != NULL;
     dbg_on = mode == 'C' || !cc->debug ? 0 : cc->debug < 0 ? -1 : 1;
     safe_on = (cc->debug >= 2 || cc->debug <= -2) && mode != 'C';
     det_on = cc->deterministic;
@@ -35742,7 +36177,7 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
     sandbox_on = cc->sandbox && mode != 'C';
     running_on = cc->safe_reload && mode != 'C';
     prs.dbg_slot = -1;
-    prs.unwind_on = prs.no_unwind_check = 0;
+    prs.unwind_on = prs.yields_on = prs.no_unwind_check = 0;
     src_locs_free();
     c_lines_on = mode == 'C';
     ir_leaves_reset();
@@ -35838,7 +36273,8 @@ static int compile_unit_(C2 *cc, const char *volatile source, const char *path, 
         buf_emit(&pre, "extern void *__c2_dbg_top;\nextern int __c2_dbg_hook;\nvoid __c2_dbg_event(long long event);\nvoid *__c2_tls(void);\n");
     if (prof_names) buf_emit(&pre, "long long __c2_prof_in(void *function);\nvoid __c2_prof_out(long long depth);\n");
     if (trace_names) buf_emit(&pre, "long long __c2_trace_in(const char *what, void *values);\nvoid __c2_trace_out(long long depth);\n");
-    if (safe_on) buf_emit(&pre, "void __c2_index_fail(long long i, long long n, const char *name, const char *at);\n");
+    if (safe_on) buf_emit(&pre, "void __c2_index_fail(long long i, long long n, const char *name, const char *at);\n"
+                                "void __c2_safe_at(const char *table, long long which, long long a, long long b);\n");
     if (safe_on || c2_ext) buf_emit(&pre, "void __c2_safe_fail(long long kind, long long a, long long b, const char *name, const char *at);\n");
     if (sandbox_on) buf_emit(&pre, "extern int __c2_throwing;\nextern int __c2_throwing_any;\nint __c2_throwing_now(void);\n");   /* C2_sandbox: exit() sets it */
     if (running_on) buf_emit(&pre, "long long __c2_running;\n");     /* C2_safe_reload: script functions running */
@@ -36261,7 +36697,7 @@ void C2_thread_end(void) {
     (free)(diag_buf), diag_buf = NULL, diag_len = diag_cap = 0;
     (free)(again.log), (free)(again.tok), memset(&again, 0, sizeof again);
     (free)(var_next), (free)(var_bucket), var_next = var_head = NULL, var_bucket = NULL, vars_linked = vars_low = 0;
-    (free)(proc.ir_pro), (free)(proc.ir_body), (free)(proc.ir_ops), (free)(proc.ir_strs);
+    (free)(proc.ir_pro), (free)(proc.ir_body), (free)(proc.ir_ops), (free)(proc.ir_strs), (free)(proc.dbg_var), (free)(proc.dbg_pos), (free)(proc.dbg_names), (free)(proc.safe_exit), (free)(proc.safe_text);
     for (int t = 0; t < 8; t++) {                      /* the tables' blocks */
         void **blk = t == 0 ? (void **)*structs_blk : t == 1 ? (void **)*sigs_blk : t == 2 ? (void **)*typedefs_blk :
                      t == 3 ? (void **)*enum_tags_blk : t == 4 ? (void **)*enum_consts_blk : t == 5 ? (void **)*globals_blk :
@@ -36423,6 +36859,9 @@ void C2_delete(C2 *cc) {
 #endif
     free_globals(cc->globals, cc->nglobals);
     free(cc->trace);
+    free(cc->debug_files);
+    for (int i = 0; i < cc->nmem; i++) (free)(cc->mem[i].name), (free)(cc->mem[i].text);
+    (free)(cc->mem);
     free(cc->profile);
     free(cc->fault);
     free(cc->diags);
@@ -36607,6 +37046,8 @@ static int c2_option(C2 *cc, int argc, char **argv, int *i, const char **err) {
     }
     else if (!strcmp(a, "-g")) { if (!cc->debug) C2_set_debug(cc, -1); }   /* (-gg, or C2_set_debug(c2, 1): more than this) */
     else if (!strcmp(a, "-gg")) C2_set_debug(cc, cc->debug > 0 ? 2 : -2);
+    else if (!strncmp(a, "-g=", 3)) { if (!cc->debug) C2_set_debug(cc, -1); C2_set_debug_files(cc, a + 3); }   /* -g=game*,main.c2 */
+    else if (!strncmp(a, "-gg=", 4)) C2_set_debug(cc, cc->debug > 0 ? 2 : -2), C2_set_debug_files(cc, a + 4);
     else if (!strcmp(a, "-trace")) C2_set_trace(cc, "*");
     else if (!strncmp(a, "-trace=", 7)) C2_set_trace(cc, a + 7);
     else if (!strcmp(a, "-profile") || !strcmp(a, "-p")) C2_set_profile(cc, "*", 10);

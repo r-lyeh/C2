@@ -1,0 +1,63 @@
+// a coroutine that is left halfway runs its defers and destructors, and those of the functions it's in
+string say(const char *s) { return f"[{s}]"; }
+int lines(const char *name) [[yield]] {
+    defer printf("close %s\n", name);
+    array(int) owned = {1, 2, 3};
+    string title = say(name);
+    for (int n : owned) { defer printf("end of %d\n", n); yield n; }
+    printf("%s: all read\n", title.data());
+}
+// yields from functions below it
+struct node { int value; node *left, *right; };
+void walk(node *n) {
+    if (!n) return;
+    defer printf("up from %d\n", n->value);
+    walk(n->left);
+    yield n->value;
+    walk(n->right);
+}
+int in_order(node *root) [[yield]] { defer puts("walked"); walk(root); puts("not when it's left"); }
+// neither a catch nor try() keeps it
+void forever() [[yield]] {
+    try { while (1) yield; }
+    catch (int code) { printf("caught %d?\n", code); }
+    finally { puts("finally"); }
+    puts("not here");
+}
+// what its defers call works as ever: a throw and its catch, another coroutine
+void tidy() {
+    try { throw(7); } catch (int code) { printf("caught %d\n", code); }
+    for (int x : lines("inner")) { printf("inner %d\n", x); break; }
+}
+int careful() [[yield]] {
+    defer tidy();
+    yield 1;
+    yield 2;
+}
+int first_over(int limit) { for (int x : lines("returned")) if (x > limit) return x; return 0; }
+void thrower() { for (int x : lines("thrown")) if (x == 2) throw(x); }
+int main() {
+    for (int x : lines("a")) if (x == 2) break;
+    for (int x : lines("b")) { }                       // to its end: once
+    printf("got %d\n", first_over(0));
+    try { thrower(); } catch (int code) { printf("thrown %d\n", code); }
+    node a = {1}, c = {3}, b = {2, &a, &c};
+    for (int v : in_order(&b)) { printf("node %d\n", v); if (v == 2) break; }
+    { auto p = forever(); p(); p(); auto same = p; }
+    for (int x : careful()) break;
+    { auto never = lines("never begun"); }
+    {
+        auto l = lines("again"); int x;
+        l(&x);
+        l = lines("instead");                          // the first is left here
+        l(&x);
+        printf("instead %d\n", x);
+    }
+    co *k = co_create([]() { defer puts("by hand"); while (1) co_yield(); });
+    co_resume(k);
+    co_free(k);
+    k = co_create([]() { defer { puts("one that waits as it's left"); co_yield(); puts("no"); } co_yield(); });
+    co_resume(k);
+    co_free(k);
+    puts("end");
+}

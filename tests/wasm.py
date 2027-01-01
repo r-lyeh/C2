@@ -13,7 +13,7 @@ from progress import Progress
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 SKIP = {                                               # (by the name before the extension)
     'threads': 'threads', 'thread_left': 'threads', 'rpmalloc': 'threads', 'thread_closure': 'threads', 'allocator_threads': 'threads', 'allocator_first_thread': 'threads', 'threads_rt': 'threads', 'thread_stack': 'threads', 'big_frames': 'threads',
-    'rt_coro': 'coroutines (-sASYNCIFY)', 'coro_closure': 'coroutines (-sASYNCIFY)', 'yield': 'coroutines (-sASYNCIFY)', 'yield_functions': 'coroutines (-sASYNCIFY)', 'yield_loops': 'coroutines (-sASYNCIFY)', 'yield_module': 'coroutines (-sASYNCIFY)',
+    'rt_coro': 'coroutines (-sASYNCIFY)', 'coro_closure': 'coroutines (-sASYNCIFY)', 'yield': 'coroutines (-sASYNCIFY)', 'yield_functions': 'coroutines (-sASYNCIFY)', 'yield_loops': 'coroutines (-sASYNCIFY)', 'yield_left': 'coroutines (-sASYNCIFY)', 'yield_module': 'coroutines (-sASYNCIFY)',
      'rt_try': 'coroutines (-sASYNCIFY)',
     'sandbox': 'dlopen', 'os_names': 'system()', 'volatile': 'signals',
     'utf8_paths': 'files next to it', 'defer': 'files next to it', 'os_names_headers': "Linux's own headers", 'gnu_pthread': "Linux's own headers", 'system_file_type': "Linux's own headers",

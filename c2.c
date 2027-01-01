@@ -1571,6 +1571,10 @@ static void print_stats(void) {                        /* the compile's report, 
     if (stats_lists) fputs(stats_lists, stderr);
 }
 
+static void say_error(const char *msg) {               /* (one of the command's own: in --json too) */
+    C2Diagnostic d = {"", 0, 0, 2, msg};
+    if (diag_json) json_message(stderr, &d, 1); else fprintf(stderr, "%s\n", msg);
+}
 static int c2_main(int argc, char **argv) {
 #ifdef _WIN32
     SetConsoleOutputCP(65001);                        /* "C²" prints as C² in the console (chcp 65001, silently) */
@@ -1603,6 +1607,7 @@ static int c2_main(int argc, char **argv) {
     const char *target = NULL;                         /* --target windows|macos|linux|all (c2 -C) */
     int want_rt = 0;                                   /* -b */
     int argi = 1;                                      /* (half the time to start a program; -eager: all first) */
+    for (int i = 1; i < argc && argv[i][0] == '-'; i++) if (!strcmp(argv[i], "--json")) diag_json = 1;   /* (before one that's wrong) */
     for (; argi < argc && !input; argi++) {
         const char *a = argv[argi];
         if (strcmp(a, "-S") == 0) mode = 'S';
@@ -1637,13 +1642,19 @@ static int c2_main(int argc, char **argv) {
             if (lit_lang < 0) { fprintf(stderr, "-x: c or c2\n"); return 1; }
         }
         else if (strcmp(a, "--twice") == 0) twice = 1;
+        else if (!strcmp(a, "--json") || !strcmp(a, "-json")) diag_json = 1;
         else if (!strcmp(a, "--no-prelude") || !strcmp(a, "-noprelude")) repl_no_prelude = 1;   /* the REPL without ~/.prelude.c2 */
         else {                                         /* those of C2_set_options */
             const char *err = "";
             int k = c2_option(cc, argc, argv, &argi, &err);
-            if (k < 0) { fprintf(stderr, "%s\n", err); return 1; }
+            if (k < 0) { say_error(err); return 1; }
             FILE *f = !k && a[0] == '-' && a[1] ? fopen(a, "rb") : NULL;
-            if (!k && a[0] == '-' && a[1] && !f) { fprintf(stderr, "c2: unknown option '%s' (c2 --help: all of them)\n", a); return 1; }
+            if (!k && a[0] == '-' && a[1] && !f) {
+                char msg[400];
+                snprintf(msg, sizeof msg, "%sunknown option '%.300s' (c2 --help: all of them)", diag_json ? "" : "c2: ", a);
+                say_error(msg);
+                return 1;
+            }
             if (f) fclose(f);
             if (!k) input = a;
         }
@@ -1674,8 +1685,10 @@ static int c2_main(int argc, char **argv) {
                         "  -jN      N threads make the machine code (default: one per core for a big program, one for the rest; -j1: one)\n"
                         "  -rpmalloc the program's malloc and free are rpmalloc's: faster with many small blocks or threads\n"
                         "  -g keep a script call stack: crashes print it (with -C: #line, for a C debugger)\n"
+                        "  -g='main.c2,scripts/*': for those files only; -g='!3rd/*': all but those (the rest: full speed, not in the call stack)\n"
                         "  -gg as -g, and check indexes: a[i] past the end of an array(T), or of an array of known length,\n"
                         "     stops; a NULL pointer is named; in .c files, a signed overflow or a bad shift stops\n"
+                        "  --json: errors and warnings as JSON, one a line, on stderr: file, line, column, severity, message, notes (for editors)\n"
                         "  -v, --verbose: errors show their line, the #include chain, and where a missing header was looked for\n"
                         "  --structs: before main(), each struct and union as packed C on stdout, its gaps written as members: offsets, sizes, what\n"
                         "           the gaps take; --structs='hero_*,Enemy': only those; --structs='**': the runtime's and the system's too\n"
@@ -1749,7 +1762,7 @@ static int c2_main(int argc, char **argv) {
         if (!part[0] || !part[1] || !part[2]) { fprintf(stderr, "c2 -C: no temporary file\n"); return 1; }
         c_dest = part[HOST_OS];
         if (compile_unit(cc, NULL, input, mode) != 0) {
-            for (int i = units_end; i < argc && strcmp(argv[i], "--"); i++)   /* gcc's habit */
+            for (int i = units_end; !diag_json && i < argc && strcmp(argv[i], "--"); i++)   /* gcc's habit */
                 if (!strncmp(argv[i], "-l", 2) || !strncmp(argv[i], "-I", 2) || !strncmp(argv[i], "-D", 2)) {
                     fprintf(stderr, "  (%s came after the file: that's an argument for the program. c2's own options go before it)\n", argv[i]);
                     break;
@@ -1801,7 +1814,7 @@ static int c2_main(int argc, char **argv) {
             C2_delete(w);
         }
         if (compile_unit(cc, NULL, input, mode) != 0) {
-            for (int i = units_end; i < argc && strcmp(argv[i], "--"); i++)   /* gcc's habit */
+            for (int i = units_end; !diag_json && i < argc && strcmp(argv[i], "--"); i++)   /* gcc's habit */
                 if (!strncmp(argv[i], "-l", 2) || !strncmp(argv[i], "-I", 2) || !strncmp(argv[i], "-D", 2)) {
                     fprintf(stderr, "  (%s came after the file: that's an argument for the program. c2's own options go before it)\n", argv[i]);
                     break;
@@ -1823,7 +1836,7 @@ static int c2_main(int argc, char **argv) {
     diag_echo = 0;                                     /* (a program that compiles scripts itself: it shows their messages) */
     int ret = 0;
     if (mode == 0 || mode == 'T') {
-        if (!C2_get(cc, "main")) { fprintf(stderr, "error: no main function\n"); return 1; }
+        if (!C2_get(cc, "main")) { say_error(diag_json ? "no main function" : "error: no main function"); return 1; }
         if (units_skipped) argv[argi - 1] = (char *)input;
         if (*C2_structs(cc)) fputs(C2_structs(cc), stdout), fflush(stdout);
         ret = C2_run_main(cc, argc - argi + 1, argv + argi - 1);

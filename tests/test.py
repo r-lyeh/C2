@@ -495,7 +495,7 @@ def run_test(a, t, modes, flags, tmp, failed, step):
         if repl and m in ('c', 'text'): continue        # (-T: the file's own path, no REPL)
         if m == 'interp' and no_i: continue
         if os.path.exists(os.path.splitext(t)[0] + '.skip-' + m): continue   # NAME.skip-debug...: not in that mode (it says why)
-        if m == 'c' and ('-g' in tflags or '-gg' in tflags or '-sandbox' in tflags or no_c): continue   # (-g's call stack is the JIT's; c2 -C has #line;
+        if m == 'c' and (any(f.startswith('-g') for f in tflags) or '-sandbox' in tflags or no_c): continue   # (-g's call stack is the JIT's; c2 -C has #line;
                                                         #  -C output links through c2_rt, which isn't sandboxed)
         cmd = [a.c2] + flags.get(m, []) + [f for f in tflags if f not in flags.get(m, [])] + ([] if repl else [os.path.basename(t)] + more)
         compile_msgs = ''                              # c mode: what c2 -C said

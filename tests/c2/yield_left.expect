@@ -1,0 +1,33 @@
+end of 1
+end of 2
+close a
+end of 1
+end of 2
+end of 3
+[b]: all read
+close b
+end of 1
+close returned
+got 1
+end of 1
+end of 2
+close thrown
+thrown 2
+node 1
+up from 1
+node 2
+up from 2
+walked
+finally
+caught 7
+inner 1
+end of 1
+close inner
+end of 1
+close again
+instead 1
+end of 1
+close instead
+by hand
+one that waits as it's left
+end

@@ -2,6 +2,31 @@
 
 Newest first.  Proposals marked *(MR)* came from MR.
 
+### Jan/2027
+
+**1.0.9, one by one**
+- 1.0.9: `c2 --version` prints `c2 1.0.9-dev2`, and `__C2C__` is `109`.
+- 1.0.9: **`-g` programs run and start faster**: a small function called in a loop takes 0.5 s, from 1.35; nbody 0.41, from 0.57;
+  sqlite starts in 2.5 s, from 3.1 (1.8 without `-g`).  What a call stack says of a function (its name, its variables', its lines) is a table made
+  once, not stored again at each call and declaration.  A function's frame takes 24 bytes and 8 a variable, from 616 and more, so a
+  recursion goes deeper.  Every variable in scope is shown to a host, not the first 24.  tests/c2-debug/frames.c.
+- 1.0.9: **`c2 --json`** *(MR)*: errors and warnings as JSON, one a line, on stderr, for editors: file, line, column, severity, message, notes.
+  tests/c2-errors/json.c2.
+- 1.0.9: **`C2_set_file(c2, "engine.h", text)`** *(MR)*: headers, modules and scripts that a host has in memory: `#include`, `#import`, `#embed`,
+  `C2_add_file` and `C2_compile_file` find them, before the disk's.  tests/c2/memory_files.c.
+- 1.0.9: `C2_diagnostics`' columns are exact: the name the message is about, or where the compiler stopped (it was the first text like it on
+  the line, often another); and finding them took 5% of sqlite's compile, now nothing.
+- 1.0.9: **`-g` for your own files only** *(MR)*: `c2 -g='main.c2,scripts/*'`, or `-g='!3rd/*'`, all but those; `-gg=` too.  The others aren't in the call
+  stack and run at full speed: sqlite under a program with `-g` starts in 1.4 s, from 2.0.  `C2_set_debug_files`.  tests/c2-debug/debug_files.c.
+- 1.0.9: a crash in `int got = f(p);` doesn't show `got`, which has no value yet.
+- 1.0.9: **`-gg` programs compile up to three times faster and run up to twice as fast**: bzip2 compiles in 0.21 s, from 0.67; nbody takes 0.44 s, from 0.87.  A
+  function's checks share one way out, with a table of what each says; each had its own call, after which every variable was read again.
+  tests/c2-debug/checks.c.
+- 1.0.9: **a coroutine that is left halfway cleans up** *(MR)*: after a `break`, a `return` or a `throw` in `for (string s : lines(path))`, its `defer`s run
+  and its variables are freed, and those of the functions it's in; they were lost.  `co_free()` too.  tests/c2/yield_left.c2.
+- 1.0.9: **names in `--trace`** *(MR)*: `hit(me=player#1, by=3)`, not `me=0x7ffe10`: the program's `__on_trace_name(out, size, type, p)` says what
+  a pointer to a struct is called, or the host's, `C2_set_trace_name`.  tests/c2-debug/trace_pointers.c2, trace_host.c.
+
 ### Dec/2026
 
 **1.0.8 in short**

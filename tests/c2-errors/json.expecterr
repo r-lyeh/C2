@@ -1,0 +1,2 @@
+json.c2","line":5,"column":42,"severity":"error","message":"undeclared identifier 'bye'","notes":["5 | \u0009if (h->hp = 3) /* a comment */ h->hp += bye;     // \"quoted\""]}
+json.c2","line":8,"column":37,"severity":"error","message":"there is no function 'heel' (did you mean 'heal'?)"}

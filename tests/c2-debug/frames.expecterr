@@ -1,0 +1,5 @@
+script crashed (SIGSEGV, a bad memory access); call stack, innermost first:
+  deep(p = NULL, n = 3) at frames.c:14
+      before = 18, skipped = [...], never = {...}, same = 1
+  main() at frames.c:26
+      at = {...}, list = [...], last = 3, calls = 8
